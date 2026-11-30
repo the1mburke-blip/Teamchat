@@ -253,11 +253,6 @@ def main() -> None:
             continue
         recipe = documented_recipe_for(issue, training)
         eligible += 1
-        if recipe is not None:
-            records.append({"source_issue": number, "status": "BLOCKED_NO_EXECUTOR",
-                            "assigned_to": None,
-                            "blocker": "matching recipe found but no allowlisted recipe executor exists"})
-            continue
         if created >= MAX_NEW_HANDOFFS:
             records.append({"source_issue": number, "status": "QUEUED_FOR_NEXT_RUN",
                             "assigned_to": None, "blocker": "per-run handoff cap reached"})
