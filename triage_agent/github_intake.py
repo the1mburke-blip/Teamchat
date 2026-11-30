@@ -69,6 +69,8 @@ def comments(issue_number: int) -> list[dict[str, Any]]:
 
 def skip_reason(issue: dict[str, Any]) -> str | None:
     number = int(issue["number"])
+    if re.search(r"<!-- triage-agent-task:v2 source=\\d+ -->", str(issue.get("body") or "")):
+        return "triage-generated task issue"
     if number in PROTECTED_ISSUES:
         return "protected operational/governance issue"
     labels = {str(x.get("name", "")).casefold() for x in issue.get("labels", [])}
@@ -179,9 +181,10 @@ def main() -> None:
         raise RuntimeError("GITHUB_REPOSITORY must be owner/repository")
     ensure_label("agent-any", "Open task available to any eligible agent")
     ensure_label("triage-agent-task", "Created by the generic Teamchat triage workflow")
-    all_open = [x for x in pages(f"repos/{OWNER}/{REPO}/issues?state=open&per_page=100")
-                if "pull_request" not in x]
-    index = task_index(all_open)
+    all_repository_issues = [x for x in pages(f"repos/{OWNER}/{REPO}/issues?state=all&per_page=100")
+                             if "pull_request" not in x]
+    all_open = [x for x in all_repository_issues if x.get("state") == "open"]
+    index = task_index(all_repository_issues)
     records: list[dict[str, Any]] = []
     created = 0
     eligible = 0
