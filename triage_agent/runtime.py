@@ -91,10 +91,21 @@ class TriageAgent:
             priority, risk = self.classify(task)
             executor = self._select_executor(task)
             if executor is None:
+                native_requested = bool(task.capabilities) and set(task.capabilities).issubset(
+                    self.GITHUB_NATIVE_CAPABILITIES
+                )
+                blocker = (
+                    "github_native_executor_unavailable"
+                    if native_requested else "external_handoff_required"
+                )
+                reason = (
+                    "GitHub-native executor is not configured"
+                    if native_requested else
+                    "Requested capability is outside GitHub-native execution; external handoff required"
+                )
                 record = TriageRecord(
                     task, TaskStatus.QUEUED, priority, risk, None,
-                    "Requested capability is outside GitHub-native execution; external handoff required",
-                    ("external_handoff_required",),
+                    reason, (blocker,),
                 )
             elif not task.owner_approved:
                 record = TriageRecord(
