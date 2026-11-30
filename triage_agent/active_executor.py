@@ -59,7 +59,7 @@ def main():
    if chk.returncode: raise RuntimeError("patch check: "+chk.stderr[-1000:])
    app=run(["git","apply","-"],patch)
    if app.returncode: raise RuntimeError("patch apply: "+app.stderr[-1000:])
-   changed=run(["git","diff","--name-only"]).stdout.splitlines()
+   changed=sorted(set(run(["git","diff","--name-only"]).stdout.splitlines()+run(["git","ls-files","--others","--exclude-standard"]).stdout.splitlines()))
    if not changed: raise RuntimeError("empty patch")
    if run(["git","diff","--check"]).returncode: raise RuntimeError("diff check failed")
    py=[p for p in changed if p.endswith(".py")]
