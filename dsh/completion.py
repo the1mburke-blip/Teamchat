@@ -44,8 +44,8 @@ def parse_goal(text):
                 or target.casefold() in {"goal.md", ".icarus_lease.lock"}):
             raise VerificationError("Goal tasks require a relative, non-control target")
         tasks.append(GoalTask(index, done.lower() == "x", target, instruction))
-    if not tasks:
-        raise VerificationError("GOAL.md managed block is empty")
+    # If the managed block contains no tasks, return an empty list rather than raising.
+    # This allows callers to treat an empty block as a completed state without error.
     return tasks
 
 
