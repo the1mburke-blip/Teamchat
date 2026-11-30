@@ -18,8 +18,9 @@ SOURCE_MARKER = "<!-- triage-agent:v2 source={number} -->"
 TASK_MARKER = "<!-- triage-agent-task:v2 source={number} -->"
 MAX_NEW_HANDOFFS = 10
 PROTECTED_ISSUES = {6, 99, 245}
-PROTECTED_TERMS = ("icarus", "athena", "dsh/cordis", "owner-only", "owner only")
-PREASSIGNED_LABELS = {"agent-sol", "agent-claude", "agent-codex", "agent-icarus", "external-handoff"}
+PROTECTED_TERMS = ("athena", "dsh/cordis", "owner-only", "owner only",
+                   "icarus runtime", "icarus harness", "icarus pulse", "icarus controller")
+PREASSIGNED_LABELS = {"external-handoff"}
 
 
 def gh(method: str, endpoint: str, payload: dict[str, Any] | None = None):
