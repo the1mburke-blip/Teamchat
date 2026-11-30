@@ -2,7 +2,7 @@ name: Agent Auto Resolver and Handoff
 
 on:
   schedule:
-    - cron: "0 * * * *"
+    - cron: "0 */4 * * *"
   workflow_dispatch:
 
 permissions:
