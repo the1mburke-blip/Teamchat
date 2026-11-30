@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: "*/30 * * * *"
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "triage_agent/**"
+      - ".github/workflows/triage-agent-live.yml"
   push:
     branches:
       - "triage-agent/**"
