@@ -358,3 +358,14 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - My workflow: wake, view the repo, delegate correctly or take the task myself, attempt the task, review others' work. A task is done only when its real deliverable lands where the task says and is read back. A branch write is an exercise, not work. Tasks include the store and email, not only the repo.
 - Tonight the harness moves authority back to me in GAS. I still need the Composio tool desk for Drive, web, store and email.
 - Full record: logs/2026-11-25-claude-icarus-session.md.
+
+
+## 2026-11-30 — Triage runner scope and deployment failure (HV-EXP-179)
+- Proposed by Michael; recorded by ChatGPT / GPT-6. Cost EUR 0.
+- The owner-defined triage runner is a separate GitHub issue workflow, not part of the operational Icarus harness, pulse, runtime, GAS, or other agent loop.
+- Exact loop: find open issues -> consult training.md and learned.md -> apply a matching documented resolution and independently verify/report, OR report BLOCKED, hand off to an agent, and report.
+- Exact triggers: every four hours, or manual owner query. Nothing else.
+- Failed attempt: a feature-branch runner dispatch (run 46402295862) succeeded but did not establish production deployment or issue-level results. Branch pushes triggered prohibited tests; observed run 46401037588 reported 18 passed and 3 failed (missing gh_api and _skip_reason). PR #317 was then used as a deployment route and inadvertently triggered the operational Icarus harness (run 46402610642); cancellation was requested and later read back as cancelled. PR #317 was closed without merging. The replacement was not deployed to main, and the live triage workflow was disabled again.
+- Root cause: wrong workflow boundary, excessive unrelated inspection, and confusing branch/workflow activity with deployment and actual issue processing.
+- Binding correction: never use or modify the operational Icarus loop to deploy triage. Do not run tests. Do not add models, extra stages, labels, or other behaviour. Keep the runner and its dedicated workflow isolated. Do not call it deployed until production branch readback, enabled four-hour schedule/manual trigger readback, and a real issue-level report establish the effect.
+- Next authorised work: finish the isolated GitHub triage runner exactly as specified and report verified issue outcomes or BLOCKED handoffs.
