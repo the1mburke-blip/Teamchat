@@ -55,7 +55,7 @@ def main():
         title=str(issue.get("title") or "")
         labels={str(x.get("name") or "").casefold() for x in issue.get("labels",[])}
         if title.startswith("[HANDOFF]") or "agent-handoff" in labels: continue
-        n=int(issue["number"]); row={"issue":n,"title":title,"started_at":stamp(),"attempts":[]}
+        n=int(issue["number"]); marker=f"<!-- auto-resolver-handoff:issue-{n} -->"\n        if any(marker in str(x.get("body") or "") for x in open_issues):\n            print(json.dumps({"issue":n,"status":"AWAITING_EXISTING_HANDOFF"}),flush=True)\n            continue\n        row={"issue":n,"title":title,"started_at":stamp(),"attempts":[]}
         try:
             body=str(issue.get("body") or "")
             cmd=contract(body,"AUTO_RESOLVE_COMMAND")
