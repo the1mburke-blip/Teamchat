@@ -1,39 +1,44 @@
 # Isolated Triage Agent Runtime
 
-This package is a standalone triage coordinator. It does not import, invoke, or
-modify the operational Icarus runtime, the GAS project, existing Icarus triggers,
+This package is a standalone task coordinator. It does not import, invoke, or
+modify the operational Icarus runtime, GAS project, existing Icarus triggers,
 or existing Icarus workflows.
 
-## Current behaviour
+## Live GitHub execution
 
-- Validates incoming task records and rejects malformed or protected targets.
-- Assigns a deterministic priority and risk classification.
-- Executes GitHub-native issue triage through GitHub API label/comment mutations with independent readback.
-- Uses external handoff only when a task explicitly requires a capability outside GitHub.
-- Selects an external adapter only when it supports every requested external capability.
-- Requires explicit owner approval and dispatch before task execution.
-- Requires an injected GitHub executor and independent verifier before runtime dispatch can return PASS.
-- Records PARTIAL/BLOCKED outcomes instead of upgrading unverified work to PASS.
+The scheduled GitHub Actions runner:
+1. Reads open issues from the repository.
+2. Leaves operational Icarus/owner-only issues untouched.
+3. Marks tasks requiring an explicitly external service for external handoff.
+4. Routes eligible GitHub-native issue triage through `TriageAgent.intake()`
+   and `TriageAgent.dispatch()`.
+5. Applies `triage-agent` and priority labels.
+6. Posts one idempotent assessment comment per issue.
+7. Runs a separate verifier that fetches the issue and comments again and
+   confirms the labels and assessment comment are present.
 
-## Extension points
+The live workflow has `issues: write` and `contents: read`. It cannot modify
+source files, create branches/commits/PRs, change workflows, or close issues.
+A verified triage action is not a claim that the underlying code request has
+been fixed. No arbitrary code-resolution capability is claimed.
 
-The live GitHub Actions runner reads eligible open issues, classifies priority/risk,
-applies triage labels, posts one idempotent assessment comment, and verifies both
-mutations by fresh GitHub API readback. Explicitly assigned tasks, protected
-Icarus/owner-only tasks, and external-service tasks are skipped or handed off.
-This is triage execution, not a claim that arbitrary code issues have been fixed.
-Code-resolution work requires a task-specific implementation and reviewed PR.
+## Runtime contract
 
-An external executor is a callable accepting a Task and returning
-ExecutionResult. A verifier is a separate callable accepting the task and
-execution result and returning VerificationResult.
+- GitHub-native execution requires an injected executor; no synthetic
+  executor result is generated when one is absent.
+- PASS requires a separate verifier and non-empty readback evidence.
+- External handoff is reserved for explicitly external capabilities.
+- Protected operational Icarus/owner-only work is excluded from automatic
+  execution and is not modified.
+- Repeated runs do not duplicate assessment comments; each action is checked
+  by fresh GitHub API readback.
 
 ## Hard boundary
 
-The policy rejects write targets under icarus/, .github/, dsh/cordis/, .git/,
-and local environment-secret files. The live workflow has issues:write only;
-contents remain read-only. It cannot change source code, workflows, Icarus, or GAS.
+The policy rejects write targets under `icarus/`, `.github/`,
+`dsh/cordis/`, `.git/`, and local environment-secret files. The live
+workflow's contents permission is read-only.
 
-## Run tests
+## Tests
 
     python -m pytest -q tests/test_triage_agent.py
