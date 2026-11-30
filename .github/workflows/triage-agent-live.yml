@@ -1,4 +1,4 @@
-name: Isolated Triage Agent Live Intake
+name: GitHub-Native Triage Agent
 
 on:
   schedule:
@@ -17,14 +17,14 @@ on:
 
 permissions:
   contents: read
-  issues: read
+  issues: write
 
 concurrency:
   group: triage-agent-live
   cancel-in-progress: true
 
 jobs:
-  read-only-triage:
+  github-native-triage:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
