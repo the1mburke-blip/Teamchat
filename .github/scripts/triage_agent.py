@@ -1,16 +1,11 @@
-"""Generic, idempotent Teamchat issue triage and agent handoff runner.
-
-This runner never impersonates an agent and never closes a source issue.
-It creates a separate task issue addressed to ANY AVAILABLE EXECUTOR, then
-tracks claims and reported outcomes through fresh GitHub readbacks.
-"""
+"""Generic, uncapped Teamchat issue triage and any-agent handoff runner."""
 from __future__ import annotations
 
 import base64
-import shutil
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -32,12 +27,14 @@ def gh(method: str, endpoint: str, payload: dict[str, Any] | None = None):
     )
     if method == "POST" and not allowed_post:
         raise RuntimeError(f"Write endpoint is outside triage scope: {endpoint}")
-    cmd = ["gh", "api", "--method", method, endpoint]
-    kwargs: dict[str, Any] = {"check": True, "capture_output": True, "text": True, "timeout": 60}
+    command = ["gh", "api", "--method", method, endpoint]
+    kwargs: dict[str, Any] = {
+        "check": True, "capture_output": True, "text": True, "timeout": 60
+    }
     if payload is not None:
-        cmd += ["--input", "-"]
+        command += ["--input", "-"]
         kwargs["input"] = json.dumps(payload)
-    output = subprocess.run(cmd, **kwargs).stdout
+    output = subprocess.run(command, **kwargs).stdout
     return json.loads(output) if output.strip() else {}
 
 
@@ -54,7 +51,7 @@ def pages(endpoint: str) -> list[dict[str, Any]]:
 
 def ensure_label(name: str, description: str) -> None:
     labels = gh("GET", f"repos/{OWNER}/{REPO}/labels?per_page=100")
-    if any(str(x.get("name", "")).casefold() == name.casefold() for x in labels):
+    if any(str(item.get("name", "")).casefold() == name.casefold() for item in labels):
         return
     gh("POST", f"repos/{OWNER}/{REPO}/labels", {
         "name": name, "color": "ededed", "description": description,
@@ -64,8 +61,8 @@ def ensure_label(name: str, description: str) -> None:
 def comments(issue_number: int) -> list[dict[str, Any]]:
     return pages(f"repos/{OWNER}/{REPO}/issues/{issue_number}/comments?per_page=100")
 
+
 def read_training_sources() -> dict[str, str]:
-    """Read the canonical training matrix and learned memory for this run."""
     sources = {
         "TRAINING_MATRIX.md": f"repos/{OWNER}/{REPO}/contents/TRAINING_MATRIX.md",
         "icarus/memory/learned.md": f"repos/{OWNER}/{REPO}/contents/icarus/memory/learned.md",
@@ -80,10 +77,13 @@ def read_training_sources() -> dict[str, str]:
 
 
 def documented_recipe_for(issue: dict[str, Any], training: dict[str, str]) -> str | None:
-    """Only explicit TRIAGE_RECIPE blocks are executable; prose is not a recipe."""
     corpus = "\n".join(training.values())
-    blocks = re.findall(r"(?ms)^TRIAGE_RECIPE_BEGIN\s*\n(.*?)^TRIAGE_RECIPE_END\s*$", corpus)
-    issue_text = (str(issue.get("title") or "") + "\n" + str(issue.get("body") or "")).casefold()
+    blocks = re.findall(
+        r"(?ms)^TRIAGE_RECIPE_BEGIN\s*\n(.*?)^TRIAGE_RECIPE_END\s*$", corpus
+    )
+    issue_text = (
+        str(issue.get("title") or "") + "\n" + str(issue.get("body") or "")
+    ).casefold()
     for block in blocks:
         match = re.search(r"(?im)^MATCH_TERMS:\s*(.+)$", block)
         if not match:
@@ -94,19 +94,19 @@ def documented_recipe_for(issue: dict[str, Any], training: dict[str, str]) -> st
     return None
 
 
-def skip_reason(issue: dict[str, Any]) -> str | None:
-    if "<!-- triage-agent-task:v2 source=" in str(issue.get("body") or ""):
-        return "triage-generated task issue"
-    return None
+def is_generated_task(issue: dict[str, Any]) -> bool:
+    return "<!-- triage-agent-task:v2 source=" in str(issue.get("body") or "")
 
 
-def task_index(open_issues: list[dict[str, Any]]) -> dict[int, int]:
+def task_index(issues: list[dict[str, Any]]) -> dict[int, int]:
     found: dict[int, int] = {}
-    for item in open_issues:
+    for item in issues:
         if item.get("state") != "open":
             continue
-        body = str(item.get("body") or "")
-        match = re.search(r"<!-- triage-agent-task:v2 source=(\d+) -->", body)
+        match = re.search(
+            r"<!-- triage-agent-task:v2 source=(\d+) -->",
+            str(item.get("body") or ""),
+        )
         if match:
             found[int(match.group(1))] = int(item["number"])
     return found
@@ -114,7 +114,7 @@ def task_index(open_issues: list[dict[str, Any]]) -> dict[int, int]:
 
 def state_for_task(task: dict[str, Any]) -> tuple[str, str | None]:
     task_comments = comments(int(task["number"]))
-    bodies = [str(x.get("body") or "") for x in task_comments]
+    bodies = [str(item.get("body") or "") for item in task_comments]
     joined = "\n".join(bodies)
     if task.get("state") == "closed":
         if re.search(r"(?im)^\[STATUS\]\s*(?:PASS|COMPLETED|DONE)\b", joined):
@@ -129,24 +129,50 @@ def state_for_task(task: dict[str, Any]) -> tuple[str, str | None]:
         actor = str((comment.get("user") or {}).get("login") or "")
         owner = re.search(r"(?im)^\[ACTIVE_OWNER\]\s*(?!NONE\b)([A-Z0-9_-]+)", body)
         principal = re.search(r"(?im)^\[?ACTOR_PRINCIPAL\]?:?\s*([^\s]+)", body)
-        if (re.search(r"(?im)^\[STATUS\]\s*CLAIMED\b", body)
-                and actor and actor != "github-actions[bot]"
-                and owner and principal and principal.group(1).casefold() == actor.casefold()):
+        claimed = re.search(r"(?im)^\[STATUS\]\s*CLAIMED\b", body)
+        if (
+            claimed and actor and actor != "github-actions[bot]"
+            and owner and principal and principal.group(1).casefold() == actor.casefold()
+        ):
             return "AGENT_CLAIMED", actor
     return "AWAITING_AGENT_CLAIM", None
 
 
-def create_handoff(source: dict[str, Any], recipe: str | None = None, available_tools: list[str] | None = None) -> dict[str, Any]:
+def active_source_claim(issue_number: int) -> str | None:
+    for comment in comments(issue_number):
+        body = str(comment.get("body") or "")
+        actor = str((comment.get("user") or {}).get("login") or "")
+        owner = re.search(r"(?im)^\[ACTIVE_OWNER\]\s*(?!NONE\b)([A-Z0-9_-]+)", body)
+        principal = re.search(r"(?im)^\[?ACTOR_PRINCIPAL\]?:?\s*([^\s]+)", body)
+        claimed = re.search(r"(?im)^\[STATUS\]\s*CLAIMED\b", body)
+        if (
+            claimed and actor and actor != "github-actions[bot]"
+            and owner and principal and principal.group(1).casefold() == actor.casefold()
+        ):
+            return actor
+    return None
+
+
+def create_handoff(
+    source: dict[str, Any],
+    recipe: str | None,
+    available_tools: list[str],
+) -> dict[str, Any]:
     number = int(source["number"])
     marker = TASK_MARKER.format(number=number)
     title = f"[ANY AGENT][REQUESTED] Resolve Teamchat issue #{number}: {source.get('title', '')}"
-    recipe_context = (
-        "\\nMATCHING DOCUMENTED TRAINING RECIPE (context only; executor must follow its own preflight):\\n"
-        + recipe if recipe else
-        "\\nTRAINING REVIEW: canonical training sources were read; no matching executable recipe was found.\\n"
-    )
-    tool_context = "\\nAVAILABLE_TOOLS:\\n" + "\\n".join(
-        f"- {item}" for item in (available_tools or [])
+    if recipe:
+        recipe_context = (
+            "\nMATCHING DOCUMENTED TRAINING RECIPE (context only; executor performs its own preflight):\n"
+            + recipe
+        )
+    else:
+        recipe_context = (
+            "\nTRAINING REVIEW: canonical training sources were read; "
+            "no matching executable recipe was found.\n"
+        )
+    tool_context = "\nAVAILABLE_TOOLS:\n" + "\n".join(
+        f"- {item}" for item in available_tools
     )
     body = (
         f"{marker}\n"
@@ -157,15 +183,16 @@ def create_handoff(source: dict[str, Any], recipe: str | None = None, available_
         "[ACTIVE_OWNER] NONE\n"
         "[PROPOSED_BY] Teamchat triage workflow\n"
         "[OBJECTIVE] Resolve the source issue below. Use available tools and repository context. "
-        "If you cannot complete it with the available tools, record BLOCKED with evidence and the next distinct action.\n\n"
+        "If you cannot complete it with the available tools, record BLOCKED with evidence "
+        "and the next distinct action.\n\n"
         f"SOURCE ISSUE: https://github.com/{OWNER}/{REPO}/issues/{number}\n"
         f"SOURCE TITLE: {source.get('title', '')}\n\n"
         "SOURCE REQUEST:\n"
         f"{str(source.get('body') or '(no body supplied)')[:12000]}\n"
         f"{recipe_context}\n"
-        f"{tool_context}\\n"
+        f"{tool_context}\n"
         "CLAIM CONTRACT:\n"
-        "- Any eligible agent may claim; this task is not assigned to Sol or another named agent.\n"
+        "- Any eligible agent may claim; this task is not assigned to a named agent.\n"
         "- Claim by commenting [STATUS] CLAIMED, [ACTIVE_OWNER] with your actual agent identity, "
         "authenticated actor principal, UTC timestamp, baseline SHA, and preflight.\n"
         "- Do not claim another agent's identity or treat issue creation as acceptance.\n"
@@ -182,15 +209,19 @@ def create_handoff(source: dict[str, Any], recipe: str | None = None, available_
         ("task", "Task handoff"),
     ):
         ensure_label(label, description)
-    gh("POST", f"repos/{OWNER}/{REPO}/issues/{task_number}/labels",
-       {"labels": ["agent-any", "triage-agent-task", "task"]})
+    gh("POST", f"repos/{OWNER}/{REPO}/issues/{task_number}/labels", {
+        "labels": ["agent-any", "triage-agent-task", "task"]
+    })
     readback = gh("GET", f"repos/{OWNER}/{REPO}/issues/{task_number}")
     if readback.get("state") != "open" or marker not in str(readback.get("body") or ""):
         raise RuntimeError(f"Task issue #{task_number} failed creation readback")
-    read_labels = {str(x.get("name", "")).casefold()
-                   for x in readback.get("labels", [])}
-    if not {"agent-any", "triage-agent-task"}.issubset(read_labels):
+    read_labels = {
+        str(item.get("name", "")).casefold()
+        for item in readback.get("labels", [])
+    }
+    if not {"agent-any", "triage-agent-task", "task"}.issubset(read_labels):
         raise RuntimeError(f"Task issue #{task_number} missing generic routing labels")
+
     source_marker = SOURCE_MARKER.format(number=number)
     note = (
         f"{source_marker}\n"
@@ -201,13 +232,20 @@ def create_handoff(source: dict[str, Any], recipe: str | None = None, available_
     )
     gh("POST", f"repos/{OWNER}/{REPO}/issues/{number}/comments", {"body": note})
     source_comments = comments(number)
-    if not any(source_marker in str(x.get("body") or "") for x in source_comments):
+    if not any(source_marker in str(item.get("body") or "") for item in source_comments):
         raise RuntimeError(f"Source issue #{number} handoff comment readback failed")
+
     return {
-        "source_issue": number, "task_issue": task_number,
-        "status": "AWAITING_AGENT_CLAIM", "assigned_to": None,
-        "actions": ["created generic task issue", "applied agent-any/task labels",
-                    "posted source issue handoff comment", "read back task and source"],
+        "source_issue": number,
+        "task_issue": task_number,
+        "status": "AWAITING_AGENT_CLAIM",
+        "assigned_to": None,
+        "actions": [
+            "created generic task issue",
+            "applied agent-any/task labels",
+            "posted source issue handoff comment",
+            "read back task and source",
+        ],
         "resolution_claimed": False,
     }
 
@@ -218,14 +256,14 @@ def main() -> None:
 
     ensure_label("agent-any", "Open task available to any eligible agent")
     ensure_label("triage-agent-task", "Created by the generic Teamchat triage workflow")
-
     training = read_training_sources()
-    all_repository_issues = [
+
+    all_issues = [
         item for item in pages(f"repos/{OWNER}/{REPO}/issues?state=all&per_page=100")
         if "pull_request" not in item
     ]
-    all_open = [item for item in all_repository_issues if item.get("state") == "open"]
-    index = task_index(all_repository_issues)
+    open_issues = [item for item in all_issues if item.get("state") == "open"]
+    existing_tasks = task_index(all_issues)
 
     available_tools = [
         f"GitHub CLI (gh): {'available' if shutil.which('gh') else 'not found'}; "
@@ -238,22 +276,12 @@ def main() -> None:
     records: list[dict[str, Any]] = []
     created = 0
     eligible = 0
-
-    for issue in all_open:
+    for issue in open_issues:
         number = int(issue["number"])
-        reason = skip_reason(issue)
-        if reason:
-            records.append({
-                "source_issue": number,
-                "status": "SKIPPED",
-                "assigned_to": None,
-                "blocker": reason,
-                "actions": ["identified generated handoff task; excluded from source-issue queue"],
-            })
+        if is_generated_task(issue):
             continue
-
-        if number in index:
-            task = gh("GET", f"repos/{OWNER}/{REPO}/issues/{index[number]}")
+        if number in existing_tasks:
+            task = gh("GET", f"repos/{OWNER}/{REPO}/issues/{existing_tasks[number]}")
             status, actor = state_for_task(task)
             records.append({
                 "source_issue": number,
@@ -265,10 +293,20 @@ def main() -> None:
             })
             continue
 
+        actor = active_source_claim(number)
+        if actor:
+            records.append({
+                "source_issue": number,
+                "status": "AGENT_CLAIMED",
+                "assigned_to": actor,
+                "resolution_claimed": False,
+                "actions": ["read source issue claim comment", "verified actor principal matches active owner"],
+            })
+            continue
+
         recipe = documented_recipe_for(issue, training)
         eligible += 1
-        task_record = create_handoff(issue, recipe, available_tools)
-        records.append(task_record)
+        records.append(create_handoff(issue, recipe, available_tools))
         created += 1
 
     recipe_count = sum(
@@ -278,8 +316,8 @@ def main() -> None:
     report = {
         "status": "PROCESSED" if records else "NO_OPEN_ISSUES",
         "repository": f"{OWNER}/{REPO}",
-        "open_issues_found": len(all_open),
-        "source_issues_inspected": len([r for r in records if r.get("status") != "SKIPPED"]),
+        "open_issues_found": len(open_issues),
+        "source_issues_inspected": len(records),
         "eligible_issues_without_open_handoff": eligible,
         "new_handoffs_created": created,
         "per_run_handoff_cap": None,
@@ -297,7 +335,7 @@ def main() -> None:
     if summary:
         with open(summary, "a", encoding="utf-8") as out:
             out.write("# Training-led issue triage and agent handoff\n\n")
-            out.write(f"- Open issues inspected: **{len(all_open)}**\n")
+            out.write(f"- Open issues inspected: **{len(open_issues)}**\n")
             out.write(f"- New ANY AGENT handoffs: **{created}**\n")
             out.write("- Per-run handoff cap: **None**\n")
             out.write("- Source issues closed: **No**\n")
@@ -309,7 +347,6 @@ def main() -> None:
                     f"{item.get('status')} | {item.get('assigned_to') or '—'} | "
                     f"{item.get('blocker', '—')} |\n"
                 )
-
     print(rendered)
 
 
