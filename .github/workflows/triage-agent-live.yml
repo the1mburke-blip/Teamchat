@@ -1,8 +1,8 @@
-name: GitHub-Native Triage Agent
+name: Training-Led Issue Triage
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "0 */4 * * *"
   workflow_dispatch:
 
 permissions:
@@ -10,27 +10,24 @@ permissions:
   issues: write
 
 concurrency:
-  group: triage-agent-live
-  cancel-in-progress: true
+  group: training-led-issue-triage
+  cancel-in-progress: false
 
 jobs:
-  github-native-triage:
+  triage:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Execute GitHub-native issue triage
+      - name: Run training-led issue triage
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: python -m triage_agent.github_intake
-      - name: Upload triage execution report
+        run: python3 triage_agent/github_intake.py
+      - name: Upload triage report
         uses: actions/upload-artifact@v4
         with:
-          name: triage-report-${{ github.run_id }}
+          name: training-led-triage-${{ github.run_id }}
           path: triage-report.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
