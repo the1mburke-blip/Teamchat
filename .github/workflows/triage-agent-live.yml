@@ -1,4 +1,4 @@
-name: Training-Led Issue Triage
+name: Training-Led Issue Triage and Agent Handoff
 
 on:
   schedule:
@@ -6,9 +6,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   issues: write
-  pull-requests: write
 
 concurrency:
   group: training-led-issue-triage
@@ -17,32 +16,18 @@ concurrency:
 jobs:
   triage:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Validate active resolver syntax
-        run: python3 -m py_compile triage_agent/active_executor.py
-      - name: Run training-led issue triage
+      - name: Run training-led issue triage and handoff
         env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: python3 -m triage_agent.github_intake
-      - name: Actively resolve one eligible issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          GIT_AUTHOR_NAME: github-actions[bot]
-          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-          GIT_COMMITTER_NAME: github-actions[bot]
-          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-        run: python3 -m triage_agent.active_executor
-      - name: Upload triage reports
+          GH_TOKEN: \${{ github.token }}
+          GITHUB_REPOSITORY: \${{ github.repository }}
+        run: python3 .github/scripts/triage_agent.py
+      - name: Upload triage report
         uses: actions/upload-artifact@v4
         with:
-          name: training-led-triage-${{ github.run_id }}
-          path: |
-            triage-report.json
-            active-resolution-report.json
+          name: training-led-triage-\${{ github.run_id }}
+          path: triage-report.json
           if-no-files-found: error
           retention-days: 30
