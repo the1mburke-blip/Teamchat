@@ -20,22 +20,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Validate active resolver syntax
-        run: python3 -m py_compile triage_agent/active_executor.py
+      - name: Validate triage syntax
+        run: python3 -m py_compile triage_agent/github_intake.py triage_agent/active_executor.py
       - name: Run training-led issue triage
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: python3 -m triage_agent.github_intake
-      - name: Actively resolve one eligible issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          GIT_AUTHOR_NAME: github-actions[bot]
-          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-          GIT_COMMITTER_NAME: github-actions[bot]
-          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      - name: Record verified triage and handoff report
         run: python3 -m triage_agent.active_executor
       - name: Upload triage reports
         uses: actions/upload-artifact@v4
