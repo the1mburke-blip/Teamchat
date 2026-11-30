@@ -17,7 +17,6 @@ from typing import Any
 OWNER, REPO = os.environ.get("GITHUB_REPOSITORY", "").split("/", 1)
 SOURCE_MARKER = "<!-- triage-agent:v2 source={number} -->"
 TASK_MARKER = "<!-- triage-agent-task:v2 source={number} -->"
-MAX_NEW_HANDOFFS = 10
 PROTECTED_ISSUES = {6, 99, 245}
 PROTECTED_TERMS = ("athena", "dsh/cordis", "owner-only", "owner only",
                    "icarus runtime", "icarus harness", "icarus pulse", "icarus controller")
@@ -259,10 +258,6 @@ def main() -> None:
             continue
         recipe = documented_recipe_for(issue, training)
         eligible += 1
-        if created >= MAX_NEW_HANDOFFS:
-            records.append({"source_issue": number, "status": "QUEUED_FOR_NEXT_RUN",
-                            "assigned_to": None, "blocker": "per-run handoff cap reached"})
-            continue
         task_record = create_handoff(issue, recipe)
         records.append(task_record)
         created += 1
@@ -272,7 +267,7 @@ def main() -> None:
         "open_issues_found": len(all_open),
         "eligible_issues_without_existing_handoff": eligible,
         "new_handoffs_created": created,
-        "per_run_handoff_cap": MAX_NEW_HANDOFFS,
+        "per_run_handoff_cap": None,
         "resolution_claimed": False,
         "training_sources_read": list(training.keys()),
         "documented_recipe_blocks_found": sum(len(re.findall(r"(?m)^TRIAGE_RECIPE_BEGIN\\s*$", value)) for value in training.values()),
