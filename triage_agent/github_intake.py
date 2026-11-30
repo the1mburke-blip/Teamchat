@@ -76,12 +76,22 @@ def skip_reason(issue: dict[str, Any]) -> str | None:
         return "protected operational/governance issue"
     labels = {str(x.get("name", "")).casefold() for x in issue.get("labels", [])}
     if labels & PREASSIGNED_LABELS:
-        return "already assigned or externally routed"
+        return "explicit external handoff already exists"
     text = (str(issue.get("title") or "") + "\n" + str(issue.get("body") or "")).casefold()
     if any(term in text for term in PROTECTED_TERMS):
         return "protected operational or owner-only scope"
+    # Old agent-sol labels and bot ICARUS CLAIM/DISPATCH comments are not
+    # proof of acceptance. Only a real agent claim with an active owner and
+    # authenticated actor principal blocks a generic ANY AGENT handoff.
+    claim_pattern = re.compile(r"(?im)^\[STATUS\]\s*CLAIMED\b")
+    active_pattern = re.compile(r"(?im)^\[ACTIVE_OWNER\]\s*(?!NONE\b)([A-Z0-9_-]+)")
+    principal_pattern = re.compile(r"(?im)^\[?ACTOR_PRINCIPAL\]?:?\s*\S+")
+    for comment in comments(number):
+        body = str(comment.get("body") or "")
+        actor = str((comment.get("user") or {}).get("login") or "")
+        if actor != "github-actions[bot]" and claim_pattern.search(body) and active_pattern.search(body) and principal_pattern.search(body):
+            return "explicit active agent claim already recorded"
     return None
-
 
 def task_index(open_issues: list[dict[str, Any]]) -> dict[int, int]:
     found: dict[int, int] = {}
