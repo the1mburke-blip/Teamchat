@@ -278,3 +278,48 @@ def test_github_triage_never_marks_unverified_actions_pass(monkeypatch):
     assert result["status"] == "partial"
     assert result["labels_verified"] is False
     assert result["comment_verified"] is False
+
+def test_github_native_executor_requires_real_executor_and_independent_verifier():
+    task = make_task(
+        task_id="github-issue-999",
+        capabilities=("github.issue.read", "github.issue.triage"),
+        owner_approved=True,
+        metadata={"url": "https://github.com/example/repo/issues/999"},
+    )
+    unconfigured = TriageAgent()
+    queued = unconfigured.intake(task)
+    assert queued.status is TaskStatus.QUEUED
+    assert queued.assigned_to is None
+
+    agent = TriageAgent(
+        github_executor=lambda task: ExecutionResult(
+            True, "GitHub API mutation completed",
+            ("label_readback:triage-agent", "comment_readback:44"),
+        ),
+        verifier=lambda task, result: VerificationResult(
+            True, ("independent_api_readback:labels+comment",)
+        ),
+    )
+    record = agent.intake(task)
+    assert record.status is TaskStatus.READY
+    assert record.assigned_to == "triage_agent"
+    result = agent.dispatch(task.task_id)
+    assert result.status is TaskStatus.PASS
+    assert result.verification.evidence == ("independent_api_readback:labels+comment",)
+
+
+def test_github_native_executor_without_verifier_cannot_self_pass():
+    task = make_task(
+        task_id="github-issue-1000",
+        capabilities=("github.issue.read", "github.issue.triage"),
+        owner_approved=True,
+    )
+    agent = TriageAgent(
+        github_executor=lambda task: ExecutionResult(
+            True, "GitHub API mutation completed", ("comment:44",)
+        ),
+    )
+    agent.intake(task)
+    result = agent.dispatch(task.task_id)
+    assert result.status is TaskStatus.PARTIAL
+    assert result.blockers == ("independent_verifier_unavailable",)
