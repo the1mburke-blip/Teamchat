@@ -18,6 +18,7 @@ HANDOFF_AGENT = "SOL"
 HANDOFF_LABEL = "agent-sol"
 HANDOFF_MARKER = "<!-- triage-handoff:v1 issue={number} -->"
 RESOLUTION_MARKER = "<!-- triage-resolution:v1 issue={number} -->"
+PROTECTED_ISSUES = {6: "canonical team room", 245: "protected Icarus-related issue"}
 TRAINING_DIR = Path("training")
 LEARNED_FILE = Path("icarus/memory/learned.md")
 
@@ -160,6 +161,9 @@ def main():
     ensure_label()
     report = []
     for issue in issues:
+        if issue["number"] in PROTECTED_ISSUES:
+            report.append({"issue": issue["number"], "status": "SKIPPED", "reason": f"protected scope: {PROTECTED_ISSUES[issue['number']]}"})
+            continue
         matches = matching_recipes(issue, recipes)
         if len(matches) == 1 and matches[0]["ACTION"] == "close_issue":
             report.append(resolve(issue, matches[0]))
