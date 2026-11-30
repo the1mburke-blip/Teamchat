@@ -205,12 +205,14 @@ def test_github_issue_intake_creates_queue_records_without_dispatch():
             "title": "Investigate a documentation gap",
             "body": "Read-only investigation requested.",
             "user": {"login": "owner"},
+            "html_url": "https://github.com/example/repo/issues/987",
         },
         {
             "number": 988,
             "title": "Production outage",
             "body": "Data loss risk",
             "user": {"login": "owner"},
+            "html_url": "https://github.com/example/repo/issues/988",
         },
     ])
 
