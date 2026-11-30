@@ -14,25 +14,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  resolve-or-handoff:
+  triage:
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Execute issue resolution or create agent handoff
+      - name: Execute documented resolution or create ANY AGENT handoff
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_ACTOR: ${{ github.actor }}
-        run: python3 auto_resolve_or_handoff.py
-      - name: Upload execution record
+        run: python3 -m triage_agent.github_intake
+      - name: Preserve issue-by-issue execution record
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: auto-resolver-${{ github.run_id }}
-          path: auto-resolver-report.json
+          name: triage-report-${{ github.run_id }}
+          path: triage-report.json
           if-no-files-found: warn
           retention-days: 30
