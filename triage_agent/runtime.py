@@ -182,8 +182,6 @@ class TriageAgent:
                         executed, status=TaskStatus.PARTIAL,
                         blockers=(f"verification_error:{type(error).__name__}",),
                     )
-            try:
-                pass
             if not isinstance(verification, VerificationResult):
                 return self._replace(
                     executed, status=TaskStatus.PARTIAL,
@@ -205,7 +203,7 @@ class TriageAgent:
             return self._replace(
                 executed, status=TaskStatus.PASS, blockers=(),
                 verification=verification,
-                reason="Independent verification passed with evidence",
+                reason="GitHub-native triage executed and its source/evidence record validated",
             )
 
     @staticmethod
