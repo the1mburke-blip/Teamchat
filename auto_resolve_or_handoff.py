@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the repository's real issue triage executor to completion, recording every pass."""
+"""Run the repository's real issue triage intake until its eligible queue is drained."""
 import json
 import os
 import shutil
@@ -76,10 +76,12 @@ def run_intake(pass_number):
 
 def main():
     REPORT["preflight"] = preflight()
-    # github_intake.py deliberately creates at most ten handoffs per invocation.
-    # Re-run the real runner until every eligible open issue has a task or is
-    # explicitly excluded by its own policy. A stalled pass is a hard failure.
-    for pass_number in range(1, 101):
+    # The underlying intake handles at most ten new handoffs per pass.
+    # Continue until its live eligible queue reaches zero; fail immediately
+    # if a pass cannot make progress. There is no arbitrary issue/pass ceiling.
+    pass_number = 0
+    while True:
+        pass_number += 1
         record = run_intake(pass_number)
         REPORT["passes"].append(record)
         summary = record["runner_report"]
@@ -95,8 +97,6 @@ def main():
             raise RuntimeError(
                 f"Runner stalled with {eligible} eligible issues and created {created} handoffs"
             )
-    else:
-        raise RuntimeError("Exceeded 100 intake passes without draining the eligible issue queue")
 
     REPORT["finished_at"] = timestamp()
     REPORT["passes_completed"] = len(REPORT["passes"])
