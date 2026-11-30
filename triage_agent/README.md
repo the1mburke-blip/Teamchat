@@ -8,19 +8,21 @@ or existing Icarus workflows.
 
 - Validates incoming task records and rejects malformed or protected targets.
 - Assigns a deterministic priority and risk classification.
-- Executes GitHub-native issue intake and triage through its built-in executor.
+- Executes GitHub-native issue triage through GitHub API label/comment mutations with independent readback.
 - Uses external handoff only when a task explicitly requires a capability outside GitHub.
 - Selects an external adapter only when it supports every requested external capability.
 - Requires explicit owner approval and dispatch before task execution.
-- Requires an independent verifier and evidence before returning PASS.
+- Requires an injected GitHub executor and independent verifier before runtime dispatch can return PASS.
 - Records PARTIAL/BLOCKED outcomes instead of upgrading unverified work to PASS.
 
 ## Extension points
 
-The built-in triage agent handles GitHub-native issue reading and classification.
-External adapters are only for actions that require services or capabilities
-outside GitHub. Those tasks are handed off rather than silently treated as
-unavailable GitHub work.
+The live GitHub Actions runner reads eligible open issues, classifies priority/risk,
+applies triage labels, posts one idempotent assessment comment, and verifies both
+mutations by fresh GitHub API readback. Explicitly assigned tasks, protected
+Icarus/owner-only tasks, and external-service tasks are skipped or handed off.
+This is triage execution, not a claim that arbitrary code issues have been fixed.
+Code-resolution work requires a task-specific implementation and reviewed PR.
 
 An external executor is a callable accepting a Task and returning
 ExecutionResult. A verifier is a separate callable accepting the task and
@@ -29,9 +31,8 @@ execution result and returning VerificationResult.
 ## Hard boundary
 
 The policy rejects write targets under icarus/, .github/, dsh/cordis/, .git/,
-and local environment-secret files. This is intentionally conservative until
-the isolated runtime has been reviewed and the exact GAS integration contract
-has been approved.
+and local environment-secret files. The live workflow has issues:write only;
+contents remain read-only. It cannot change source code, workflows, Icarus, or GAS.
 
 ## Run tests
 
