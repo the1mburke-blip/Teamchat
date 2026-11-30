@@ -27,10 +27,12 @@ class TriageAgent:
         adapters: Mapping[str, Executor] | None = None,
         verifier: Verifier | None = None,
         policy: TriagePolicy | None = None,
+        github_executor: Executor | None = None,
     ) -> None:
         self._profiles = tuple(profiles)
         self._adapters = dict(adapters or {})
         self._verifier = verifier
+        self._github_executor = github_executor
         self._policy = policy or TriagePolicy()
         self._records: dict[str, TriageRecord] = {}
         self._lock = RLock()
@@ -59,7 +61,8 @@ class TriageAgent:
 
     def _select_executor(self, task: Task) -> str | None:
         requested = set(task.capabilities)
-        if requested and requested.issubset(self.GITHUB_NATIVE_CAPABILITIES):
+        if (requested and requested.issubset(self.GITHUB_NATIVE_CAPABILITIES)
+                and self._github_executor is not None):
             return "triage_agent"
         for profile in self._profiles:
             if requested.issubset(set(profile.capabilities)) and profile.name in self._adapters:
@@ -135,7 +138,7 @@ class TriageAgent:
             dispatched = self._replace(record, status=TaskStatus.DISPATCHED, blockers=())
             try:
                 if record.assigned_to == "triage_agent":
-                    result = self._execute_github_native(record.task)
+                    result = self._github_executor(record.task)
                 else:
                     adapter = self._adapters.get(record.assigned_to)
                     if adapter is None:
@@ -165,11 +168,7 @@ class TriageAgent:
                     executed, status=TaskStatus.BLOCKED,
                     blockers=("execution_incomplete",),
                 )
-            if self._verifier is None and record.assigned_to == "triage_agent":
-                verification = VerificationResult(
-                    True, tuple(result.evidence), (),
-                )
-            elif self._verifier is None:
+            if self._verifier is None:
                 return self._replace(
                     executed, status=TaskStatus.PARTIAL,
                     blockers=("independent_verifier_unavailable",),
@@ -205,23 +204,6 @@ class TriageAgent:
                 verification=verification,
                 reason="GitHub-native triage executed and its source/evidence record validated",
             )
-
-    @staticmethod
-    def _execute_github_native(task: Task) -> ExecutionResult:
-        """Execute the built-in GitHub-native triage operation."""
-        url = task.metadata.get("url", "")
-        if not url:
-            return ExecutionResult(
-                False, "GitHub-native execution requires a source issue URL",
-                ("missing_github_issue_url",),
-            )
-        priority, risk = TriageAgent.classify(task)
-        return ExecutionResult(
-            True,
-            "GitHub issue was read and triaged by the triage agent",
-            (f"source_issue_read:{url}", f"priority:{priority.value}", f"risk:{risk.value}"),
-            {"execution_domain": "github", "handoff": "not_required"},
-        )
 
     def get(self, task_id: str) -> TriageRecord | None:
         with self._lock:
