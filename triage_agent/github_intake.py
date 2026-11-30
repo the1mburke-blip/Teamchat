@@ -8,7 +8,7 @@ from . import ExecutionResult, Task, TriageAgent, VerificationResult
 MARKER = "<!-- triage-agent-loop:v2 issue={number} -->"
 AGENTS = {"SOL", "LUNA", "CLAUDE", "DEEPSEEK", "PRIME"}
 PROTECTED = {6, 245}
-PROTECTED_TERMS = ("icarus", "athena.gs", "icarus-pulse", "credential", "payment approval")
+PROTECTED_TERMS = ("icarus runtime", "icarus-pulse", "icarus/", "athena.gs", "operational icarus", "credential leak", "credential rotation", "payment approval")
 TRAINING_FILES = ("training.md", "learned.md", "TRAINING_MATRIX.md")
 
 def gh(method, endpoint, payload=None):
