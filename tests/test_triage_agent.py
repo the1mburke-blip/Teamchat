@@ -299,6 +299,7 @@ def test_github_native_executor_requires_real_executor_and_independent_verifier(
     queued = unconfigured.intake(task)
     assert queued.status is TaskStatus.QUEUED
     assert queued.assigned_to is None
+    assert queued.blockers == ("github_native_executor_unavailable",)
 
     agent = TriageAgent(
         github_executor=lambda task: ExecutionResult(
