@@ -39,7 +39,7 @@ def main():
   for issue in issues:
    n=int(issue["number"]); body=str(issue.get("body") or ""); title=str(issue.get("title") or "")
    labels={str(x.get("name","")).casefold() for x in issue.get("labels",[])}
-   if "pull_request" in issue or issue.get("assignees") or n in {6,99,245} or "triage-agent-task:v2 source=" in body or labels & {"external-handoff","triage-agent-active"}: continue
+   if "pull_request" in issue or issue.get("assignees") or n in {6,99,182,245} or "triage-agent-task:v2 source=" in body or labels & {"external-handoff","triage-agent-active"}: continue
    if any(x in (title+"\n"+body).lower() for x in ("icarus runtime","icarus harness","owner-only","owner only","athena","dsh/cordis")): continue
    cs=pages(f"repos/{REPO}/issues/{n}/comments?per_page=100")
    if not any(f"<!-- triage-agent:v2 source={n} -->" in str(c.get("body") or "") for c in cs): continue
@@ -80,8 +80,8 @@ def main():
    try:
     answer=request_completion(payload,key)
    except HTTPError as e:
-    if e.code!=429: raise
-    summary="Automated resolution was rate-limited by OpenRouter (HTTP 429) after bounded Retry-After-aware retries. Existing triage task remains available for another agent; no resolution was claimed."
+    if e.code not in (429,503): raise
+    summary=f"Automated resolution was rate-limited by OpenRouter (HTTP {e.code}) after bounded Retry-After-aware retries. Existing triage task remains available for another agent; no resolution was claimed."
     task_refs=", ".join("#"+str(t["number"]) for t in tasks) or "none found"
     note="<!-- triage-agent-handoff:v1 -->\n[STATUS] HANDOFF_REQUIRED\n"+summary+"\nExisting handoff task issue(s): "+task_refs
     posted=run(["gh","api","--method","POST",f"repos/{REPO}/issues/{n}/comments","-f","body="+note])
