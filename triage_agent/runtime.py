@@ -56,7 +56,7 @@ class TriageAgent:
     GITHUB_NATIVE_CAPABILITIES = {
         "github.issue.read", "github.issue.triage", "github.repo.read",
         "github.branch.create", "github.commit.create", "github.pull_request.create",
-        "github.issue.comment", "github.issue.label", "github.issue.close",
+        "github.issue.comment", "github.issue.label",
     }
 
     def _select_executor(self, task: Task) -> str | None:
