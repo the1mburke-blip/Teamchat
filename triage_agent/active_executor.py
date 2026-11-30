@@ -1,4 +1,5 @@
-import json, os, re, subprocess, urllib.request
+import json, os, re, subprocess, time, urllib.request
+from urllib.error import HTTPError
 from pathlib import Path, PurePosixPath
 REPO=os.environ["GITHUB_REPOSITORY"]
 MODEL="particle-ai/particle-1:free"
@@ -14,6 +15,19 @@ def pages(p):
  if r.returncode: raise RuntimeError(r.stderr[-1000:])
  data=json.loads(r.stdout)
  return [item for page in data for item in page] if data and isinstance(data[0],list) else data
+def request_completion(payload,key):
+ url="https://openrouter.ai/api/v1/chat/completions"
+ for attempt in range(3):
+  req=urllib.request.Request(url,data=json.dumps(payload).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","HTTP-Referer":"https://github.com/"+REPO})
+  try:
+   with urllib.request.urlopen(req,timeout=120) as res: return json.loads(res.read().decode())
+  except HTTPError as e:
+   if e.code not in (429,503) or attempt==2: raise
+   retry=e.headers.get("Retry-After") if e.headers else None
+   try: delay=max(1,min(180,float(retry))) if retry else 60*(attempt+1)
+   except (TypeError,ValueError): delay=60*(attempt+1)
+   time.sleep(delay)
+ raise RuntimeError("OpenRouter retries exhausted")
 def validate_repo_path(p):
  q=PurePosixPath(str(p).replace("\\","/"))
  if not p or q.is_absolute() or any(x in ("",".","..") for x in q.parts) or q.parts[0].lower() in DENIED or q.name.startswith(".env") or q.suffix in {".pem",".key"}: raise ValueError("protected/noncanonical path")
@@ -25,7 +39,7 @@ def main():
   for issue in issues:
    n=int(issue["number"]); body=str(issue.get("body") or ""); title=str(issue.get("title") or "")
    labels={str(x.get("name","")).casefold() for x in issue.get("labels",[])}
-   if "pull_request" in issue or issue.get("assignees") or n in {6,99,245} or "triage-agent-task:v2 source=" in body or labels & {"external-handoff","triage-agent-active"}: continue
+   if "pull_request" in issue or issue.get("assignees") or n in {6,99,182,245} or "triage-agent-task:v2 source=" in body or labels & {"external-handoff","triage-agent-active"}: continue
    if any(x in (title+"\n"+body).lower() for x in ("icarus runtime","icarus harness","owner-only","owner only","athena","dsh/cordis")): continue
    cs=pages(f"repos/{REPO}/issues/{n}/comments?per_page=100")
    if not any(f"<!-- triage-agent:v2 source={n} -->" in str(c.get("body") or "") for c in cs): continue
@@ -63,8 +77,19 @@ def main():
    prompt={"repo":REPO,"issue":n,"title":title,"body":body[:9000],"comments":"\n".join(str(c.get("body") or "")[:1500] for c in cs[-8:]),"tree":run(["git","ls-files"]).stdout[:10000],"source":"\n".join(snippets)[:30000]}
    key=os.environ["OPENROUTER_API_KEY"]
    payload={"model":MODEL,"temperature":0.1,"max_tokens":7000,"response_format":{"type":"json_object"},"messages":[{"role":"system","content":"Actively solve this GitHub issue. Return JSON only: requires_handoff boolean, summary string, patch string. If the issue requires external account access, live service checks, credentials, or clarification outside this repository, set requires_handoff true and return an empty patch. Otherwise provide a unified git diff for repository work. Minimal changes only. Never touch .github, icarus, dsh, secrets, credentials or owner-only scope. Never delete or rename files. Never claim tests ran."},{"role":"user","content":json.dumps(prompt)}]}
-   req=urllib.request.Request("https://openrouter.ai/api/v1/chat/completions",data=json.dumps(payload).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","HTTP-Referer":"https://github.com/"+REPO})
-   with urllib.request.urlopen(req,timeout=120) as res: answer=json.loads(res.read().decode())
+   try:
+    answer=request_completion(payload,key)
+   except HTTPError as e:
+    if e.code not in (429,503): raise
+    summary=f"Automated resolution was rate-limited by OpenRouter (HTTP {e.code}) after bounded Retry-After-aware retries. Existing triage task remains available for another agent; no resolution was claimed."
+    task_refs=", ".join("#"+str(t["number"]) for t in tasks) or "none found"
+    note="<!-- triage-agent-handoff:v1 -->\n[STATUS] HANDOFF_REQUIRED\n"+summary+"\nExisting handoff task issue(s): "+task_refs
+    posted=run(["gh","api","--method","POST",f"repos/{REPO}/issues/{n}/comments","-f","body="+note])
+    if posted.returncode: raise RuntimeError("rate-limit handoff receipt failed: "+posted.stderr[-1000:])
+    check=api(f"repos/{REPO}/issues/{n}/comments?per_page=100")
+    if not any("<!-- triage-agent-handoff:v1 -->" in str(c.get("body") or "") and summary in str(c.get("body") or "") for c in check): raise RuntimeError("rate-limit handoff receipt readback failed")
+    report["results"].append({"issue":n,"status":"HANDOFF_REQUIRED","summary":summary,"task_issues":[int(t["number"]) for t in tasks]})
+    continue
    proposal=json.loads(answer["choices"][0]["message"]["content"])
    patch=str(proposal.get("patch") or "")
    if proposal.get("requires_handoff") or not patch:
