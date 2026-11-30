@@ -29,7 +29,7 @@ def _jsonable(value):
 def fetch_open_issues(repository: str) -> list[dict]:
     completed = subprocess.run(
         [
-            "gh", "api", "--paginate",
+            "gh", "api", "--paginate", "--slurp",
             f"repos/{repository}/issues?state=open&per_page=100",
         ],
         check=True, capture_output=True, text=True, timeout=60,
@@ -37,7 +37,12 @@ def fetch_open_issues(repository: str) -> list[dict]:
     payload = json.loads(completed.stdout)
     if not isinstance(payload, list):
         raise ValueError("GitHub API returned a non-list issue payload")
-    return [item for item in payload if "pull_request" not in item]
+    # --slurp returns one array per page; flatten without losing page boundaries.
+    pages = payload if payload and isinstance(payload[0], list) else [payload]
+    return [
+        item for page in pages for item in page
+        if isinstance(item, dict) and "pull_request" not in item
+    ]
 
 
 def triage_issues(issues: list[dict]) -> list[dict]:
