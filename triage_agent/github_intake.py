@@ -1,8 +1,8 @@
-"""Generic, idempotent Teamchat issue triage and agent handoff runner.
+"""Deterministic Teamchat issue resolver and generic agent handoff runner.
 
-This runner never impersonates an agent and never closes a source issue.
-It creates a separate task issue addressed to ANY AVAILABLE EXECUTOR, then
-tracks claims and reported outcomes through fresh GitHub readbacks.
+Only an explicit, matching TRIAGE_RECIPE in the canonical training sources
+may authorize an automated resolution. Every other eligible open issue gets
+a real task issue for ANY AVAILABLE EXECUTOR. All writes are read back.
 """
 from __future__ import annotations
 
@@ -11,44 +11,45 @@ import json
 import os
 import re
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-OWNER, REPO = os.environ.get("GITHUB_REPOSITORY", "").split("/", 1)
-SOURCE_MARKER = "<!-- triage-agent:v2 source={number} -->"
-TASK_MARKER = "<!-- triage-agent-task:v2 source={number} -->"
-MAX_NEW_HANDOFFS = 10
-PROTECTED_ISSUES = {6, 99, 245}
-PROTECTED_TERMS = ("athena", "dsh/cordis", "owner-only", "owner only",
-                   "icarus runtime", "icarus harness", "icarus pulse", "icarus controller")
-PREASSIGNED_LABELS = {"external-handoff"}
+REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "")
+if REPOSITORY.count("/") != 1:
+    raise RuntimeError("GITHUB_REPOSITORY must be owner/repository")
+OWNER, REPO = REPOSITORY.split("/", 1)
+API_ROOT = f"repos/{OWNER}/{REPO}"
+SOURCE_MARKER = "<!-- triage-agent:v3 source={number} -->"
+TASK_MARKER = "<!-- triage-agent-task:v3 source={number} -->"
+PROTECTED_API = re.compile(rf"^{re.escape(API_ROOT)}/issues(?:/\d+(?:/comments)?)?$")
+REPORT: dict[str, Any] = {
+    "repository": REPOSITORY,
+    "started_at": datetime.now(timezone.utc).isoformat(),
+    "records": [],
+}
 
 
 def gh(method: str, endpoint: str, payload: dict[str, Any] | None = None):
     method = method.upper()
-    if method not in {"GET", "POST"}:
-        raise RuntimeError("Only read and issue-create/comment/label operations are allowed")
-    allowed_post = (
-        re.fullmatch(rf"repos/{re.escape(OWNER)}/{re.escape(REPO)}/issues", endpoint)
-        or re.fullmatch(rf"repos/{re.escape(OWNER)}/{re.escape(REPO)}/issues/\d+/comments", endpoint)
-        or re.fullmatch(rf"repos/{re.escape(OWNER)}/{re.escape(REPO)}/issues/\d+/labels", endpoint)
-        or re.fullmatch(rf"repos/{re.escape(OWNER)}/{re.escape(REPO)}/labels", endpoint)
-    )
-    if method == "POST" and not allowed_post:
-        raise RuntimeError(f"Write endpoint is outside triage scope: {endpoint}")
-    cmd = ["gh", "api", "--method", method, endpoint]
-    kwargs: dict[str, Any] = {"check": True, "capture_output": True, "text": True, "timeout": 60}
+    if method not in {"GET", "POST", "PATCH"}:
+        raise RuntimeError(f"Unsupported GitHub method: {method}")
+    if method != "GET" and not PROTECTED_API.fullmatch(endpoint):
+        raise RuntimeError(f"Write endpoint outside issue resolution scope: {endpoint}")
+    command = ["gh", "api", "--method", method, endpoint]
+    kwargs: dict[str, Any] = {"check": True, "capture_output": True,
+                              "text": True, "timeout": 90}
     if payload is not None:
-        cmd += ["--input", "-"]
+        command += ["--input", "-"]
         kwargs["input"] = json.dumps(payload)
-    output = subprocess.run(cmd, **kwargs).stdout
+    output = subprocess.run(command, **kwargs).stdout
     return json.loads(output) if output.strip() else {}
 
 
 def pages(endpoint: str) -> list[dict[str, Any]]:
     raw = subprocess.run(
         ["gh", "api", "--paginate", "--slurp", endpoint],
-        check=True, capture_output=True, text=True, timeout=120,
+        check=True, capture_output=True, text=True, timeout=180,
     ).stdout
     data = json.loads(raw)
     if not isinstance(data, list):
@@ -56,116 +57,104 @@ def pages(endpoint: str) -> list[dict[str, Any]]:
     return [item for page in data for item in page] if data and isinstance(data[0], list) else data
 
 
-def ensure_label(name: str, description: str) -> None:
-    labels = gh("GET", f"repos/{OWNER}/{REPO}/labels?per_page=100")
-    if any(str(x.get("name", "")).casefold() == name.casefold() for x in labels):
-        return
-    gh("POST", f"repos/{OWNER}/{REPO}/labels", {
-        "name": name, "color": "ededed", "description": description,
-    })
-
-
-def comments(issue_number: int) -> list[dict[str, Any]]:
-    return pages(f"repos/{OWNER}/{REPO}/issues/{issue_number}/comments?per_page=100")
-
 def read_training_sources() -> dict[str, str]:
-    """Read the canonical training matrix and learned memory for this run."""
+    # These are the repository's actual canonical training sources.
     sources = {
-        "TRAINING_MATRIX.md": f"repos/{OWNER}/{REPO}/contents/TRAINING_MATRIX.md",
-        "icarus/memory/learned.md": f"repos/{OWNER}/{REPO}/contents/icarus/memory/learned.md",
+        "TRAINING_MATRIX.md": f"{API_ROOT}/contents/TRAINING_MATRIX.md",
+        "icarus/memory/learned.md": f"{API_ROOT}/contents/icarus/memory/learned.md",
     }
     loaded: dict[str, str] = {}
     for path, endpoint in sources.items():
         item = gh("GET", endpoint)
         if item.get("encoding") != "base64" or not item.get("content"):
-            raise RuntimeError(f"Training source could not be decoded: {path}")
+            raise RuntimeError(f"Cannot read canonical training source: {path}")
         loaded[path] = base64.b64decode(item["content"]).decode("utf-8")
     return loaded
 
 
-def documented_recipe_for(issue: dict[str, Any], training: dict[str, str]) -> str | None:
-    """Only explicit TRIAGE_RECIPE blocks are executable; prose is not a recipe."""
+def recipes_for(issue: dict[str, Any], training: dict[str, str]) -> list[dict[str, str]]:
     corpus = "\n".join(training.values())
-    blocks = re.findall(r"(?ms)^TRIAGE_RECIPE_BEGIN\s*\n(.*?)^TRIAGE_RECIPE_END\s*$", corpus)
-    issue_text = (str(issue.get("title") or "") + "\n" + str(issue.get("body") or "")).casefold()
+    blocks = re.findall(
+        r"(?ms)^TRIAGE_RECIPE_BEGIN\s*\n(.*?)^TRIAGE_RECIPE_END\s*$", corpus
+    )
+    text = (str(issue.get("title") or "") + "\n" +
+            str(issue.get("body") or "")).casefold()
+    matches = []
     for block in blocks:
-        match = re.search(r"(?im)^MATCH_TERMS:\s*(.+)$", block)
-        if not match:
-            continue
-        terms = [term.strip().casefold() for term in match.group(1).split(",") if term.strip()]
-        if terms and all(term in issue_text for term in terms):
-            return block
-    return None
+        fields = {}
+        for line in block.splitlines():
+            match = re.match(r"^([A-Z_]+):\s*(.*)$", line.strip())
+            if match:
+                fields[match.group(1)] = match.group(2).strip()
+        terms = [x.strip().casefold() for x in fields.get("MATCH_TERMS", "").split(",") if x.strip()]
+        if terms and all(term in text for term in terms):
+            matches.append(fields)
+    return matches
 
 
-def skip_reason(issue: dict[str, Any]) -> str | None:
-    number = int(issue["number"])
-    if "<!-- triage-agent-task:v2 source=" in str(issue.get("body") or ""):
-        return "triage-generated task issue"
-    if number in PROTECTED_ISSUES:
-        return "protected operational/governance issue"
-    labels = {str(x.get("name", "")).casefold() for x in issue.get("labels", [])}
-    if labels & PREASSIGNED_LABELS:
-        return "explicit external handoff already exists"
-    text = (str(issue.get("title") or "") + "\n" + str(issue.get("body") or "")).casefold()
-    if any(term in text for term in PROTECTED_TERMS):
-        return "protected operational or owner-only scope"
-    # Old agent-sol labels and bot ICARUS CLAIM/DISPATCH comments are not
-    # proof of acceptance. Only a real agent claim with an active owner and
-    # authenticated actor principal blocks a generic ANY AGENT handoff.
-    claim_pattern = re.compile(r"(?im)^\[STATUS\]\s*CLAIMED\b")
-    active_pattern = re.compile(r"(?im)^\[ACTIVE_OWNER\]\s*(?!NONE\b)([A-Z0-9_-]+)")
-    principal_pattern = re.compile(r"(?im)^\[?ACTOR_PRINCIPAL\]?:?\s*\S+")
-    for comment in comments(number):
-        body = str(comment.get("body") or "")
-        actor = str((comment.get("user") or {}).get("login") or "")
-        if actor != "github-actions[bot]" and claim_pattern.search(body) and active_pattern.search(body) and principal_pattern.search(body):
-            return "explicit active agent claim already recorded"
-    return None
+def issue_comments(number: int) -> list[dict[str, Any]]:
+    return pages(f"{API_ROOT}/issues/{number}/comments?per_page=100")
 
-def task_index(open_issues: list[dict[str, Any]]) -> dict[int, int]:
-    found: dict[int, int] = {}
-    for item in open_issues:
+
+def active_claim(issue: dict[str, Any]) -> str | None:
+    claim = re.compile(r"(?im)^\[STATUS\]\s*CLAIMED\b")
+    owner = re.compile(r"(?im)^\[ACTIVE_OWNER\]\s*(?!NONE\b)([A-Z0-9_-]+)")
+    principal = re.compile(r"(?im)^\[?ACTOR_PRINCIPAL\]?:?\s*(\S+)")
+    for item in issue_comments(int(issue["number"])):
         body = str(item.get("body") or "")
-        match = re.search(r"<!-- triage-agent-task:v2 source=(\d+) -->", body)
+        actor = str((item.get("user") or {}).get("login") or "")
+        match_owner, match_principal = owner.search(body), principal.search(body)
+        if (actor and actor != "github-actions[bot]" and claim.search(body)
+                and match_owner and match_principal
+                and match_principal.group(1).casefold() == actor.casefold()):
+            return actor
+    return None
+
+
+def task_index(issues: list[dict[str, Any]]) -> dict[int, int]:
+    index = {}
+    for issue in issues:
+        match = re.search(
+            r"<!-- triage-agent-task:v[23] source=(\d+) -->",
+            str(issue.get("body") or ""),
+        )
         if match:
-            found[int(match.group(1))] = int(item["number"])
-    return found
+            index[int(match.group(1))] = int(issue["number"])
+    return index
 
 
-def state_for_task(task: dict[str, Any]) -> tuple[str, str | None]:
-    task_comments = comments(int(task["number"]))
-    bodies = [str(x.get("body") or "") for x in task_comments]
-    joined = "\n".join(bodies)
-    if task.get("state") == "closed":
-        if re.search(r"(?im)^\[STATUS\]\s*(?:PASS|COMPLETED|DONE)\b", joined):
-            return "CLOSED_AGENT_REPORTED_PASS_PENDING_VERIFICATION", None
-        return "CLOSED_WITHOUT_VERIFIED_PASS", None
-    if re.search(r"(?im)^\[STATUS\]\s*(?:BLOCKED|HANDOFF_REQUIRED)\b", joined):
-        return "AGENT_REPORTED_BLOCKED", None
-    if re.search(r"(?im)^\[STATUS\]\s*(?:PASS|COMPLETED|DONE)\b", joined):
-        return "AGENT_REPORTED_PASS_PENDING_VERIFICATION", None
-    for comment in task_comments:
-        body = str(comment.get("body") or "")
-        actor = str((comment.get("user") or {}).get("login") or "")
-        owner = re.search(r"(?im)^\[ACTIVE_OWNER\]\s*(?!NONE\b)([A-Z0-9_-]+)", body)
-        principal = re.search(r"(?im)^\[?ACTOR_PRINCIPAL\]?:?\s*([^\s]+)", body)
-        if (re.search(r"(?im)^\[STATUS\]\s*CLAIMED\b", body)
-                and actor and actor != "github-actions[bot]"
-                and owner and principal and principal.group(1).casefold() == actor.casefold()):
-            return "AGENT_CLAIMED", actor
-    return "AWAITING_AGENT_CLAIM", None
+def execute_documented_recipe(issue: dict[str, Any], recipe: dict[str, str]) -> dict[str, Any]:
+    """Execute only the narrow, explicit close-issue recipe contract."""
+    number = int(issue["number"])
+    action = recipe.get("ACTION", "").casefold()
+    comment = recipe.get("COMMENT", "").strip()
+    reason = recipe.get("CLOSE_REASON", "completed").casefold()
+    if action != "close_issue" or not comment or reason not in {"completed", "not_planned"}:
+        raise RuntimeError("Matching recipe has no supported, fully specified execution action")
+    gh("POST", f"{API_ROOT}/issues/{number}/comments", {"body": comment})
+    comment_readback = issue_comments(number)
+    if not any(str(x.get("body") or "") == comment for x in comment_readback):
+        raise RuntimeError(f"Resolution comment for issue #{number} failed readback")
+    gh("PATCH", f"{API_ROOT}/issues/{number}", {
+        "state": "closed", "state_reason": reason,
+    })
+    final = gh("GET", f"{API_ROOT}/issues/{number}")
+    if final.get("state") != "closed" or final.get("state_reason") != reason:
+        raise RuntimeError(f"Resolution state for issue #{number} failed readback")
+    return {
+        "source_issue": number,
+        "status": "RESOLVED_AND_VERIFIED",
+        "actions": ["posted documented resolution", "closed issue using documented reason",
+                    "read back comment and final issue state"],
+        "final_state": final.get("state"),
+        "state_reason": final.get("state_reason"),
+    }
 
 
-def create_handoff(source: dict[str, Any], recipe: str | None = None) -> dict[str, Any]:
+def create_handoff(source: dict[str, Any], reason: str) -> dict[str, Any]:
     number = int(source["number"])
     marker = TASK_MARKER.format(number=number)
     title = f"[ANY AGENT][REQUESTED] Resolve Teamchat issue #{number}: {source.get('title', '')}"
-    recipe_context = (
-        "\\nMATCHING DOCUMENTED TRAINING RECIPE (context only; executor must follow its own preflight):\\n"
-        + recipe if recipe else
-        "\\nTRAINING REVIEW: canonical training sources were read; no matching executable recipe was found.\\n"
-    )
     body = (
         f"{marker}\n"
         f"[TASK_ID] TEAMCHAT-TRIAGE-{number}\n"
@@ -174,125 +163,116 @@ def create_handoff(source: dict[str, Any], recipe: str | None = None) -> dict[st
         "[STATUS] REQUESTED\n"
         "[ACTIVE_OWNER] NONE\n"
         "[PROPOSED_BY] Teamchat triage workflow\n"
-        "[OBJECTIVE] Resolve the source issue below. Use available tools and repository context. "
-        "If you cannot safely complete it, record BLOCKED with evidence and the next different approach.\n\n"
+        "[OBJECTIVE] Execute the source request. Use the available tools and repository context. "
+        "Record actions and evidence. If blocked, record the exact blocker and next different approach.\n\n"
         f"SOURCE ISSUE: https://github.com/{OWNER}/{REPO}/issues/{number}\n"
         f"SOURCE TITLE: {source.get('title', '')}\n\n"
         "SOURCE REQUEST:\n"
-        f"{str(source.get('body') or '(no body supplied)')[:12000]}\n"
-        f"{recipe_context}\n"
+        f"{str(source.get('body') or '(no body supplied)')[:12000]}\n\n"
+        f"TRIAGE RESULT: BLOCKED — {reason}\n"
         "CLAIM CONTRACT:\n"
-        "- Any eligible agent may claim; this task is not assigned to Sol or another named agent.\n"
-        "- Claim by commenting [STATUS] CLAIMED, [ACTIVE_OWNER] with your actual agent identity, "
-        "authenticated actor principal, UTC timestamp, baseline SHA, and preflight.\n"
-        "- Do not claim another agent's identity or treat issue creation as acceptance.\n"
-        "- Record each action, tool/endpoint, result, evidence, and current task state in comments.\n"
-        "- Report [STATUS] PASS only with independently checkable evidence; otherwise BLOCKED/PARTIAL.\n"
-        "- Do not close the source issue until the underlying request is resolved and verified.\n"
-        "- No paid services or unrelated architecture/production changes.\n"
+        "- Any available agent may claim; no agent is preselected.\n"
+        "- Claim only under your real identity and authenticated actor principal.\n"
+        "- Record each action, endpoint, result, evidence and current state.\n"
+        "- Report PASS only with independently checkable evidence.\n"
+        "- Do not close the source issue until its request is resolved and verified.\n"
     )
-    task = gh("POST", f"repos/{OWNER}/{REPO}/issues", {"title": title, "body": body})
+    task = gh("POST", f"{API_ROOT}/issues", {"title": title, "body": body})
     task_number = int(task["number"])
-    for label, description in (
-        ("agent-any", "Open task available to any eligible agent"),
-        ("triage-agent-task", "Created by the generic Teamchat triage workflow"),
-        ("task", "Task handoff"),
-    ):
-        ensure_label(label, description)
-    gh("POST", f"repos/{OWNER}/{REPO}/issues/{task_number}/labels",
-       {"labels": ["agent-any", "triage-agent-task", "task"]})
-    readback = gh("GET", f"repos/{OWNER}/{REPO}/issues/{task_number}")
-    if readback.get("state") != "open" or marker not in str(readback.get("body") or ""):
+    task_readback = gh("GET", f"{API_ROOT}/issues/{task_number}")
+    if task_readback.get("state") != "open" or marker not in str(task_readback.get("body") or ""):
         raise RuntimeError(f"Task issue #{task_number} failed creation readback")
-    read_labels = {str(x.get("name", "")).casefold()
-                   for x in readback.get("labels", [])}
-    if not {"agent-any", "triage-agent-task"}.issubset(read_labels):
-        raise RuntimeError(f"Task issue #{task_number} missing generic routing labels")
     source_marker = SOURCE_MARKER.format(number=number)
     note = (
         f"{source_marker}\n"
         f"**Handoff created and read back:** #{task_number}\n"
-        "Route: **ANY AVAILABLE EXECUTOR** (agent-any).\n"
-        "State: **AWAITING_AGENT_CLAIM**. Issue creation is not agent acceptance or resolution.\n"
-        "The source issue remains open pending verified completion."
+        "**Route:** ANY AVAILABLE EXECUTOR.\n"
+        "**State:** AWAITING_AGENT_CLAIM. Creation is not acceptance or resolution.\n"
+        f"**Reason:** {reason}\n"
+        "Source issue remains open pending independently verified completion."
     )
-    gh("POST", f"repos/{OWNER}/{REPO}/issues/{number}/comments", {"body": note})
-    source_comments = comments(number)
-    if not any(source_marker in str(x.get("body") or "") for x in source_comments):
-        raise RuntimeError(f"Source issue #{number} handoff comment readback failed")
+    gh("POST", f"{API_ROOT}/issues/{number}/comments", {"body": note})
+    if not any(source_marker in str(x.get("body") or "")
+               for x in issue_comments(number)):
+        raise RuntimeError(f"Source issue #{number} handoff record failed readback")
     return {
-        "source_issue": number, "task_issue": task_number,
-        "status": "AWAITING_AGENT_CLAIM", "assigned_to": None,
-        "actions": ["created generic task issue", "applied agent-any/task labels",
-                    "posted source issue handoff comment", "read back task and source"],
+        "source_issue": number,
+        "task_issue": task_number,
+        "status": "AWAITING_AGENT_CLAIM",
+        "assigned_to": None,
+        "actions": ["created generic agent task", "read back task issue",
+                    "recorded handoff on source issue", "read back source comment"],
         "resolution_claimed": False,
     }
 
 
 def main() -> None:
-    if not OWNER or not REPO:
-        raise RuntimeError("GITHUB_REPOSITORY must be owner/repository")
-    ensure_label("agent-any", "Open task available to any eligible agent")
-    ensure_label("triage-agent-task", "Created by the generic Teamchat triage workflow")
+    if not (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")):
+        raise RuntimeError("GitHub Actions token missing")
+    repository = gh("GET", API_ROOT)
+    if str(repository.get("full_name", "")).casefold() != REPOSITORY.casefold():
+        raise RuntimeError("Authenticated repository readback mismatch")
     training = read_training_sources()
-    all_repository_issues = [x for x in pages(f"repos/{OWNER}/{REPO}/issues?state=all&per_page=100")
-                             if "pull_request" not in x]
-    all_open = [x for x in all_repository_issues if x.get("state") == "open"]
-    index = task_index(all_repository_issues)
-    records: list[dict[str, Any]] = []
-    created = 0
-    eligible = 0
-    for issue in all_open:
-        number = int(issue["number"])
-        reason = skip_reason(issue)
-        if reason:
-            records.append({"source_issue": number, "status": "SKIPPED",
-                            "assigned_to": None, "blocker": reason})
-            continue
-        if number in index:
-            task = gh("GET", f"repos/{OWNER}/{REPO}/issues/{index[number]}")
-            status, actor = state_for_task(task)
-            records.append({"source_issue": number, "task_issue": int(task["number"]),
-                            "status": status, "assigned_to": actor,
-                            "resolution_claimed": False,
-                            "actions": ["read existing task issue", "read claim/status comments"]})
-            continue
-        recipe = documented_recipe_for(issue, training)
-        eligible += 1
-        if created >= MAX_NEW_HANDOFFS:
-            records.append({"source_issue": number, "status": "QUEUED_FOR_NEXT_RUN",
-                            "assigned_to": None, "blocker": "per-run handoff cap reached"})
-            continue
-        task_record = create_handoff(issue, recipe)
-        records.append(task_record)
-        created += 1
-
-    report = {
-        "repository": f"{OWNER}/{REPO}",
-        "open_issues_found": len(all_open),
-        "eligible_issues_without_existing_handoff": eligible,
-        "new_handoffs_created": created,
-        "per_run_handoff_cap": MAX_NEW_HANDOFFS,
-        "resolution_claimed": False,
+    all_issues = [x for x in pages(f"{API_ROOT}/issues?state=all&per_page=100")
+                  if "pull_request" not in x]
+    open_issues = [x for x in all_issues if x.get("state") == "open"]
+    existing_tasks = task_index(all_issues)
+    REPORT["preflight"] = {
+        "repository": repository.get("full_name"),
         "training_sources_read": list(training.keys()),
-        "documented_recipe_blocks_found": sum(len(re.findall(r"(?m)^TRIAGE_RECIPE_BEGIN\\s*$", value)) for value in training.values()),
-        "records": records,
+        "open_issues_read": len(open_issues),
     }
-    rendered = json.dumps(report, indent=2, sort_keys=True)
+    for issue in open_issues:
+        number = int(issue["number"])
+        body = str(issue.get("body") or "")
+        if re.search(r"<!-- triage-agent-task:v[23] source=\d+ -->", body):
+            REPORT["records"].append({"source_issue": number, "status": "TRIAGE_TASK_ISSUE"})
+            continue
+        if number in existing_tasks:
+            task = gh("GET", f"{API_ROOT}/issues/{existing_tasks[number]}")
+            REPORT["records"].append({
+                "source_issue": number,
+                "task_issue": int(task["number"]),
+                "status": "EXISTING_HANDOFF_OPEN" if task.get("state") == "open" else "EXISTING_HANDOFF_CLOSED",
+                "actions": ["read existing task issue state"],
+            })
+            continue
+        claim = active_claim(issue)
+        if claim:
+            REPORT["records"].append({
+                "source_issue": number, "status": "AGENT_CLAIMED",
+                "assigned_to": claim, "actions": ["verified authenticated agent claim"],
+            })
+            continue
+        matches = recipes_for(issue, training)
+        if len(matches) == 1:
+            try:
+                REPORT["records"].append(execute_documented_recipe(issue, matches[0]))
+                continue
+            except Exception as error:
+                reason = f"documented recipe execution failed: {type(error).__name__}: {error}"
+        elif len(matches) > 1:
+            reason = "multiple documented recipes match; human/agent selection required"
+        else:
+            reason = "no matching executable resolution exists in the canonical training sources"
+        REPORT["records"].append(create_handoff(issue, reason))
+
+    REPORT["finished_at"] = datetime.now(timezone.utc).isoformat()
+    counts: dict[str, int] = {}
+    for record in REPORT["records"]:
+        state = str(record.get("status", "UNKNOWN"))
+        counts[state] = counts.get(state, 0) + 1
+    REPORT["counts"] = counts
+    REPORT["status"] = "COMPLETED"
+    rendered = json.dumps(REPORT, indent=2, ensure_ascii=False, sort_keys=True)
     Path("triage-report.json").write_text(rendered + "\n", encoding="utf-8")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
-        with open(summary, "a", encoding="utf-8") as out:
-            out.write("# Generic Teamchat issue triage\n\n")
-            out.write(f"- Open issues inspected: **{len(all_open)}**\n")
-            out.write(f"- New ANY AGENT handoffs: **{created}**\n")
-            out.write("- Source issues closed: **No**\n")
-            out.write("- Underlying resolutions claimed: **No**\n\n")
-            out.write("| Source | Task | State | Agent | Blocker |\n|---:|---:|---|---|---|\n")
-            for item in records:
-                out.write(f"| {item.get('source_issue')} | {item.get('task_issue','—')} | "
-                          f"{item.get('status')} | {item.get('assigned_to') or '—'} | "
-                          f"{item.get('blocker','—')} |\n")
+        with open(summary, "a", encoding="utf-8") as output:
+            output.write("# Teamchat issue triage results\n\n")
+            output.write(f"- Open issues inspected: **{len(open_issues)}**\n")
+            output.write(f"- Results: **{json.dumps(counts, sort_keys=True)}**\n")
+            output.write("- Every resolution and handoff write was read back.\n")
     print(rendered)
 
 
