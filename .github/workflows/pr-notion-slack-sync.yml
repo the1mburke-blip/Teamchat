@@ -30,6 +30,7 @@ jobs:
       - name: Extract Notion Page ID and Determine State
         id: meta
         env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_ACTION: ${{ github.event.action }}
           PR_MERGED: ${{ github.event.pull_request.merged }}
@@ -38,7 +39,7 @@ jobs:
           import os
           import re
 
-          body = os.environ.get("PR_BODY", "")
+          text = os.environ.get("PR_TITLE", "") + "\n" + os.environ.get("PR_BODY", "")
           url_patterns = (
               r"https?://app\.notion\.com/p/[^\s<>()]+",
               r"https?://(?:www\.)?notion\.so/[^\s<>()]+",
@@ -46,7 +47,7 @@ jobs:
           page_id = ""
           notion_url = ""
           for pattern in url_patterns:
-              for match in re.finditer(pattern, body, re.IGNORECASE):
+              for match in re.finditer(pattern, text, re.IGNORECASE):
                   candidate = match.group(0).rstrip(".,;!?")
                   ids = re.findall(
                       r"[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
@@ -72,9 +73,9 @@ jobs:
               print("has_notion=false")
           PY
 
-          if [ "${{ github.event.action }}" = "closed" ] && [ "${{ github.event.pull_request.merged }}" = "true" ]; then
+          if [ "$PR_ACTION" = "closed" ] && [ "$PR_MERGED" = "true" ]; then
             echo "notion_status=Done" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event.action }}" = "closed" ]; then
+          elif [ "$PR_ACTION" = "closed" ]; then
             echo "notion_status=In Progress" >> "$GITHUB_OUTPUT"
           else
             echo "notion_status=In Review" >> "$GITHUB_OUTPUT"
