@@ -85,11 +85,11 @@ def read_training_sources() -> dict[str, str]:
 
 def documented_recipe_for(issue: dict[str, Any], training: dict[str, str]) -> str | None:
     """Only explicit TRIAGE_RECIPE blocks are executable; prose is not a recipe."""
-    corpus = "\\n".join(training.values())
-    blocks = re.findall(r"(?ms)^TRIAGE_RECIPE_BEGIN\\s*\\n(.*?)^TRIAGE_RECIPE_END\\s*$", corpus)
-    issue_text = (str(issue.get("title") or "") + "\\n" + str(issue.get("body") or "")).casefold()
+    corpus = "\n".join(training.values())
+    blocks = re.findall(r"(?ms)^TRIAGE_RECIPE_BEGIN\s*\n(.*?)^TRIAGE_RECIPE_END\s*$", corpus)
+    issue_text = (str(issue.get("title") or "") + "\n" + str(issue.get("body") or "")).casefold()
     for block in blocks:
-        match = re.search(r"(?im)^MATCH_TERMS:\\s*(.+)$", block)
+        match = re.search(r"(?im)^MATCH_TERMS:\s*(.+)$", block)
         if not match:
             continue
         terms = [term.strip().casefold() for term in match.group(1).split(",") if term.strip()]
@@ -136,25 +136,26 @@ def task_index(open_issues: list[dict[str, Any]]) -> dict[int, int]:
 def state_for_task(task: dict[str, Any]) -> tuple[str, str | None]:
     task_comments = comments(int(task["number"]))
     bodies = [str(x.get("body") or "") for x in task_comments]
-    joined = "\\n".join(bodies)
+    joined = "\n".join(bodies)
     if task.get("state") == "closed":
-        if re.search(r"(?im)^\\[STATUS\\]\\s*(?:PASS|COMPLETED|DONE)\\b", joined):
+        if re.search(r"(?im)^\[STATUS\]\s*(?:PASS|COMPLETED|DONE)\b", joined):
             return "CLOSED_AGENT_REPORTED_PASS_PENDING_VERIFICATION", None
         return "CLOSED_WITHOUT_VERIFIED_PASS", None
-    if re.search(r"(?im)^\\[STATUS\\]\\s*(?:BLOCKED|HANDOFF_REQUIRED)\\b", joined):
+    if re.search(r"(?im)^\[STATUS\]\s*(?:BLOCKED|HANDOFF_REQUIRED)\b", joined):
         return "AGENT_REPORTED_BLOCKED", None
-    if re.search(r"(?im)^\\[STATUS\\]\\s*(?:PASS|COMPLETED|DONE)\\b", joined):
+    if re.search(r"(?im)^\[STATUS\]\s*(?:PASS|COMPLETED|DONE)\b", joined):
         return "AGENT_REPORTED_PASS_PENDING_VERIFICATION", None
     for comment in task_comments:
         body = str(comment.get("body") or "")
         actor = str((comment.get("user") or {}).get("login") or "")
-        owner = re.search(r"(?im)^\\[ACTIVE_OWNER\\]\\s*(?!NONE\\b)([A-Z0-9_-]+)", body)
-        principal = re.search(r"(?im)^\\[?ACTOR_PRINCIPAL\\]?:?\\s*([^\\s]+)", body)
-        if (re.search(r"(?im)^\\[STATUS\\]\\s*CLAIMED\\b", body)
+        owner = re.search(r"(?im)^\[ACTIVE_OWNER\]\s*(?!NONE\b)([A-Z0-9_-]+)", body)
+        principal = re.search(r"(?im)^\[?ACTOR_PRINCIPAL\]?:?\s*([^\s]+)", body)
+        if (re.search(r"(?im)^\[STATUS\]\s*CLAIMED\b", body)
                 and actor and actor != "github-actions[bot]"
                 and owner and principal and principal.group(1).casefold() == actor.casefold()):
             return "AGENT_CLAIMED", actor
     return "AWAITING_AGENT_CLAIM", None
+
 
 def create_handoff(source: dict[str, Any]) -> dict[str, Any]:
     number = int(source["number"])
