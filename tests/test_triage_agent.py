@@ -196,7 +196,7 @@ def test_pass_without_required_evidence_is_never_returned():
     assert agent.dispatch("TASK-1").status is TaskStatus.PARTIAL
 
 
-def test_github_issue_triage_performs_and_verifies_real_github_actions(monkeypatch):
+def test_github_issue_triage_runs_through_agent_and_independently_verifies(monkeypatch):
     from triage_agent import github_intake
 
     issue = {
@@ -206,36 +206,43 @@ def test_github_issue_triage_performs_and_verifies_real_github_actions(monkeypat
         "user": {"login": "owner"},
         "labels": [],
     }
-    comment_body = "<!-- triage-agent:v1 issue=987 -->\\nTriage Agent assessment"
+    marker = "<!-- triage-agent:v1 issue=987 -->"
     calls = []
+    comment = {"id": 44, "body": marker + "\\nTriage Agent assessment"}
 
     def fake_api(method, endpoint, payload=None):
         calls.append((method, endpoint, payload))
+        if method == "GET" and endpoint.endswith("/labels?per_page=100"):
+            return []
         if method == "POST" and endpoint.endswith("/labels"):
             return {"id": 1}
-        if method == "GET" and endpoint.endswith("/comments?per_page=100"):
-            return [{"id": 44, "body": comment_body}] if len(calls) > 3 else []
-        if method == "POST" and endpoint.endswith("/comments"):
+        if method == "POST" and endpoint.endswith("/issues/987/labels"):
+            return [{"name": "triage-agent"}, {"name": "priority-p3"}]
+        if method == "GET" and endpoint.endswith("/issues/987/comments?per_page=100"):
+            return [comment] if any(
+                call[0] == "POST" and call[1].endswith("/issues/987/comments")
+                for call in calls
+            ) else []
+        if method == "POST" and endpoint.endswith("/issues/987/comments"):
             return {"id": 44}
         if method == "GET" and endpoint.endswith("/issues/987"):
             return {"labels": [{"name": "triage-agent"}, {"name": "priority-p3"}]}
         raise AssertionError((method, endpoint, payload))
 
     monkeypatch.setattr(github_intake, "gh_api", fake_api)
-    result = github_intake.execute_issue_triage(
-        "owner/repo", issue, {"triage-agent", "priority-p3"}
-    )
-    assert result["status"] == "pass"
-    assert result["labels_verified"] is True
-    assert result["comment_verified"] is True
-    assert result["resolution_claimed"] is False
+    records = github_intake.triage_issues("owner/repo", [issue])
+    assert records[0]["status"] == "pass"
+    assert records[0]["assigned_to"] == "triage_agent"
+    assert records[0]["execution"]["completed"] is True
+    assert records[0]["verification"]["passed"] is True
+    assert records[0]["resolution_claimed"] is False
     assert any(method == "POST" and endpoint.endswith("/issues/987/labels")
                for method, endpoint, _ in calls)
     assert any(method == "POST" and endpoint.endswith("/issues/987/comments")
                for method, endpoint, _ in calls)
 
 
-def test_github_triage_skips_explicit_external_and_protected_issues():
+def test_github_triage_hands_off_only_protected_and_external_work():
     from triage_agent.github_intake import _skip_reason
 
     assert _skip_reason({
@@ -249,10 +256,10 @@ def test_github_triage_skips_explicit_external_and_protected_issues():
     assert _skip_reason({
         "number": 3, "title": "[T1] Assigned task", "body": "[TO] [CLAUDE]",
         "labels": [],
-    }) == "explicitly_assigned_task"
+    }) is None
 
 
-def test_github_triage_never_marks_unverified_actions_pass(monkeypatch):
+def test_github_triage_never_marks_failed_readback_pass(monkeypatch):
     from triage_agent import github_intake
 
     issue = {
@@ -261,23 +268,25 @@ def test_github_triage_never_marks_unverified_actions_pass(monkeypatch):
     }
 
     def fake_api(method, endpoint, payload=None):
+        if method == "GET" and endpoint.endswith("/labels?per_page=100"):
+            return []
         if method == "POST" and endpoint.endswith("/labels"):
             return {"id": 1}
-        if method == "GET" and endpoint.endswith("/comments?per_page=100"):
+        if method == "POST" and endpoint.endswith("/issues/990/labels"):
+            return [{"name": "triage-agent"}, {"name": "priority-p3"}]
+        if method == "GET" and endpoint.endswith("/issues/990/comments?per_page=100"):
             return []
-        if method == "POST" and endpoint.endswith("/comments"):
+        if method == "POST" and endpoint.endswith("/issues/990/comments"):
             return {"id": 99}
         if method == "GET" and endpoint.endswith("/issues/990"):
             return {"labels": []}
         raise AssertionError((method, endpoint, payload))
 
     monkeypatch.setattr(github_intake, "gh_api", fake_api)
-    result = github_intake.execute_issue_triage(
-        "owner/repo", issue, {"triage-agent", "priority-p3"}
-    )
-    assert result["status"] == "partial"
-    assert result["labels_verified"] is False
-    assert result["comment_verified"] is False
+    records = github_intake.triage_issues("owner/repo", [issue])
+    assert records[0]["status"] == "partial"
+    assert records[0]["blockers"] == ["labels_readback_failed", "comment_readback_failed"]
+
 
 def test_github_native_executor_requires_real_executor_and_independent_verifier():
     task = make_task(
