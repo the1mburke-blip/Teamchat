@@ -14,6 +14,7 @@ class TriagePolicy:
     # .github is excluded so triage cannot rewrite its own or other workflows.
     DENIED_PREFIXES = (".git", ".github", "icarus", "dsh/cordis")
     DENIED_FILES = {".env", ".env.local", ".env.production"}
+    DENIED_CAPABILITIES = {"github.issue.close"}
 
     def validate_task(self, task) -> None:
         if not task.task_id.strip():
@@ -29,6 +30,8 @@ class TriagePolicy:
         for capability in task.capabilities:
             if not capability.strip():
                 raise PolicyViolation("capability names must be non-empty")
+            if capability in self.DENIED_CAPABILITIES:
+                raise PolicyViolation(f"forbidden capability: {capability}")
         for target in task.target_paths:
             self.validate_target_path(target)
 
