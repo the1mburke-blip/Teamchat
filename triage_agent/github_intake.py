@@ -69,7 +69,7 @@ def comments(issue_number: int) -> list[dict[str, Any]]:
 
 def skip_reason(issue: dict[str, Any]) -> str | None:
     number = int(issue["number"])
-    if re.search(r"<!-- triage-agent-task:v2 source=\\d+ -->", str(issue.get("body") or "")):
+    if "<!-- triage-agent-task:v2 source=" in str(issue.get("body") or ""):
         return "triage-generated task issue"
     if number in PROTECTED_ISSUES:
         return "protected operational/governance issue"
@@ -97,6 +97,8 @@ def state_for_task(task: dict[str, Any]) -> tuple[str, str | None]:
     bodies = [str(x.get("body") or "") for x in task_comments]
     joined = "\n".join(bodies)
     if task.get("state") == "closed":
+        if re.search(r"(?im)^\\[STATUS\\]\\s*(?:PASS|COMPLETED|DONE)\\b", joined):
+            return "CLOSED_AGENT_REPORTED_PASS_PENDING_VERIFICATION", None
         return "CLOSED_WITHOUT_VERIFIED_PASS", None
     if re.search(r"(?im)^\[STATUS\]\s*(?:BLOCKED|HANDOFF_REQUIRED)\b", joined):
         return "AGENT_REPORTED_BLOCKED", None
