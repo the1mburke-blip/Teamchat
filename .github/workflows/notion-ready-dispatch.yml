@@ -30,8 +30,8 @@ jobs:
           NOTION_TOKEN: ${{ secrets.NOTION_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           NOTION_DATABASE_ID: "42866f4e-9a27-81a2-9458-fe255ad03982"
-          REPO_OWNER: ${{ github.repository_owner }}
-          REPO_NAME: ${{ github.event.repository.name || github.repository }}
+          REPO_OWNER: "the1mburke-blip"
+          REPO_NAME: "Teamchat"
         run: |
           set -euo pipefail
           API="https://api.github.com"
@@ -79,7 +79,7 @@ jobs:
               BRANCH="feat/$TASK_ID-$SLUG"
 
               if [ -n "$EXISTING_BRANCH_URL" ]; then
-                BRANCH="${EXISTING_BRANCH_URL##*/}"
+                BRANCH="${EXISTING_BRANCH_URL#https://github.com/$REPO_OWNER/$REPO_NAME/tree/}"
               else
                 REF_STATUS=$(curl -sS -o ref.json -w "%{http_code}" \
                   -X POST "$API/repos/$REPO_OWNER/$REPO_NAME/git/refs" \
