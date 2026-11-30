@@ -38,9 +38,9 @@ def main():
     tcs=pages(f"repos/{REPO}/issues/{task['number']}/comments?per_page=100")
     for c in tcs:
      cb=str(c.get("body") or ""); actor=str(c.get("user",{}).get("login") or "")
-     owner=re.search(r"(?im)^\\[ACTIVE_OWNER\\]\\s*(?!NONE\\b)([A-Z0-9_-]+)",cb)
-     principal=re.search(r"(?im)^\\[?ACTOR_PRINCIPAL\\]?:?\\s*(\\S+)",cb)
-     if actor and actor!="github-actions[bot]" and re.search(r"(?im)^\\[STATUS\\]\\s*CLAIMED\\b",cb) and owner and principal and principal.group(1).casefold()==actor.casefold(): claimed=True
+     owner=re.search(r"(?im)^\[ACTIVE_OWNER\]\s*(?!NONE\b)([A-Z0-9_-]+)",cb)
+     principal=re.search(r"(?im)^\[?ACTOR_PRINCIPAL\]?:?\s*(\S+)",cb)
+     if actor and actor!="github-actions[bot]" and re.search(r"(?im)^\[STATUS\]\s*CLAIMED\b",cb) and owner and principal and principal.group(1).casefold()==actor.casefold(): claimed=True
    if claimed: continue
    prior=re.search(r"(?im)^Active resolution PR: #([0-9]+)\s*$","\n".join(str(c.get("body") or "") for c in cs))
    if prior:
@@ -68,7 +68,7 @@ def main():
    patch=str(proposal.get("patch") or "")
    if not proposal.get("safe_to_implement") or not patch:
     report.update(status="NO_SAFE_RESOLUTION",issue=n,summary=str(proposal.get("summary") or "")[:1500])
-    note="<!-- triage-agent-no-safe:v1 -->\\n[STATUS] NO_SAFE_RESOLUTION\\n"+str(proposal.get("summary") or "No safe patch proposed.")[:1500]
+    note="<!-- triage-agent-no-safe:v1 -->\n[STATUS] NO_SAFE_RESOLUTION\n"+str(proposal.get("summary") or "No safe patch proposed.")[:1500]
     run(["gh","api","--method","POST",f"repos/{REPO}/issues/{n}/comments","-f","body="+note])
     break
    if not patch.startswith("diff --git ") or len(patch)>50000 or "deleted file mode" in patch or "rename from " in patch: raise RuntimeError("invalid/deleting patch")
