@@ -157,10 +157,15 @@ def state_for_task(task: dict[str, Any]) -> tuple[str, str | None]:
     return "AWAITING_AGENT_CLAIM", None
 
 
-def create_handoff(source: dict[str, Any]) -> dict[str, Any]:
+def create_handoff(source: dict[str, Any], recipe: str | None = None) -> dict[str, Any]:
     number = int(source["number"])
     marker = TASK_MARKER.format(number=number)
     title = f"[ANY AGENT][REQUESTED] Resolve Teamchat issue #{number}: {source.get('title', '')}"
+    recipe_context = (
+        "\\nMATCHING DOCUMENTED TRAINING RECIPE (context only; executor must follow its own preflight):\\n"
+        + recipe if recipe else
+        "\\nTRAINING REVIEW: canonical training sources were read; no matching executable recipe was found.\\n"
+    )
     body = (
         f"{marker}\n"
         f"[TASK_ID] TEAMCHAT-TRIAGE-{number}\n"
@@ -174,7 +179,8 @@ def create_handoff(source: dict[str, Any]) -> dict[str, Any]:
         f"SOURCE ISSUE: https://github.com/{OWNER}/{REPO}/issues/{number}\n"
         f"SOURCE TITLE: {source.get('title', '')}\n\n"
         "SOURCE REQUEST:\n"
-        f"{str(source.get('body') or '(no body supplied)')[:12000]}\n\n"
+        f"{str(source.get('body') or '(no body supplied)')[:12000]}\n"
+        f"{recipe_context}\n"
         "CLAIM CONTRACT:\n"
         "- Any eligible agent may claim; this task is not assigned to Sol or another named agent.\n"
         "- Claim by commenting [STATUS] CLAIMED, [ACTIVE_OWNER] with your actual agent identity, "
@@ -257,7 +263,7 @@ def main() -> None:
             records.append({"source_issue": number, "status": "QUEUED_FOR_NEXT_RUN",
                             "assigned_to": None, "blocker": "per-run handoff cap reached"})
             continue
-        task_record = create_handoff(issue)
+        task_record = create_handoff(issue, recipe)
         records.append(task_record)
         created += 1
 
