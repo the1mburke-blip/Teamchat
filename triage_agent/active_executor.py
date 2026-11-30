@@ -24,7 +24,8 @@ def main():
   issues=pages(f"repos/{REPO}/issues?state=open&per_page=100&sort=created&direction=asc")
   for issue in issues:
    n=int(issue["number"]); body=str(issue.get("body") or ""); title=str(issue.get("title") or "")
-   if "pull_request" in issue or issue.get("assignees") or n in {6,99,245} or "triage-agent-task:v2 source=" in body: continue
+   labels={str(x.get("name","")).casefold() for x in issue.get("labels",[])}
+   if "pull_request" in issue or issue.get("assignees") or n in {6,99,245} or "triage-agent-task:v2 source=" in body or labels & {"external-handoff","triage-agent-active"}: continue
    if any(x in (title+"\n"+body).lower() for x in ("icarus runtime","icarus harness","owner-only","owner only","athena","dsh/cordis")): continue
    cs=pages(f"repos/{REPO}/issues/{n}/comments?per_page=100")
    if not any(f"<!-- triage-agent:v2 source={n} -->" in str(c.get("body") or "") for c in cs): continue
