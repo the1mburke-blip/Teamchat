@@ -28,9 +28,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install GitHub CLI
-        run: |
-          type -p gh >/dev/null || (sudo apt-get update && sudo apt-get install -y gh)
       - name: Run triage against open issues
         env:
           GH_TOKEN: ${{ github.token }}
