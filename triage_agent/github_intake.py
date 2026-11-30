@@ -52,7 +52,11 @@ def requested(i):
 
 def skip(i):
     n=i["number"]; body=i.get("body") or ""; title=i.get("title") or ""
-    if n in PROTECTED or any(x in (title+"\n"+body).lower() for x in PROTECTED_TERMS):
+    objective=re.search(r"(?im)^\[OBJECTIVE\]\s*(.+)$",body)
+    targets=re.search(r"(?im)^\[(?:TARGET|TARGET_PATHS)\]\s*(.+)$",body)
+    requested_scope=(title+" "+(objective.group(1) if objective else "")+" "+(targets.group(1) if targets else "")).lower()
+    protected_targets=("icarus-pulse","icarus runtime","operational icarus","athena.gs","icarus/athena")
+    if n in PROTECTED or any(x in requested_scope for x in protected_targets):
         return "protected_scope"
     labels={x.get("name","").lower() for x in i.get("labels",[])}
     if labels & {"owner-only","do-not-triage","icarus-protected","external-handoff"}: return "protected_label"
