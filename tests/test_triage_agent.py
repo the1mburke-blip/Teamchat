@@ -32,7 +32,7 @@ def test_intake_never_executes_even_when_adapter_is_available():
 def test_no_adapter_queues_task_instead_of_claiming_execution():
     record = TriageAgent().intake(make_task())
     assert record.status is TaskStatus.QUEUED
-    assert record.blockers == ("executor_unavailable",)
+    assert record.blockers == ("external_handoff_required",)
     assert record.execution is None
 
 
@@ -216,8 +216,41 @@ def test_github_issue_intake_creates_queue_records_without_dispatch():
 
     assert len(records) == 2
     assert records[0]["task"]["task_id"] == "github-issue-987"
-    assert records[0]["status"] == "queued"
-    assert records[0]["blockers"] == ["executor_unavailable"]
+    assert records[0]["status"] == "pass"
+    assert records[0]["assigned_to"] == "triage_agent"
+    assert records[0]["execution"]["completed"] is True
+    assert records[0]["execution"]["details"]["handoff"] == "not_required"
     assert records[1]["priority"] == "P0"
     assert records[1]["risk"] == "critical"
     assert all(record["execution"] is None for record in records)
+
+
+
+def test_github_native_capability_selects_triage_agent_without_external_adapter():
+    task = make_task(
+        task_id="github-issue-999",
+        capabilities=("github.issue.read", "github.issue.triage"),
+        owner_approved=True,
+        metadata={"url": "https://github.com/example/repo/issues/999"},
+    )
+    agent = TriageAgent()
+    record = agent.intake(task)
+    assert record.status is TaskStatus.READY
+    assert record.assigned_to == "triage_agent"
+    result = agent.dispatch(task.task_id)
+    assert result.status is TaskStatus.PASS
+    assert result.execution.completed is True
+    assert result.execution.details["handoff"] == "not_required"
+    assert any("source_issue_read:" in item for item in result.verification.evidence)
+
+
+def test_external_capability_is_handed_off_not_blocked_by_missing_executor():
+    task = make_task(
+        task_id="EXTERNAL-1",
+        capabilities=("external.service",),
+        owner_approved=True,
+    )
+    record = TriageAgent().intake(task)
+    assert record.status is TaskStatus.QUEUED
+    assert record.blockers == ("external_handoff_required",)
+    assert record.assigned_to is None
