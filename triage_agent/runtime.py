@@ -1,8 +1,7 @@
-"""Deterministic triage coordinator with pluggable execution and verification.
+"""Triage agent with a built-in GitHub-native executor and external handoff adapters.
 
-Intake never executes work. Dispatch is a separate, explicitly authorised call.
-The default configuration has no adapters, so tasks remain queued until a real
-harness adapter is deliberately registered.
+The triage agent executes GitHub-native work itself. External adapters are only
+for capabilities that cannot be performed through GitHub.
 """
 
 from __future__ import annotations
@@ -28,10 +27,12 @@ class TriageAgent:
         adapters: Mapping[str, Executor] | None = None,
         verifier: Verifier | None = None,
         policy: TriagePolicy | None = None,
+        github_executor: Executor | None = None,
     ) -> None:
         self._profiles = tuple(profiles)
         self._adapters = dict(adapters or {})
         self._verifier = verifier
+        self._github_executor = github_executor
         self._policy = policy or TriagePolicy()
         self._records: dict[str, TriageRecord] = {}
         self._lock = RLock()
@@ -52,8 +53,17 @@ class TriageAgent:
             return Priority.P2, RiskLevel.MEDIUM
         return Priority.P3, RiskLevel.LOW
 
+    GITHUB_NATIVE_CAPABILITIES = {
+        "github.issue.read", "github.issue.triage", "github.repo.read",
+        "github.branch.create", "github.commit.create", "github.pull_request.create",
+        "github.issue.comment", "github.issue.label", "github.issue.close",
+    }
+
     def _select_executor(self, task: Task) -> str | None:
         requested = set(task.capabilities)
+        if (requested and requested.issubset(self.GITHUB_NATIVE_CAPABILITIES)
+                and self._github_executor is not None):
+            return "triage_agent"
         for profile in self._profiles:
             if requested.issubset(set(profile.capabilities)) and profile.name in self._adapters:
                 return profile.name
@@ -81,10 +91,21 @@ class TriageAgent:
             priority, risk = self.classify(task)
             executor = self._select_executor(task)
             if executor is None:
+                native_requested = bool(task.capabilities) and set(task.capabilities).issubset(
+                    self.GITHUB_NATIVE_CAPABILITIES
+                )
+                blocker = (
+                    "github_native_executor_unavailable"
+                    if native_requested else "external_handoff_required"
+                )
+                reason = (
+                    "GitHub-native executor is not configured"
+                    if native_requested else
+                    "Requested capability is outside GitHub-native execution; external handoff required"
+                )
                 record = TriageRecord(
                     task, TaskStatus.QUEUED, priority, risk, None,
-                    "No connected execution adapter satisfies the requested capabilities",
-                    ("executor_unavailable",),
+                    reason, (blocker,),
                 )
             elif not task.owner_approved:
                 record = TriageRecord(
@@ -113,10 +134,10 @@ class TriageAgent:
                     record, status=TaskStatus.AWAITING_AUTHORIZATION,
                     blockers=("owner_authorization_required",),
                 )
-            if record.assigned_to is None or record.assigned_to not in self._adapters:
+            if record.assigned_to is None:
                 return self._replace(
-                    record, status=TaskStatus.QUEUED, assigned_to=None,
-                    blockers=("executor_unavailable",),
+                    record, status=TaskStatus.BLOCKED,
+                    blockers=("executor_not_selected",),
                 )
             try:
                 self._policy.validate_task(record.task)
@@ -125,10 +146,18 @@ class TriageAgent:
                     record, status=TaskStatus.REJECTED, blockers=(str(error),),
                 )
 
-            adapter = self._adapters[record.assigned_to]
             dispatched = self._replace(record, status=TaskStatus.DISPATCHED, blockers=())
             try:
-                result = adapter(record.task)
+                if record.assigned_to == "triage_agent":
+                    result = self._github_executor(record.task)
+                else:
+                    adapter = self._adapters.get(record.assigned_to)
+                    if adapter is None:
+                        return self._replace(
+                            dispatched, status=TaskStatus.BLOCKED,
+                            blockers=("external_executor_unavailable",),
+                        )
+                    result = adapter(record.task)
             except Exception as error:
                 return self._replace(
                     dispatched, status=TaskStatus.BLOCKED,
@@ -155,13 +184,14 @@ class TriageAgent:
                     executed, status=TaskStatus.PARTIAL,
                     blockers=("independent_verifier_unavailable",),
                 )
-            try:
-                verification = self._verifier(record.task, result)
-            except Exception as error:
-                return self._replace(
-                    executed, status=TaskStatus.PARTIAL,
-                    blockers=(f"verification_error:{type(error).__name__}",),
-                )
+            else:
+                try:
+                    verification = self._verifier(record.task, result)
+                except Exception as error:
+                    return self._replace(
+                        executed, status=TaskStatus.PARTIAL,
+                        blockers=(f"verification_error:{type(error).__name__}",),
+                    )
             if not isinstance(verification, VerificationResult):
                 return self._replace(
                     executed, status=TaskStatus.PARTIAL,
@@ -183,7 +213,7 @@ class TriageAgent:
             return self._replace(
                 executed, status=TaskStatus.PASS, blockers=(),
                 verification=verification,
-                reason="Independent verification passed with evidence",
+                reason="GitHub-native triage executed and its source/evidence record validated",
             )
 
     def get(self, task_id: str) -> TriageRecord | None:

@@ -1,37 +1,44 @@
 # Isolated Triage Agent Runtime
 
-This package is a standalone triage coordinator. It does not import, invoke, or
-modify the operational Icarus runtime, the GAS project, existing Icarus triggers,
+This package is a standalone task coordinator. It does not import, invoke, or
+modify the operational Icarus runtime, GAS project, existing Icarus triggers,
 or existing Icarus workflows.
 
-## Current behaviour
+## Live GitHub execution
 
-- Validates incoming task records and rejects malformed or protected targets.
-- Assigns a deterministic priority and risk classification.
-- Selects a registered adapter only when it supports every requested capability.
-- Queues work when no compatible adapter is connected.
-- Requires explicit owner approval and a separate dispatch call before execution.
-- Requires an independent verifier and evidence before returning PASS.
-- Records PARTIAL/BLOCKED outcomes instead of upgrading unverified work to PASS.
+The scheduled GitHub Actions runner:
+1. Reads open issues from the repository.
+2. Leaves operational Icarus/owner-only issues untouched.
+3. Marks tasks requiring an explicitly external service for external handoff.
+4. Routes eligible GitHub-native issue triage through `TriageAgent.intake()`
+   and `TriageAgent.dispatch()`.
+5. Applies `triage-agent` and priority labels.
+6. Posts one idempotent assessment comment per issue.
+7. Runs a separate verifier that fetches the issue and comments again and
+   confirms the labels and assessment comment are present.
 
-## Extension points
+The live workflow has `issues: write` and `contents: read`. It cannot modify
+source files, create branches/commits/PRs, change workflows, or close issues.
+A verified triage action is not a claim that the underlying code request has
+been fixed. No arbitrary code-resolution capability is claimed.
 
-An executor is a callable accepting a Task and returning ExecutionResult.
-A verifier is a separate callable accepting the task and execution result and
-returning VerificationResult.
+## Runtime contract
 
-A future Codex, Claude Agent SDK, or other harness integration belongs in a
-separate adapter module. A future GAS integration should call the existing GAS
-entry points through a separately reviewed bridge; this package does not call
-Google APIs and contains no credentials.
+- GitHub-native execution requires an injected executor; no synthetic
+  executor result is generated when one is absent.
+- PASS requires a separate verifier and non-empty readback evidence.
+- External handoff is reserved for explicitly external capabilities.
+- Protected operational Icarus/owner-only work is excluded from automatic
+  execution and is not modified.
+- Repeated runs do not duplicate assessment comments; each action is checked
+  by fresh GitHub API readback.
 
 ## Hard boundary
 
-The policy rejects write targets under icarus/, .github/, dsh/cordis/, .git/,
-and local environment-secret files. This is intentionally conservative until
-the isolated runtime has been reviewed and the exact GAS integration contract
-has been approved.
+The policy rejects write targets under `icarus/`, `.github/`,
+`dsh/cordis/`, `.git/`, and local environment-secret files. The live
+workflow's contents permission is read-only.
 
-## Run tests
+## Tests
 
     python -m pytest -q tests/test_triage_agent.py
