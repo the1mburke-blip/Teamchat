@@ -26,7 +26,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: python auto_resolve_or_handoff.py
+          GITHUB_ACTOR: ${{ github.actor }}
+        run: python3 auto_resolve_or_handoff.py
       - name: Upload execution record
         if: always()
         uses: actions/upload-artifact@v4
