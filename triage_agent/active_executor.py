@@ -9,6 +9,11 @@ def api(p):
  r=run(["gh","api",p],timeout=60)
  if r.returncode: raise RuntimeError(r.stderr[-1000:])
  return json.loads(r.stdout)
+def pages(p):
+ r=run(["gh","api","--paginate","--slurp",p],timeout=120)
+ if r.returncode: raise RuntimeError(r.stderr[-1000:])
+ data=json.loads(r.stdout)
+ return [item for page in data for item in page] if data and isinstance(data[0],list) else data
 def safe(p):
  q=PurePosixPath(str(p).replace("\\","/"))
  if not p or q.is_absolute() or any(x in ("",".","..") for x in q.parts) or q.parts[0].lower() in DENIED or q.name.startswith(".env") or q.suffix in {".pem",".key"}: raise ValueError("protected/noncanonical path")
@@ -16,13 +21,27 @@ def safe(p):
 def main():
  report={"status":"NO_ELIGIBLE_ISSUE","repository":REPO}
  try:
-  issues=api(f"repos/{REPO}/issues?state=open&per_page=100&sort=created&direction=asc")
+  issues=pages(f"repos/{REPO}/issues?state=open&per_page=100&sort=created&direction=asc")
   for issue in issues:
    n=int(issue["number"]); body=str(issue.get("body") or ""); title=str(issue.get("title") or "")
    if "pull_request" in issue or issue.get("assignees") or n in {6,99,245} or "triage-agent-task:v2 source=" in body: continue
    if any(x in (title+"\n"+body).lower() for x in ("icarus runtime","icarus harness","owner-only","owner only","athena","dsh/cordis")): continue
-   cs=api(f"repos/{REPO}/issues/{n}/comments?per_page=100")
+   cs=pages(f"repos/{REPO}/issues/{n}/comments?per_page=100")
    if not any(f"<!-- triage-agent:v2 source={n} -->" in str(c.get("body") or "") for c in cs): continue
+   attempts=[(i,c) for i,c in enumerate(cs) if "<!-- triage-agent-no-safe:v1 -->" in str(c.get("body") or "")]
+   if attempts:
+    last_i,_=attempts[-1]
+    if not any(str(c.get("user",{}).get("login",""))!="github-actions[bot]" for c in cs[last_i+1:]): continue
+   tasks=[t for t in issues if f"triage-agent-task:v2 source={n}" in str(t.get("body") or "")]
+   claimed=False
+   for task in tasks:
+    tcs=pages(f"repos/{REPO}/issues/{task['number']}/comments?per_page=100")
+    for c in tcs:
+     cb=str(c.get("body") or ""); actor=str(c.get("user",{}).get("login") or "")
+     owner=re.search(r"(?im)^\\[ACTIVE_OWNER\\]\\s*(?!NONE\\b)([A-Z0-9_-]+)",cb)
+     principal=re.search(r"(?im)^\\[?ACTOR_PRINCIPAL\\]?:?\\s*(\\S+)",cb)
+     if actor and actor!="github-actions[bot]" and re.search(r"(?im)^\\[STATUS\\]\\s*CLAIMED\\b",cb) and owner and principal and principal.group(1).casefold()==actor.casefold(): claimed=True
+   if claimed: continue
    prior=re.search(r"(?im)^Active resolution PR: #([0-9]+)\s*$","\n".join(str(c.get("body") or "") for c in cs))
    if prior:
     pr=api(f"repos/{REPO}/pulls/{prior.group(1)}")
@@ -48,7 +67,10 @@ def main():
    proposal=json.loads(answer["choices"][0]["message"]["content"])
    patch=str(proposal.get("patch") or "")
    if not proposal.get("safe_to_implement") or not patch:
-    report.update(status="NO_SAFE_RESOLUTION",issue=n,summary=str(proposal.get("summary") or "")[:1500]); break
+    report.update(status="NO_SAFE_RESOLUTION",issue=n,summary=str(proposal.get("summary") or "")[:1500])
+    note="<!-- triage-agent-no-safe:v1 -->\\n[STATUS] NO_SAFE_RESOLUTION\\n"+str(proposal.get("summary") or "No safe patch proposed.")[:1500]
+    run(["gh","api","--method","POST",f"repos/{REPO}/issues/{n}/comments","-f","body="+note])
+    break
    if not patch.startswith("diff --git ") or len(patch)>50000 or "deleted file mode" in patch or "rename from " in patch: raise RuntimeError("invalid/deleting patch")
    for line in patch.splitlines():
     if line.startswith(("diff --git ","--- ","+++ ")):
