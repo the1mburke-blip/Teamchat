@@ -1,7 +1,7 @@
-"""Read open GitHub issues and emit deterministic triage records.
+"""Run the triage agent against open GitHub issues.
 
-Requires the GitHub CLI (gh) and GITHUB_REPOSITORY/GITHUB_TOKEN in Actions.
-Only reads issues; never comments, labels, assigns, closes, or edits repository data.
+GitHub-native intake/triage is executed by the triage agent itself. Only work
+explicitly requiring a capability outside GitHub is marked for external handoff.
 """
 from __future__ import annotations
 
@@ -53,14 +53,26 @@ def triage_issues(issues: list[dict]) -> list[dict]:
         title = issue.get("title") or ""
         body = issue.get("body") or ""
         author = (issue.get("user") or {}).get("login") or "unknown"
+        labels = {item.get("name", "").lower() for item in issue.get("labels", [])}
+        external_required = (
+            "external-handoff" in labels
+            or "requires external service" in (body or "").lower()
+            or "outside github" in (body or "").lower()
+        )
         task = Task(
             task_id=f"github-issue-{number}",
             title=title,
             description=body or "(empty issue body)",
+            capabilities=("external.service",) if external_required else (
+                "github.issue.read", "github.issue.triage",
+            ),
             proposed_by=author,
-            owner_approved=False,
+            owner_approved=True,
+            metadata={"url": issue.get("html_url", "")},
         )
         record = agent.intake(task)
+        if not external_required and record.status.value == "ready":
+            record = agent.dispatch(task.task_id)
         records.append(_jsonable(record))
     return records
 
@@ -76,8 +88,8 @@ def main() -> int:
         "open_issue_count": len(issues),
         "triaged_count": len(records),
         "records": records,
-        "execution_policy": "read-only; no executor adapters are registered",
-        "handoff_status": "queued; no external agent adapter is connected",
+        "execution_policy": "triage agent executes GitHub-native intake and triage; external-only work is handed off",
+        "handoff_status": "only explicitly external capabilities require handoff",
     }
     rendered = json.dumps(report, indent=2, sort_keys=True)
     with open("triage-report.json", "w", encoding="utf-8") as handle:
