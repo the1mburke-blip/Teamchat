@@ -14,12 +14,12 @@ def pages(p):
  if r.returncode: raise RuntimeError(r.stderr[-1000:])
  data=json.loads(r.stdout)
  return [item for page in data for item in page] if data and isinstance(data[0],list) else data
-def safe(p):
+def validate_repo_path(p):
  q=PurePosixPath(str(p).replace("\\","/"))
  if not p or q.is_absolute() or any(x in ("",".","..") for x in q.parts) or q.parts[0].lower() in DENIED or q.name.startswith(".env") or q.suffix in {".pem",".key"}: raise ValueError("protected/noncanonical path")
  return str(q)
 def main():
- report={"status":"NO_ELIGIBLE_ISSUE","repository":REPO}
+ report={"status":"NO_ELIGIBLE_ISSUE","repository":REPO,"results":[]}
  try:
   issues=pages(f"repos/{REPO}/issues?state=open&per_page=100&sort=created&direction=asc")
   for issue in issues:
@@ -29,7 +29,7 @@ def main():
    if any(x in (title+"\n"+body).lower() for x in ("icarus runtime","icarus harness","owner-only","owner only","athena","dsh/cordis")): continue
    cs=pages(f"repos/{REPO}/issues/{n}/comments?per_page=100")
    if not any(f"<!-- triage-agent:v2 source={n} -->" in str(c.get("body") or "") for c in cs): continue
-   attempts=[(i,c) for i,c in enumerate(cs) if "<!-- triage-agent-no-safe:v1 -->" in str(c.get("body") or "")]
+   attempts=[(i,c) for i,c in enumerate(cs) if "<!-- triage-agent-handoff:v1 -->" in str(c.get("body") or "")]
    if attempts:
     last_i,_=attempts[-1]
     if not any(str(c.get("user",{}).get("login",""))!="github-actions[bot]" for c in cs[last_i+1:]): continue
@@ -52,7 +52,7 @@ def main():
    for word in words[:8]:
     g=run(["git","grep","-Il","-e",word,"--",":(exclude).github",":(exclude)icarus",":(exclude)dsh"],timeout=20)
     for p in g.stdout.splitlines():
-     try: p=safe(p)
+     try: p=validate_repo_path(p)
      except ValueError: continue
      if p not in paths and Path(p).is_file(): paths.append(p)
      if len(paths)>=6: break
@@ -62,22 +62,26 @@ def main():
     snippets.append("\n--- "+p+" ---\n"+Path(p).read_text(encoding="utf-8",errors="replace")[:6000])
    prompt={"repo":REPO,"issue":n,"title":title,"body":body[:9000],"comments":"\n".join(str(c.get("body") or "")[:1500] for c in cs[-8:]),"tree":run(["git","ls-files"]).stdout[:10000],"source":"\n".join(snippets)[:30000]}
    key=os.environ["OPENROUTER_API_KEY"]
-   payload={"model":MODEL,"temperature":0.1,"max_tokens":7000,"response_format":{"type":"json_object"},"messages":[{"role":"system","content":"Actively solve this GitHub issue. Return JSON only: safe_to_implement boolean, summary string, patch string. Patch must be a unified git diff. If unsafe or unclear, return false and empty patch. Minimal changes only. Never touch .github, icarus, dsh, secrets, credentials or owner-only scope. Never delete or rename files. Never claim tests ran."},{"role":"user","content":json.dumps(prompt)}]}
+   payload={"model":MODEL,"temperature":0.1,"max_tokens":7000,"response_format":{"type":"json_object"},"messages":[{"role":"system","content":"Actively solve this GitHub issue. Return JSON only: requires_handoff boolean, summary string, patch string. If the issue requires external account access, live service checks, credentials, or clarification outside this repository, set requires_handoff true and return an empty patch. Otherwise provide a unified git diff for repository work. Minimal changes only. Never touch .github, icarus, dsh, secrets, credentials or owner-only scope. Never delete or rename files. Never claim tests ran."},{"role":"user","content":json.dumps(prompt)}]}
    req=urllib.request.Request("https://openrouter.ai/api/v1/chat/completions",data=json.dumps(payload).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","HTTP-Referer":"https://github.com/"+REPO})
    with urllib.request.urlopen(req,timeout=120) as res: answer=json.loads(res.read().decode())
    proposal=json.loads(answer["choices"][0]["message"]["content"])
    patch=str(proposal.get("patch") or "")
-   if not proposal.get("safe_to_implement") or not patch:
-    report.update(status="NO_SAFE_RESOLUTION",issue=n,summary=str(proposal.get("summary") or "")[:1500])
-    note="<!-- triage-agent-no-safe:v1 -->\n[STATUS] NO_SAFE_RESOLUTION\n"+str(proposal.get("summary") or "No safe patch proposed.")[:1500]
-    run(["gh","api","--method","POST",f"repos/{REPO}/issues/{n}/comments","-f","body="+note])
-    break
+   if proposal.get("requires_handoff") or not patch:
+    summary=str(proposal.get("summary") or "This issue needs work or information outside the repository.")[:1500]
+    note="<!-- triage-agent-handoff:v1 -->\\n[STATUS] HANDOFF_REQUIRED\\n"+summary
+    posted=run(["gh","api","--method","POST",f"repos/{REPO}/issues/{n}/comments","-f","body="+note])
+    if posted.returncode: raise RuntimeError("handoff receipt failed: "+posted.stderr[-1000:])
+    check=api(f"repos/{REPO}/issues/{n}/comments?per_page=100")
+    if not any("<!-- triage-agent-handoff:v1 -->" in str(c.get("body") or "") and summary in str(c.get("body") or "") for c in check): raise RuntimeError("handoff receipt readback failed")
+    report["results"].append({"issue":n,"status":"HANDOFF_REQUIRED","summary":summary})
+    continue
    if not patch.startswith("diff --git ") or len(patch)>50000 or "deleted file mode" in patch or "rename from " in patch: raise RuntimeError("invalid/deleting patch")
    for line in patch.splitlines():
     if line.startswith(("diff --git ","--- ","+++ ")):
      for t in line.split()[2:]:
       p=t[2:] if t.startswith(("a/","b/")) else t
-      if p!="/dev/null": safe(p)
+      if p!="/dev/null": validate_repo_path(p)
    chk=run(["git","apply","--check","-"],patch)
    if chk.returncode: raise RuntimeError("patch check: "+chk.stderr[-1000:])
    app=run(["git","apply","-"],patch)
@@ -106,8 +110,11 @@ def main():
    if posted.returncode: raise RuntimeError("issue receipt failed")
    check=api(f"repos/{REPO}/issues/{n}/comments?per_page=100")
    if not any(marker in str(c.get("body") or "") and f"#{data['number']}" in str(c.get("body") or "") for c in check): raise RuntimeError("receipt readback failed")
-   report.update(status="PR_OPEN",issue=n,pr_number=data["number"],pr_url=data["url"],summary=summary,changed_files=changed)
-   break
+   report["results"].append({"issue":n,"status":"PR_OPEN","pr_number":data["number"],"pr_url":data["url"],"summary":summary,"changed_files":changed})
+  if report["results"]:
+   report["status"]="PROCESSED"
+  else:
+   report["status"]="NO_ELIGIBLE_ISSUE"
  except Exception as e:
   report={"status":"BLOCKED","repository":REPO,"error":type(e).__name__+": "+str(e)[:1500]}
  Path("active-resolution-report.json").write_text(json.dumps(report,indent=2)+"\n")
