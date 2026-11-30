@@ -27,7 +27,7 @@ jobs:
           PR_MERGED: ${{ github.event.pull_request.merged }}
         run: |
           # Match any 32-character hex Notion ID from a Notion URL in the PR body
-          NOTION_ID=$(echo "$PR_BODY" | grep -oE 'https://(www\\.)?notion\\.so/[^[:space:])]*[0-9a-fA-F]{32}' | grep -oE '[0-9a-fA-F]{32}' | head -n 1 || true)
+          NOTION_ID=$(echo "$PR_BODY" | grep -oE 'https://(www\.)?notion\.so/[^[:space:])]*[0-9a-fA-F]{32}' | grep -oE '[0-9a-fA-F]{32}' | head -n 1 || true)
 
           if [ -z "$NOTION_ID" ]; then
             echo "has_notion=false" >> "$GITHUB_OUTPUT"
@@ -152,10 +152,10 @@ jobs:
                     {
                       type: "section",
                       fields: [
-                        { type: "mrkdwn", text: "*Author:*\\n\($author)" },
-                        { type: "mrkdwn", text: "*Diff Stats:*\\n\($stats)" },
-                        { type: "mrkdwn", text: "*Branch:*\\n\($branches)" },
-                        { type: "mrkdwn", text: "*Notion Spec:*\\n\($notion)" }
+                        { type: "mrkdwn", text: "*Author:*\n\($author)" },
+                        { type: "mrkdwn", text: "*Diff Stats:*\n\($stats)" },
+                        { type: "mrkdwn", text: "*Branch:*\n\($branches)" },
+                        { type: "mrkdwn", text: "*Notion Spec:*\n\($notion)" }
                       ]
                     }
                   ]
