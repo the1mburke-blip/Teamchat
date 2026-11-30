@@ -194,3 +194,30 @@ def test_pass_without_required_evidence_is_never_returned():
     )
     agent.intake(make_task(owner_approved=True, evidence_required=True))
     assert agent.dispatch("TASK-1").status is TaskStatus.PARTIAL
+
+
+def test_github_issue_intake_creates_queue_records_without_dispatch():
+    from triage_agent.github_intake import triage_issues
+
+    records = triage_issues([
+        {
+            "number": 987,
+            "title": "Investigate a documentation gap",
+            "body": "Read-only investigation requested.",
+            "user": {"login": "owner"},
+        },
+        {
+            "number": 988,
+            "title": "Production outage",
+            "body": "Data loss risk",
+            "user": {"login": "owner"},
+        },
+    ])
+
+    assert len(records) == 2
+    assert records[0]["task"]["task_id"] == "github-issue-987"
+    assert records[0]["status"] == "queued"
+    assert records[0]["blockers"] == ["executor_unavailable"]
+    assert records[1]["priority"] == "P0"
+    assert records[1]["risk"] == "critical"
+    assert all(record["execution"] is None for record in records)
