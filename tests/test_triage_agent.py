@@ -1,7 +1,73 @@
+import base64
+import importlib
+import json
+import re
+
 from triage_agent import (
     AgentProfile, ExecutionResult, Priority, RiskLevel, Task, TaskStatus,
     TriageAgent, VerificationResult,
 )
+
+
+def _fake_github(issues=None, break_readback=False):
+    """A minimal in-memory GitHub backing github_intake.gh()/pages() call
+    shapes, so tests exercise the module's real entry points instead of an
+    API it doesn't have. break_readback forces the single-issue GET used for
+    create_handoff's post-write readback to report state="closed", simulating
+    a readback that fails to confirm the write actually happened."""
+    state = {
+        "labels": set(),
+        "issues": {int(n): dict(i) for n, i in (issues or {}).items()},
+        "comments": {int(n): [] for n in (issues or {})},
+        "next_number": max([*(int(n) for n in (issues or {})), 100]) + 1,
+    }
+
+    def fake_gh(method, endpoint, payload=None):
+        if method == "GET" and endpoint.endswith("/contents/TRAINING_MATRIX.md"):
+            return {"encoding": "base64", "content": base64.b64encode(b"# training\n").decode()}
+        if method == "GET" and endpoint.endswith("/contents/icarus/memory/learned.md"):
+            return {"encoding": "base64", "content": base64.b64encode(b"(no learned entries)\n").decode()}
+        match = re.search(r"/issues/(\d+)/comments$", endpoint)
+        if method == "POST" and match:
+            number = int(match.group(1))
+            comment = {"id": len(state["comments"].setdefault(number, [])) + 1, "body": payload["body"]}
+            state["comments"][number].append(comment)
+            return comment
+        match = re.search(r"/issues/(\d+)/labels$", endpoint)
+        if method == "POST" and match:
+            number = int(match.group(1))
+            state["issues"][number]["labels"] = [{"name": name} for name in payload["labels"]]
+            return state["issues"][number]["labels"]
+        match = re.search(r"/issues/(\d+)$", endpoint)
+        if method == "GET" and match:
+            number = int(match.group(1))
+            issue = dict(state["issues"][number])
+            if break_readback:
+                issue["state"] = "closed"
+            return issue
+        if method == "POST" and endpoint.endswith("/issues"):
+            number = state["next_number"]
+            state["next_number"] += 1
+            state["issues"][number] = {"number": number, "state": "open",
+                                        "title": payload["title"], "body": payload["body"], "labels": []}
+            state["comments"][number] = []
+            return {"number": number}
+        if method == "GET" and endpoint.endswith("/labels?per_page=100"):
+            return [{"name": name} for name in sorted(state["labels"])]
+        if method == "POST" and endpoint.endswith("/labels"):
+            state["labels"].add(payload["name"])
+            return {}
+        raise AssertionError((method, endpoint, payload))
+
+    def fake_pages(endpoint):
+        if endpoint.endswith("/issues?state=all&per_page=100"):
+            return list(state["issues"].values())
+        match = re.search(r"/issues/(\d+)/comments\?per_page=100$", endpoint)
+        if match:
+            return list(state["comments"].get(int(match.group(1)), []))
+        raise AssertionError(endpoint)
+
+    return fake_gh, fake_pages, state
 
 
 def make_task(**overrides):
@@ -196,96 +262,120 @@ def test_pass_without_required_evidence_is_never_returned():
     assert agent.dispatch("TASK-1").status is TaskStatus.PARTIAL
 
 
-def test_github_issue_triage_runs_through_agent_and_independently_verifies(monkeypatch):
+def test_main_creates_any_agent_handoff_for_new_eligible_issue(monkeypatch, tmp_path):
+    """main() end-to-end, against current entry points gh()/pages(): one new,
+    unskipped, unrecipe'd issue must get a generic ANY AGENT handoff, with the
+    handoff's own write-then-read checks all actually passing."""
     from triage_agent import github_intake
 
-    issue = {
-        "number": 987,
-        "title": "Investigate a documentation gap",
-        "body": "Read-only investigation requested.",
-        "user": {"login": "owner"},
-        "labels": [],
-    }
-    marker = "<!-- triage-agent:v1 issue=987 -->"
-    calls = []
-    comment = {"id": 44, "body": marker + "\\nTriage Agent assessment"}
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(github_intake, "OWNER", "owner")
+    monkeypatch.setattr(github_intake, "REPO", "repo")
+    fake_gh, fake_pages, _ = _fake_github(issues={
+        501: {"number": 501, "state": "open", "title": "Investigate a documentation gap",
+              "body": "Read-only investigation requested.", "labels": [], "user": {"login": "owner"}},
+    })
+    monkeypatch.setattr(github_intake, "gh", fake_gh)
+    monkeypatch.setattr(github_intake, "pages", fake_pages)
 
-    def fake_api(method, endpoint, payload=None):
-        calls.append((method, endpoint, payload))
-        if method == "GET" and endpoint.endswith("/labels?per_page=100"):
-            return []
-        if method == "POST" and endpoint.endswith("/labels"):
-            return {"id": 1}
-        if method == "POST" and endpoint.endswith("/issues/987/labels"):
-            return [{"name": "triage-agent"}, {"name": "priority-p3"}]
-        if method == "GET" and endpoint.endswith("/issues/987/comments?per_page=100"):
-            return [comment] if any(
-                call[0] == "POST" and call[1].endswith("/issues/987/comments")
-                for call in calls
-            ) else []
-        if method == "POST" and endpoint.endswith("/issues/987/comments"):
-            return {"id": 44}
-        if method == "GET" and endpoint.endswith("/issues/987"):
-            return {"labels": [{"name": "triage-agent"}, {"name": "priority-p3"}]}
-        raise AssertionError((method, endpoint, payload))
+    github_intake.main()
 
-    monkeypatch.setattr(github_intake, "gh_api", fake_api)
-    records = github_intake.triage_issues("owner/repo", [issue])
-    assert records[0]["status"] == "pass"
-    assert records[0]["assigned_to"] == "triage_agent"
-    assert records[0]["execution"]["completed"] is True
-    assert records[0]["verification"]["passed"] is True
-    assert records[0]["resolution_claimed"] is False
-    assert any(method == "POST" and endpoint.endswith("/issues/987/labels")
-               for method, endpoint, _ in calls)
-    assert any(method == "POST" and endpoint.endswith("/issues/987/comments")
-               for method, endpoint, _ in calls)
+    report = json.loads((tmp_path / "triage-report.json").read_text())
+    assert report["new_handoffs_created"] == 1
+    assert report["errors"] == 0
+    record = report["records"][0]
+    assert record["source_issue"] == 501
+    assert record["status"] == "AWAITING_AGENT_CLAIM"
+    assert record["assigned_to"] is None
+    assert record["resolution_claimed"] is False
+    assert record["task_issue"] == 502
 
 
-def test_github_triage_hands_off_only_protected_and_external_work():
-    from triage_agent.github_intake import _skip_reason
+def test_skip_reason_hands_off_only_protected_and_external_work(monkeypatch):
+    """skip_reason() is the current entry point (not the old _skip_reason);
+    it returns descriptive strings, not short codes, and for an issue that
+    clears every protection it still reads that issue's comments, so that
+    call is mocked too."""
+    from triage_agent import github_intake
 
-    assert _skip_reason({
+    _, fake_pages, _ = _fake_github(issues={3: {"number": 3, "body": "[TO] [CLAUDE]"}})
+    monkeypatch.setattr(github_intake, "pages", fake_pages)
+
+    assert github_intake.skip_reason({
         "number": 1, "title": "External task", "body": "",
         "labels": [{"name": "external-handoff"}],
-    }) == "external_handoff_required"
-    assert _skip_reason({
+    }) == "explicit external handoff already exists"
+    assert github_intake.skip_reason({
         "number": 2, "title": "Icarus runtime update", "body": "",
         "labels": [],
-    }) == "protected_or_owner_only"
-    assert _skip_reason({
+    }) == "protected operational or owner-only scope"
+    assert github_intake.skip_reason({
         "number": 3, "title": "[T1] Assigned task", "body": "[TO] [CLAUDE]",
         "labels": [],
     }) is None
 
 
-def test_github_triage_never_marks_failed_readback_pass(monkeypatch):
+def test_main_never_marks_a_failed_handoff_readback_as_success(monkeypatch, tmp_path):
+    """If the GitHub readback after creating a handoff doesn't actually
+    confirm the write (here: the task issue reads back closed instead of
+    open), create_handoff must raise rather than report success, and main()
+    must record that per-issue failure as ERROR, never as a passing status."""
     from triage_agent import github_intake
 
-    issue = {
-        "number": 990, "title": "A documentation gap", "body": "",
-        "user": {"login": "owner"}, "labels": [],
-    }
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(github_intake, "OWNER", "owner")
+    monkeypatch.setattr(github_intake, "REPO", "repo")
+    fake_gh, fake_pages, _ = _fake_github(
+        issues={990: {"number": 990, "state": "open", "title": "A documentation gap",
+                      "body": "", "labels": [], "user": {"login": "owner"}}},
+        break_readback=True,
+    )
+    monkeypatch.setattr(github_intake, "gh", fake_gh)
+    monkeypatch.setattr(github_intake, "pages", fake_pages)
 
-    def fake_api(method, endpoint, payload=None):
-        if method == "GET" and endpoint.endswith("/labels?per_page=100"):
-            return []
-        if method == "POST" and endpoint.endswith("/labels"):
-            return {"id": 1}
-        if method == "POST" and endpoint.endswith("/issues/990/labels"):
-            return [{"name": "triage-agent"}, {"name": "priority-p3"}]
-        if method == "GET" and endpoint.endswith("/issues/990/comments?per_page=100"):
-            return []
-        if method == "POST" and endpoint.endswith("/issues/990/comments"):
-            return {"id": 99}
-        if method == "GET" and endpoint.endswith("/issues/990"):
-            return {"labels": []}
-        raise AssertionError((method, endpoint, payload))
+    github_intake.main()
 
-    monkeypatch.setattr(github_intake, "gh_api", fake_api)
-    records = github_intake.triage_issues("owner/repo", [issue])
-    assert records[0]["status"] == "partial"
-    assert records[0]["blockers"] == ["labels_readback_failed", "comment_readback_failed"]
+    report = json.loads((tmp_path / "triage-report.json").read_text())
+    assert report["errors"] == 1
+    record = report["records"][0]
+    assert record["source_issue"] == 990
+    assert record["status"] == "ERROR"
+    assert "failed creation readback" in record["blocker"]
+
+
+def test_github_intake_imports_without_github_repository_env(monkeypatch):
+    """Regression for the module-level crash: importing github_intake must
+    succeed even when GITHUB_REPOSITORY is unset or has no '/', since
+    main() -- not module import -- is what enforces it being configured."""
+    from triage_agent import github_intake
+
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    try:
+        importlib.reload(github_intake)
+        assert github_intake.OWNER == ""
+        assert github_intake.REPO == ""
+    finally:
+        monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+        importlib.reload(github_intake)
+
+
+def test_main_raises_its_intended_configuration_error_without_github_repository(monkeypatch):
+    """main()'s own guard -- not an import-time crash -- is what must reject
+    a missing/malformed GITHUB_REPOSITORY, with a clear message."""
+    from triage_agent import github_intake
+
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    try:
+        importlib.reload(github_intake)
+        try:
+            github_intake.main()
+        except RuntimeError as error:
+            assert "GITHUB_REPOSITORY must be owner/repository" in str(error)
+        else:
+            raise AssertionError("main() should have rejected a missing GITHUB_REPOSITORY")
+    finally:
+        monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+        importlib.reload(github_intake)
 
 
 def test_github_native_executor_requires_real_executor_and_independent_verifier():
