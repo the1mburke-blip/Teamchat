@@ -40,3 +40,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **Web Frontend Consolidation**: The web application files (`index.html`, `sw.js`, `manifest.webmanifest`) are duplicated in the root directory and the `/docs` directory. The `/docs` version appears to be the intended primary, as it's configured for GitHub Pages. The root-level files should be removed to avoid confusion.
 - **Documentation Review**: Review core documents like `OPERATING_RULES.md` and `HANDOFF_PROTOCOL.md` to ensure they are up-to-date with the latest workflow implementations.- **2026-11-30 22:59 UTC** (): ci: retire Notion Slack sync workflow
 - **2026-12-01 10:39 UTC** (): docs(icarus): log 2026-12-01 Training-Led Issue Triage run and the logging-gap itself (HV-EXP-191)
+- **2026-12-01 11:53 UTC** (): docs: log HV-EXP-192 (github_intake GITHUB_REPOSITORY crash fix + test rewrite, PR #417)
