@@ -369,3 +369,11 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - Root cause: wrong workflow boundary, excessive unrelated inspection, and confusing branch/workflow activity with deployment and actual issue processing.
 - Binding correction: never use or modify the operational Icarus loop to deploy triage. Do not run tests. Do not add models, extra stages, labels, or other behaviour. Keep the runner and its dedicated workflow isolated. Do not call it deployed until production branch readback, enabled four-hour schedule/manual trigger readback, and a real issue-level report establish the effect.
 - Next authorised work: finish the isolated GitHub triage runner exactly as specified and report verified issue outcomes or BLOCKED handoffs.
+
+## 2026-12-01 — Training-Led Issue Triage: first recorded-fix run, zero recipes recorded (HV-EXP-191)
+- Live Test Status: run 46621382270 (workflow_dispatch off commit 86c097d9b234d1dbc6141d678454fdc358fc1ceb, 2026-12-01 09:55 UTC), conclusion success. Self-checked only, not independently verified as a business outcome.
+- What ran: the recorded-fix capability added by that same commit (triage_agent/github_intake.py, active_executor.py, README.md) executed for the first time against the full open-issue backlog.
+- Result (from the run's own artifact, active-resolution-report.json / triage-report.json): 210 open issues inspected, 0 TRIAGE_RECIPE blocks found in TRAINING_MATRIX.md or learned.md, so 0 fixes were attempted and 0 issues closed. 123 SKIPPED (existing handoff or protected scope), 87 AWAITING_AGENT_CLAIM on existing handoff issues, 0 new handoffs created, 0 errors.
+- Gap found and corrected: this run was not logged here or to TRAINING_MATRIX.md at the time it happened; it was only logged after the owner asked, hours later, whether it had been. See HV-EXP-191 in TRAINING_MATRIX.md for the logging-gap entry itself.
+- Next authorised work: the recorded-fix capability does nothing until a TRIAGE_RECIPE_BEGIN/END block is written here or in TRAINING_MATRIX.md for a real recurring issue; until then every run is a no-op pass over the backlog.
+- recovery_status: Logged after the fact, same day. No PASS claimed on the triage outcome (nothing was fixed this run, by design — no recipes exist) or on timely logging (that was late).

@@ -2478,3 +2478,14 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - related: HV-EXP-009, HV-EXP-124, HV-EXP-130, HV-EXP-154.
 - recovery_status: Lesson recorded. The 26 Nov process failures stand. Independent review pending; no PASS awarded.
 - external_cost: EUR 0; allowance unmetered.
+
+## HV-EXP-191 — Logging gap: a successful triage run was not recorded until asked about
+- incident_date: 2026-12-01
+- recorded_date: 2026-12-01
+- evidence: workflow run 46621382270 (https://github.com/the1mburke-blip/Teamchat/actions/runs/46621382270, workflow_dispatch, started 2026-12-01T09:55:27Z, conclusion success), off commit 86c097d9b234d1dbc6141d678454fdc358fc1ceb; its artifact training-led-triage-46621382270 (active-resolution-report.json / triage-report.json): open_issues_found 210, documented_recipe_blocks_found 0, eligible_issues_without_existing_handoff 0, new_handoffs_created 0, source_issues_closed 0, errors 0.
+- root_cause: the standing instruction to log each day's work to learned.md/TRAINING_MATRIX.md was not followed when the run completed; nothing in this session queued or prompted the write at the time.
+- lesson: a green GitHub Actions conclusion is not a logged outcome. "Success" here only means the process ran without crashing over a backlog with zero recorded fixes to apply (0 of 210 issues matched a TRIAGE_RECIPE) — it did not clear anything. Log immediately after a run completes, not on request, and state plainly when a run cleared nothing.
+- what_not_to_retry: do not treat workflow conclusion=success as sufficient evidence that training files were updated or that the issue backlog moved.
+- related: HV-EXP-179, HV-EXP-190.
+- recovery_status: Logged retroactively, same day, on direct question from the owner. No PASS claimed on either the triage outcome (0 issues cleared) or on timely logging (it was late).
+- external_cost: EUR 0.
