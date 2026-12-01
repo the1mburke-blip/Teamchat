@@ -1,5 +1,31 @@
 # Isolated Triage Agent Runtime
 
+## Recorded fixes (live runner)
+
+Every four hours the runner takes each open issue in turn. If a recorded fix
+matches, it runs the fix once and closes the issue only when the success check
+exits 0. Otherwise it records why, hands the issue off and moves on. Handed-off
+issues that nobody has claimed (or that were reported blocked) also get newly
+recorded fixes. Protected, externally handed-off and claimed issues are skipped.
+No model or outside service is used; only the repository token.
+
+A recorded fix is a block in `TRAINING_MATRIX.md` or `icarus/memory/learned.md`:
+
+    TRIAGE_RECIPE_BEGIN
+    ID: short-unique-id
+    MATCH_TERMS: every term, must appear in the issue title or body
+    ACTION: triage_agent/fixes/name.py
+    CHECK: triage_agent/fixes/name_check.py
+    TRIAGE_RECIPE_END
+
+In the training file, start each line at the left margin. Both scripts are
+committed on `main`, get `TRIAGE_ISSUE_NUMBER`, `GITHUB_REPOSITORY` and
+`GH_TOKEN`, and have 300 seconds. CHECK must read the real effect and exit
+non-zero unless the issue is resolved. A changed block or script is tried again;
+an unchanged one is not.
+
+The notes below describe the separate `TriageAgent` library, not the live runner.
+
 This package is a standalone task coordinator. It does not import, invoke, or
 modify the operational Icarus runtime, GAS project, existing Icarus triggers,
 or existing Icarus workflows.

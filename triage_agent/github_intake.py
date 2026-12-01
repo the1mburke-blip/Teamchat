@@ -1,12 +1,14 @@
 """Generic, idempotent Teamchat issue triage and agent handoff runner.
 
-This runner never impersonates an agent and never closes a source issue.
-It creates a separate task issue addressed to ANY AVAILABLE EXECUTOR, then
-tracks claims and reported outcomes through fresh GitHub readbacks.
+This runner never impersonates an agent. Where a recorded fix matches an
+issue it runs the fix once and closes the issue only if the recorded success
+check passes. Otherwise it creates a separate task issue addressed to ANY
+AVAILABLE EXECUTOR and tracks claims and reported outcomes by GitHub readback.
 """
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -21,12 +23,22 @@ PROTECTED_ISSUES = {6, 99, 245}
 PROTECTED_TERMS = ("athena", "dsh/cordis", "owner-only", "owner only",
                    "icarus runtime", "icarus harness", "icarus pulse", "icarus controller")
 PREASSIGNED_LABELS = {"external-handoff"}
+ATTEMPT_MARKER = "<!-- triage-agent-attempt:v1 source={number} recipe={digest} -->"
+FIX_PATH = re.compile(r"triage_agent/fixes/[A-Za-z0-9_]+\.py")
+FIX_TIMEOUT = 300
+BOT_LOGIN = "github-actions[bot]"
+ATTEMPTABLE_STATES = {"AWAITING_AGENT_CLAIM", "AGENT_REPORTED_BLOCKED"}
 
 
 def gh(method: str, endpoint: str, payload: dict[str, Any] | None = None):
     method = method.upper()
-    if method not in {"GET", "POST"}:
-        raise RuntimeError("Only read and issue-create/comment/label operations are allowed")
+    closing = (
+        method == "PATCH"
+        and re.fullmatch(rf"repos/{re.escape(OWNER)}/{re.escape(REPO)}/issues/\d+", endpoint)
+        and payload == {"state": "closed", "state_reason": "completed"}
+    )
+    if method not in {"GET", "POST"} and not closing:
+        raise RuntimeError("Only read, issue-create/comment/label and verified-close operations are allowed")
     allowed_post = (
         re.fullmatch(rf"repos/{re.escape(OWNER)}/{re.escape(REPO)}/issues", endpoint)
         or re.fullmatch(rf"repos/{re.escape(OWNER)}/{re.escape(REPO)}/issues/\d+/comments", endpoint)
@@ -84,7 +96,7 @@ def read_training_sources() -> dict[str, str]:
 
 def documented_recipe_for(issue: dict[str, Any], training: dict[str, str]) -> str | None:
     """Only explicit TRIAGE_RECIPE blocks are executable; prose is not a recipe."""
-    corpus = "\n".join(training.values())
+    corpus = "\n".join(training.values()).replace("\r\n", "\n")
     blocks = re.findall(r"(?ms)^TRIAGE_RECIPE_BEGIN\s*\n(.*?)^TRIAGE_RECIPE_END\s*$", corpus)
     issue_text = (str(issue.get("title") or "") + "\n" + str(issue.get("body") or "")).casefold()
     for block in blocks:
@@ -95,6 +107,89 @@ def documented_recipe_for(issue: dict[str, Any], training: dict[str, str]) -> st
         if terms and all(term in issue_text for term in terms):
             return block
     return None
+
+
+def parse_recipe(block: str, root: Path = Path(".")) -> dict[str, str]:
+    """Return a runnable recipe, or raise ValueError saying why it is not one."""
+    fields: dict[str, str] = {}
+    for key in ("ID", "MATCH_TERMS", "ACTION", "CHECK"):
+        match = re.search(rf"(?m)^{key}:[ \t]*(\S.*?)[ \t]*$", block)
+        if not match:
+            raise ValueError(f"recipe is missing {key}")
+        fields[key] = match.group(1)
+    digest = hashlib.sha256(block.strip().encode("utf-8"))
+    fix_root = (root / "triage_agent" / "fixes").resolve()
+    for key in ("ACTION", "CHECK"):
+        path = fields[key]
+        if not FIX_PATH.fullmatch(path):
+            raise ValueError(f"{key} must be a .py file directly inside triage_agent/fixes/")
+        target = (root / path).resolve()
+        if target.parent != fix_root or not target.is_file():
+            raise ValueError(f"{key} file not found: {path}")
+        digest.update(target.read_bytes())
+    if fields["ACTION"] == fields["CHECK"]:
+        raise ValueError("CHECK must be a different file from ACTION")
+    fields["digest"] = digest.hexdigest()[:16]
+    return fields
+
+
+def run_fix_script(path: str, number: int) -> tuple[int, str]:
+    env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "GH_TOKEN") if key in os.environ}
+    env["GITHUB_REPOSITORY"] = f"{OWNER}/{REPO}"
+    env["TRIAGE_ISSUE_NUMBER"] = str(number)
+    try:
+        done = subprocess.run(["python3", path], env=env, capture_output=True,
+                              text=True, errors="replace", timeout=FIX_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return 124, f"timed out after {FIX_TIMEOUT}s"
+    output = (done.stdout + done.stderr).strip()
+    token = os.environ.get("GH_TOKEN")
+    if token:
+        output = output.replace(token, "[REDACTED]")
+    return done.returncode, output[-1500:].replace("```", "'''")
+
+
+def post_comment(number: int, body: str) -> None:
+    gh("POST", f"repos/{OWNER}/{REPO}/issues/{number}/comments", {"body": body})
+    if not any(str(x.get("body") or "") == body for x in comments(number)):
+        raise RuntimeError(f"Issue #{number} comment readback failed")
+
+
+def attempt_fix(number: int, block: str) -> dict[str, Any]:
+    """Run one recorded fix at most once per issue and recipe version."""
+    try:
+        recipe = parse_recipe(block)
+    except ValueError as error:
+        return {"outcome": "INVALID_RECIPE", "reason": str(error)}
+    base = {"recipe_id": recipe["ID"], "recipe_digest": recipe["digest"]}
+    marker = ATTEMPT_MARKER.format(number=number, digest=recipe["digest"])
+    for comment in comments(number):
+        if ((comment.get("user") or {}).get("login") == BOT_LOGIN
+                and marker in str(comment.get("body") or "")):
+            return {**base, "outcome": "ALREADY_ATTEMPTED",
+                    "reason": "this recipe version was already tried on this issue; not retried"}
+    # Checkpoint before running, so an interrupted attempt is never blindly repeated.
+    post_comment(number, f"{marker}\n**Recorded fix {recipe['ID']}: attempt started.**")
+    code, output = run_fix_script(recipe["ACTION"], number)
+    stage = "action"
+    if code == 0:
+        code, output = run_fix_script(recipe["CHECK"], number)
+        stage = "success check"
+    passed = code == 0 and stage == "success check"
+    result = "success check passed" if passed else f"FAILED at {stage}"
+    post_comment(number, (
+        f"**Recorded fix {recipe['ID']}: {result}** (exit code {code}).\n"
+        f"Action: `{recipe['ACTION']}`. Check: `{recipe['CHECK']}`.\n"
+        "Self-checked by the triage runner; not independently verified.\n"
+        f"```\n{output or '(no output)'}\n```"
+    ))
+    if not passed:
+        return {**base, "outcome": "FAILED", "reason": f"{stage} exited {code}"}
+    endpoint = f"repos/{OWNER}/{REPO}/issues/{number}"
+    gh("PATCH", endpoint, {"state": "closed", "state_reason": "completed"})
+    if gh("GET", endpoint).get("state") != "closed":
+        raise RuntimeError(f"Issue #{number} close readback failed")
+    return {**base, "outcome": "CLEARED", "reason": "recorded success check passed"}
 
 
 def skip_reason(issue: dict[str, Any]) -> str | None:
@@ -156,7 +251,8 @@ def state_for_task(task: dict[str, Any]) -> tuple[str, str | None]:
     return "AWAITING_AGENT_CLAIM", None
 
 
-def create_handoff(source: dict[str, Any], recipe: str | None = None) -> dict[str, Any]:
+def create_handoff(source: dict[str, Any], recipe: str | None = None,
+                   attempt: dict[str, Any] | None = None) -> dict[str, Any]:
     number = int(source["number"])
     marker = TASK_MARKER.format(number=number)
     title = f"[ANY AGENT][REQUESTED] Resolve Teamchat issue #{number}: {source.get('title', '')}"
@@ -165,6 +261,9 @@ def create_handoff(source: dict[str, Any], recipe: str | None = None) -> dict[st
         + recipe if recipe else
         "\\nTRAINING REVIEW: canonical training sources were read; no matching executable recipe was found.\\n"
     )
+    if attempt:
+        recipe_context += (f"\nRECORDED FIX ATTEMPT: {attempt['outcome']} - {attempt['reason']}. "
+                           "See the source issue comments. Do not repeat it unchanged.\n")
     body = (
         f"{marker}\n"
         f"[TASK_ID] TEAMCHAT-TRIAGE-{number}\n"
@@ -243,34 +342,60 @@ def main() -> None:
     eligible = 0
     for issue in all_open:
         number = int(issue["number"])
-        reason = skip_reason(issue)
-        if reason:
-            records.append({"source_issue": number, "status": "SKIPPED",
-                            "assigned_to": None, "blocker": reason})
-            continue
-        if number in index:
-            task = gh("GET", f"repos/{OWNER}/{REPO}/issues/{index[number]}")
-            status, actor = state_for_task(task)
-            records.append({"source_issue": number, "task_issue": int(task["number"]),
-                            "status": status, "assigned_to": actor,
-                            "resolution_claimed": False,
-                            "actions": ["read existing task issue", "read claim/status comments"]})
-            continue
-        recipe = documented_recipe_for(issue, training)
-        eligible += 1
-        task_record = create_handoff(issue, recipe)
-        records.append(task_record)
-        created += 1
+        # One issue failing must not stop the rest of the queue.
+        try:
+            reason = skip_reason(issue)
+            if reason:
+                records.append({"source_issue": number, "status": "SKIPPED",
+                                "assigned_to": None, "blocker": reason})
+                continue
+            recipe = documented_recipe_for(issue, training)
+            if number in index:
+                task_number = index[number]
+                task = gh("GET", f"repos/{OWNER}/{REPO}/issues/{task_number}")
+                status, actor = state_for_task(task)
+                record = {"source_issue": number, "task_issue": task_number,
+                          "status": status, "assigned_to": actor,
+                          "resolution_claimed": False,
+                          "actions": ["read existing task issue", "read claim/status comments"]}
+                if recipe and status in ATTEMPTABLE_STATES:
+                    attempt = attempt_fix(number, recipe)
+                    record["attempt"] = attempt
+                    if attempt["outcome"] == "CLEARED":
+                        record["status"] = "CLEARED_BY_RECORDED_FIX"
+                    if attempt["outcome"] in {"CLEARED", "FAILED"}:
+                        post_comment(task_number, (
+                            f"Recorded fix {attempt['recipe_id']} on source issue #{number}: "
+                            f"**{attempt['outcome']}** - {attempt['reason']}."))
+                records.append(record)
+                continue
+            attempt = attempt_fix(number, recipe) if recipe else None
+            if attempt and attempt["outcome"] == "CLEARED":
+                records.append({"source_issue": number, "status": "CLEARED_BY_RECORDED_FIX",
+                                "assigned_to": None, "attempt": attempt})
+                continue
+            eligible += 1
+            task_record = create_handoff(issue, recipe, attempt)
+            if attempt:
+                task_record["attempt"] = attempt
+            records.append(task_record)
+            created += 1
+        except Exception as error:  # recorded per issue and reported as a failure
+            records.append({"source_issue": number, "status": "ERROR", "assigned_to": None,
+                            "blocker": f"{type(error).__name__}: {str(error)[:300]}"})
 
+    cleared = sum(r.get("status") == "CLEARED_BY_RECORDED_FIX" for r in records)
     report = {
         "repository": f"{OWNER}/{REPO}",
         "open_issues_found": len(all_open),
         "eligible_issues_without_existing_handoff": eligible,
         "new_handoffs_created": created,
         "per_run_handoff_cap": None,
-        "resolution_claimed": False,
+        "resolution_claimed": cleared > 0,
+        "source_issues_closed": cleared,
+        "errors": sum(r.get("status") == "ERROR" for r in records),
         "training_sources_read": list(training.keys()),
-        "documented_recipe_blocks_found": sum(len(re.findall(r"(?m)^TRIAGE_RECIPE_BEGIN\\s*$", value)) for value in training.values()),
+        "documented_recipe_blocks_found": sum(len(re.findall(r"(?m)^TRIAGE_RECIPE_BEGIN\s*$", value)) for value in training.values()),
         "records": records,
     }
     rendered = json.dumps(report, indent=2, sort_keys=True)
@@ -281,8 +406,8 @@ def main() -> None:
             out.write("# Generic Teamchat issue triage\n\n")
             out.write(f"- Open issues inspected: **{len(all_open)}**\n")
             out.write(f"- New ANY AGENT handoffs: **{created}**\n")
-            out.write("- Source issues closed: **No**\n")
-            out.write("- Underlying resolutions claimed: **No**\n\n")
+            out.write(f"- Issues cleared by recorded fix (self-checked): **{cleared}**\n")
+            out.write(f"- Issues that errored: **{report['errors']}**\n\n")
             out.write("| Source | Task | State | Agent | Blocker |\n|---:|---:|---|---|---|\n")
             for item in records:
                 out.write(f"| {item.get('source_issue')} | {item.get('task_issue','—')} | "
