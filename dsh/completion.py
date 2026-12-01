@@ -22,6 +22,20 @@ class GoalTask:
 
 
 def parse_goal(text):
+    """
+    Parse the managed task block in a GOAL.md file.
+
+    The block is delimited by ``<!-- icarus:tasks -->`` and ``<!-- /icarus:tasks -->``.
+    Each line inside the block must match the pattern::
+
+        - [ ] `path/to/file` :: description
+
+    Returns a list of :class:`GoalTask` objects.  If the block contains no
+    task entries, an empty list is returned.  This behaviour is intentional:
+    an empty managed block represents a completed state and should not raise
+    a :class:`VerificationError`.  Callers can therefore treat the absence of
+    tasks as a successful completion rather than an exceptional condition.
+    """
     start, end = "<!-- icarus:tasks -->", "<!-- /icarus:tasks -->"
     lines = text.splitlines(keepends=True)
     if text.count(start) != 1 or text.count(end) != 1:
