@@ -16,7 +16,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-OWNER, REPO = os.environ.get("GITHUB_REPOSITORY", "").split("/", 1)
+_GITHUB_REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "")
+OWNER, _, REPO = _GITHUB_REPOSITORY.partition("/")  # never raises; main() enforces owner/repo is set
 SOURCE_MARKER = "<!-- triage-agent:v2 source={number} -->"
 TASK_MARKER = "<!-- triage-agent-task:v2 source={number} -->"
 PROTECTED_ISSUES = {6, 99, 245}
