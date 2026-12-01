@@ -423,3 +423,59 @@ def test_github_native_executor_without_verifier_cannot_self_pass():
     result = agent.dispatch(task.task_id)
     assert result.status is TaskStatus.PARTIAL
     assert result.blockers == ("independent_verifier_unavailable",)
+
+
+def _recipe_block(match_terms: str) -> str:
+    return (
+        "TRIAGE_RECIPE_BEGIN\n"
+        "ID: sample-fix\n"
+        f"MATCH_TERMS: {match_terms}\n"
+        "ACTION: triage_agent/fixes/sample.py\n"
+        "CHECK: triage_agent/fixes/sample_check.py\n"
+        "TRIAGE_RECIPE_END\n"
+    )
+
+
+def test_documented_recipe_for_matches_on_majority_not_every_term():
+    """The owner explicitly did not authorize an all-terms-must-match rule;
+    a recipe matches once at least half (rounded up) of its MATCH_TERMS are
+    present, and the match stays pure deterministic substring checking (no
+    model call)."""
+    from triage_agent import github_intake
+
+    training = {"TRAINING_MATRIX.md": _recipe_block("alpha, bravo, charlie, delta")}
+
+    def issue_with_terms(*present: str) -> dict:
+        return {"title": " ".join(present), "body": ""}
+
+    # n=4 terms, even -> required = ceil(4/2) = 2
+    assert github_intake.documented_recipe_for(issue_with_terms(), training) is None
+    assert github_intake.documented_recipe_for(issue_with_terms("alpha"), training) is None
+    assert github_intake.documented_recipe_for(issue_with_terms("alpha", "bravo"), training) is not None
+    assert github_intake.documented_recipe_for(
+        issue_with_terms("alpha", "bravo", "charlie"), training) is not None
+    assert github_intake.documented_recipe_for(
+        issue_with_terms("alpha", "bravo", "charlie", "delta"), training) is not None
+
+
+def test_documented_recipe_for_majority_rounds_up_for_odd_term_counts():
+    from triage_agent import github_intake
+
+    training = {"TRAINING_MATRIX.md": _recipe_block("alpha, bravo, charlie")}
+
+    def issue_with_terms(*present: str) -> dict:
+        return {"title": " ".join(present), "body": ""}
+
+    # n=3 terms, odd -> required = ceil(3/2) = 2
+    assert github_intake.documented_recipe_for(issue_with_terms("alpha"), training) is None
+    assert github_intake.documented_recipe_for(issue_with_terms("alpha", "bravo"), training) is not None
+    assert github_intake.documented_recipe_for(
+        issue_with_terms("alpha", "bravo", "charlie"), training) is not None
+
+
+def test_documented_recipe_for_single_term_recipe_needs_that_one_term():
+    from triage_agent import github_intake
+
+    training = {"TRAINING_MATRIX.md": _recipe_block("onlyterm")}
+    assert github_intake.documented_recipe_for({"title": "nothing relevant", "body": ""}, training) is None
+    assert github_intake.documented_recipe_for({"title": "onlyterm present", "body": ""}, training) is not None
