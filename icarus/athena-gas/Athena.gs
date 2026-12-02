@@ -74,7 +74,9 @@ function athenaPoll() {
     try { relayLedgerResult_(R, props); } catch (e) { console.log('LEDGER_RELAY_ERROR ' + redact_(R, e && e.message || e)); }
     var t = nextTrigger_(R, props, cutover);
     if (!t) {
-      try { selfQueueTick_(R, props); } catch (e) { console.log('SELF_QUEUE_ERROR ' + redact_(R, e && e.message || e)); }
+      if (R.commentScanComplete === true) {
+        try { selfQueueTick_(R, props); } catch (e) { console.log('SELF_QUEUE_ERROR ' + redact_(R, e && e.message || e)); }
+      }
       return;
     }
     executeAttempt_(R, props, cutover, {
@@ -225,6 +227,7 @@ function nextTrigger_(R, props, cutover) {
     var kind = classifyComment_(c);
     return kind ? { c: c, kind: kind } : null;
   });
+  R.commentScanComplete = scanned.complete === true;
   return scanned.found || null;
 }
 
