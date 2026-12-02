@@ -1,0 +1,53 @@
+name: Icarus PR Validation
+
+on:
+  push:
+    branches:
+      - "sol/icarus-followup-contract-fixes-20261202"
+    paths:
+      - "icarus/athena-gas/**"
+      - "icarus/core/runtime.py"
+      - "tests/**"
+      - ".github/workflows/icarus-pr-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: icarus-pr-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: GAS suites and full Python suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Python test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run GAS runtime tests
+        run: |
+          node icarus/athena-gas/test-athena.js "$PWD"
+          node icarus/athena-gas/test-delegate.js "$PWD"
+          node icarus/athena-gas/test-ledger.js "$PWD"
+          node icarus/athena-gas/test-selfqueue.js "$PWD"
+
+      - name: Run full Python test suite
+        run: python -m pytest -q tests
