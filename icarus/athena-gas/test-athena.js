@@ -549,7 +549,7 @@ test('invalid first DECIDE model fails over once to a valid second approved rout
   assert.strictEqual(env.geminiCalls.length, 4);
   assert.strictEqual(attemptOf(env).state, 'ACKNOWLEDGED');
   assert(receiptOf(env).includes('Execution verdict: PASS'));
-  assert.notStrictEqual(env.geminiCalls[2].url, env.geminiCalls[3].url, 'invalid route was retried instead of failing over');
+  assert.notStrictEqual(env.geminiCalls[1].url, env.geminiCalls[2].url, 'invalid route was retried instead of failing over');
 });
 
 test('disallowed tool request in DECIDE hard-stops without another model call or ACT', () => {
