@@ -805,6 +805,7 @@ class DutyRunnerTests(unittest.TestCase):
                   "approved_pilots": {task_id: {"path": source, "sha256": expected}}}
         with (patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule", "GITHUB_ACTIONS": "true",
                                       "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "a" * 40,
+                                      "GITHUB_RUN_ID": "unit-test",
                                       "GITHUB_WORKFLOW_REF": "example/Teamchat/.github/workflows/icarus-pulse.yml@refs/heads/main"}),
               patch.object(pilot_state, "load_policy", return_value=(policy, "digest"))):
             first = self.run_pulse(at=at)

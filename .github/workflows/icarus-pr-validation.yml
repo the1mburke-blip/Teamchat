@@ -43,6 +43,9 @@ jobs:
           sed -e '/^requirements$/d' -e '/^github-client$/d' requirements.txt > /tmp/icarus-requirements.txt
           python -m pip install -r /tmp/icarus-requirements.txt -r requirements-dev.txt
 
+      - name: Run focused scheduled-pilot Python regression
+        run: python -m pytest -q tests/test_icarus_duty_runner.py::DutyRunnerTests::test_scheduled_pilot_consumes_one_attempt_across_wakes
+
       - name: Run GAS runtime tests
         run: |
           node icarus/athena-gas/test-athena.js "$PWD"

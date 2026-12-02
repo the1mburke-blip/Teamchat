@@ -225,6 +225,8 @@ class PulseRuntimeTests(unittest.TestCase):
 
     def test_structured_decision_requires_one_supported_marker(self):
         self.assertTrue(runtime._has_structured_decision({"answer": "DECISION: DELEGATE"}))
+        self.assertTrue(runtime._has_structured_decision({"answer": "**DECISION: DELEGATE**"}))
+        self.assertTrue(runtime._has_structured_decision({"answer": "`DECISION: READ_ONLY`"}))
         self.assertFalse(runtime._has_structured_decision({"answer": "DECIDE: DELEGATE"}))
         self.assertFalse(runtime._has_structured_decision({
             "answer": "DECISION: DELEGATE\nDECISION: DO_MYSELF",
@@ -300,6 +302,60 @@ class PulseRuntimeTests(unittest.TestCase):
         self.assertTrue(hard)
         self.assertIn("DISALLOWED_TOOL_REQUEST", err)
         provider.assert_called_once()
+
+
+    def test_pool_accepts_delegate_tool_turn_before_final_decide_contract(self):
+        payload = {"answer": "", "tool": {"name": "delegate", "args": {"to": "CLAUDE"}}}
+        body = {"candidates": [{"content": {"parts": [{"text": json.dumps(payload)}]}}]}
+        with patch.multiple(
+            runtime, KEY="test-key", CFG=dict(runtime.CFG), STATE={"calls": 0},
+            PROVIDER={"first-model": "google"}, LOG=[], RPD={}, USAGE={}, SKIPPED=[],
+        ), patch.object(runtime, "http", return_value=(200, json.dumps(body))) as provider:
+            answer, used, err, hard = runtime.pool(
+                "system", "decide", ["first-model"], None, 0, require_decision=True,
+            )
+        self.assertEqual(answer["tool"]["name"], "delegate")
+        self.assertEqual(used, "first-model")
+        self.assertEqual(err, "")
+        self.assertFalse(hard)
+        provider.assert_called_once()
+
+    def test_run_step_decide_delegate_turn_then_final_marker_passes(self):
+        cfg = dict(runtime.CFG)
+        cfg.update({"tools": ["delegate"], "maxToolCalls": 3})
+        replies = iter([
+            ({"answer": "", "tool": {"name": "delegate", "args": {"to": "CLAUDE", "objective": "review PR 423"}}}, "test-model", "", False),
+            ({"answer": "**DECISION: DELEGATE**", "tool": None}, "test-model", "", False),
+        ])
+        with patch.multiple(
+            runtime, CFG=cfg, CUR_STEP={"n": 2}, LOOP_ON={"v": True},
+            BLOCKER_RECALLS={"n": 2}, ACT_EVENTS=[], TOOL_RESULTS=[],
+        ), patch.object(runtime, "pool", side_effect=lambda *a, **k: next(replies)) as provider, \
+             patch.dict(runtime.TOOLS, {"delegate": lambda _args: "DELEGATED (status REQUESTED, NOT executed): task #900; readback OK"}):
+            answer, used, err, hard = runtime.run_step(
+                "system", "DECIDE", "", ["test-model"], None, 0, [], allowed={"delegate"},
+            )
+        self.assertEqual(answer["answer"], "**DECISION: DELEGATE**")
+        self.assertEqual(used, "test-model")
+        self.assertEqual(err, "")
+        self.assertFalse(hard)
+        self.assertEqual(provider.call_count, 2)
+        self.assertTrue(all(call.kwargs["require_decision"] is True for call in provider.call_args_list))
+
+    def test_plan_mode_step_two_does_not_require_loop_decision_contract(self):
+        with patch.multiple(
+            runtime, CFG=dict(runtime.CFG), CUR_STEP={"n": 2}, LOOP_ON={"v": False},
+            BLOCKER_RECALLS={"n": 2}, ACT_EVENTS=[], TOOL_RESULTS=[],
+        ), patch.object(runtime, "pool", return_value=(
+            {"answer": "Plan step two complete.", "tool": None}, "test-model", "", False,
+        )) as provider:
+            answer, used, err, hard = runtime.run_step(
+                "system", "PLAN", "", ["test-model"], None, 0, [], allowed=None,
+            )
+        self.assertEqual(answer["answer"], "Plan step two complete.")
+        self.assertEqual(err, "")
+        self.assertFalse(hard)
+        self.assertIs(provider.call_args.kwargs["require_decision"], False)
 
     def test_delegate_decision_with_a_read_back_delegation_passes(self):
         receipt = self.run_loop("DECISION: DELEGATE", act_events=[(3, "delegate", True)])
