@@ -1,62 +1,70 @@
-# Triage Agent
+# Isolated Triage Agent Runtime
 
-The triage agent is the first-pass reader of the repo's GitHub issue
-backlog. It runs on a schedule (`triage-agent-live.yml`, every 4 hours)
-and does exactly one of three things with every open, unskipped issue:
+## Recorded fixes (live runner)
 
-1. **Try a documented, recorded fix** -- if a `TRIAGE_RECIPE` block in
-   `TRAINING_MATRIX.md` or `icarus/memory/learned.md` matches the issue
-   closely enough, run its `ACTION` script and then its `CHECK` script to
-   see whether the fix actually resolved the issue.
-2. **Hand the work off** -- if no recorded recipe matches, open a new
-   `[ANY AGENT][REQUESTED]` issue any agent with capacity can claim.
-3. **Skip it** -- protected issues (#6, #99, #245), issues that already
-   have an external handoff label, and issues that touch protected
-   operational scope (Icarus, Athena, dsh, workflows, credentials, etc.)
-   are left alone entirely.
+Every four hours the runner takes each open issue in turn. If a recorded fix
+matches, it runs the fix once and closes the issue only when the success check
+exits 0. Otherwise it records why, hands the issue off and moves on. Handed-off
+issues that nobody has claimed (or that were reported blocked) also get newly
+recorded fixes. Protected, externally handed-off and claimed issues are skipped.
+No model or outside service is used; only the repository token.
 
-No model or outside service is used; only the repository token. Matching
-which issues have a usable recorded fix is pure deterministic string
-comparison against the `TRIAGE_RECIPE` blocks below -- never guesswork,
-and never an LLM call.
+A recorded fix is a block in `TRAINING_MATRIX.md` or `icarus/memory/learned.md`:
 
-## Writing a recipe
+    TRIAGE_RECIPE_BEGIN
+    ID: short-unique-id
+    MATCH_TERMS: comma-separated terms; at least half (rounded up) must appear in the issue title or body
+    ACTION: triage_agent/fixes/name.py
+    CHECK: triage_agent/fixes/name_check.py
+    TRIAGE_RECIPE_END
 
-```
-TRIAGE_RECIPE_BEGIN
-ID: short-unique-id
-MATCH_TERMS: comma-separated terms; at least half (rounded up) must appear in the issue title or body
-ACTION: triage_agent/fixes/name.py
-CHECK: triage_agent/fixes/name_check.py
-TRIAGE_RECIPE_END
-```
-
-In the training file, start each line at the left margin. A recipe is a match
-once at least half of its MATCH_TERMS (rounded up, minimum one) are found as
-substrings in the issue text -- not every term. Matching stays deterministic;
-no model or outside service judges similarity. Both scripts are
+In the training file, start each line at the left margin. Both scripts are
 committed on `main`, get `TRIAGE_ISSUE_NUMBER`, `GITHUB_REPOSITORY` and
 `GH_TOKEN`, and have 300 seconds. CHECK must read the real effect and exit
 non-zero unless the issue is resolved. A changed block or script is tried again;
 an unchanged one is not.
 
-## Hard boundary
+The notes below describe the separate `TriageAgent` library, not the live runner.
 
-The triage agent never touches its own source, Icarus's runtime, workflow
-files, or credentials -- those are always routed to a human or a
-specifically-authorized agent, never resolved automatically here.
+This package is a standalone task coordinator. It does not import, invoke, or
+modify the operational Icarus runtime, GAS project, existing Icarus triggers,
+or existing Icarus workflows.
 
 ## Live GitHub execution
 
-Every run is a live GitHub API call against issues, labels and comments
-in this repository; there is no dry-run mode. A failed post-write
-readback is always reported as an error, never silently treated as
-success.
+The scheduled GitHub Actions runner:
+1. Reads open issues from the repository.
+2. Leaves operational Icarus/owner-only issues untouched.
+3. Marks tasks requiring an explicitly external service for external handoff.
+4. Routes eligible GitHub-native issue triage through `TriageAgent.intake()`
+   and `TriageAgent.dispatch()`.
+5. Applies `triage-agent` and priority labels.
+6. Posts one idempotent assessment comment per issue.
+7. Runs a separate verifier that fetches the issue and comments again and
+   confirms the labels and assessment comment are present.
+
+The live workflow has `issues: write` and `contents: read`. It cannot modify
+source files, create branches/commits/PRs, change workflows, or close issues.
+A verified triage action is not a claim that the underlying code request has
+been fixed. No arbitrary code-resolution capability is claimed.
 
 ## Runtime contract
 
-`triage_agent/github_intake.py`'s `main()` requires `GITHUB_REPOSITORY`
-(`owner/repo`) and a `GH_TOKEN`/`GITHUB_TOKEN` with issue read/write
-scope. It writes `triage-report.json` with per-issue status, counts of
-new handoffs and errors, so a run's outcome can be checked without
-re-reading every issue.
+- GitHub-native execution requires an injected executor; no synthetic
+  executor result is generated when one is absent.
+- PASS requires a separate verifier and non-empty readback evidence.
+- External handoff is reserved for explicitly external capabilities.
+- Protected operational Icarus/owner-only work is excluded from automatic
+  execution and is not modified.
+- Repeated runs do not duplicate assessment comments; each action is checked
+  by fresh GitHub API readback.
+
+## Hard boundary
+
+The policy rejects write targets under `icarus/`, `.github/`,
+`dsh/cordis/`, `.git/`, and local environment-secret files. The live
+workflow's contents permission is read-only.
+
+## Tests
+
+    python -m pytest -q tests/test_triage_agent.py
