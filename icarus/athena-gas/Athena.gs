@@ -1433,11 +1433,27 @@ function relayOnLedgerBranch_(R, props) {
     var q = ghGet_(R, LEDGER_DIR + '/queue/' + name);
     var issue = 0; try { issue = Number(JSON.parse(q.text).task.source_issue) || 0; } catch (e) { issue = 0; }
     if (!issue) { storeAndReadBack_(props, key, 'NO_SOURCE_ISSUE'); continue; }
+    var marker = '<!-- ICARUS_LEDGER_RELAY_V1:' + id + ' -->';
+    var findExisting = function () {
+      return scanComments_(R, 'issues/' + issue + '/comments?per_page=100', function (c) {
+        return String(c.body || '').indexOf(marker) >= 0 ? c : null;
+      });
+    };
+    // Never POST unless a complete read proves the stable marker is absent.
+    var before = findExisting();
+    if (!before.complete) return;
+    if (before.found) { storeAndReadBack_(props, key, String(before.found.id)); return; }
     var verdict = s.status === 'done' ? 'PASS (verifier icarus.primitives.verify; not self-awarded)' : 'BLOCKED (BLOCKER_DISCOVERED after ' + s.attempts + ' attempts)';
-    var body = '[ICARUS via runtime] Ledger job `' + id + '`: ' + verdict + '.\nAttempts: ' + s.attempts +
+    var body = marker + '\\n[ICARUS via runtime] Ledger job `' + id + '`: ' + verdict + '.\\nAttempts: ' + s.attempts +
       '. Evidence: `' + LEDGER_DIR + '/state/' + name + '` and the receipt entries in `' + LEDGER_DIR + '/run_log.jsonl`.';
     var post = gh_(R, 'POST', 'issues/' + issue + '/comments', { body: body });
-    if (post.code === 201) storeAndReadBack_(props, key, String(JSON.parse(post.text).id));
+    if (post.code === 201) {
+      storeAndReadBack_(props, key, String(JSON.parse(post.text).id));
+      return;
+    }
+    // A non-201 response can still mean GitHub accepted the POST. Read back before retrying.
+    var after = findExisting();
+    if (after.complete && after.found) storeAndReadBack_(props, key, String(after.found.id));
     return;
   }
 }
@@ -1447,7 +1463,7 @@ function relayOnLedgerBranch_(R, props) {
 // has no unfinished job, Icarus reads the open board, picks ONE item that can be advanced by producing files
 // in the daemon sandbox, and writes the job to icarus/ledger/queue/ himself. The pulse (author) sets the pass
 // criteria; the daemon (executor) never does; the deterministic verifier grades. Nobody posts ICARUS_QUEUE.
-// Kill switch: script property ATHENA_SELF_QUEUE_V1 = off.
+// Opt-in: set script property ATHENA_SELF_QUEUE_V1 = on; unset/off keeps self-queue disabled.
 var SELF_QUEUE_EVERY_MS = 2 * 3600 * 1000;
 var SELF_QUEUE_LAST = 'ATHENA_SELF_QUEUE_LAST_V1';
 var SELF_QUEUE_PICKED = 'ATHENA_SELF_QUEUE_PICKED_V1';
@@ -1510,7 +1526,9 @@ function selfQueueJob_(ans, items, stamp) {
 
 function selfQueueTick_(R, props) {
   // Explicit opt-in: do not consume Icarus's model allowance unless the owner enables self-queue.
-  if (String(props.getProperty('ATHENA_SELF_QUEUE_V1') || '').toLowerCase() !== 'on') return 'off (explicit opt-in required)';
+  var setting = String(props.getProperty('ATHENA_SELF_QUEUE_V1') || '').toLowerCase();
+  if (setting === 'off') return 'off';
+  if (setting !== 'on') return 'off (explicit opt-in required)';
   var last = Number(props.getProperty(SELF_QUEUE_LAST) || 0);
   if (Date.now() - last < SELF_QUEUE_EVERY_MS) return 'not due';
   if (!R.gh) return 'no token';
