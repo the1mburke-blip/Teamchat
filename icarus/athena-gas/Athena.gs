@@ -1246,13 +1246,17 @@ function runAthena_(ev, sourceRevision) {
         whyOwner = whyOwner || String(res.ans.owner_reason || '');
         lesson = String(res.ans.lesson || '') || lesson;
         answer = { answer: steps.length === 1 ? outs[outs.length - 1].slice(4) : outs.join('\n'), unverified_claims: claims, needs_owner: owner, owner_reason: whyOwner, lesson: lesson };
+        if (res.hard) { err = res.err || 'HARD_STOP'; break; }
         if (R.loopOn && si === 1) {
           var contract = decisionContract_(res.ans.answer);
           if (!contract.ok) { err = 'DECIDE_STEP_' + contract.error; break; }
           loopDecision = contract.decision;
           loopDelegation = contract.delegation;
           if (loopDecision === 'DELEGATE') {
-            if (R.pendingDelegation && JSON.stringify(R.pendingDelegation) !== JSON.stringify(loopDelegation)) {
+            if (R.pendingDelegation &&
+                (String(R.pendingDelegation.to || '').toUpperCase() !== loopDelegation.to ||
+                 String(R.pendingDelegation.objective || '') !== loopDelegation.objective ||
+                 String(R.pendingDelegation.evidence || '') !== loopDelegation.evidence)) {
               err = 'DECIDE_DELEGATION_CONFLICT'; break;
             }
             stepTools[2] = LOOP_READ;
