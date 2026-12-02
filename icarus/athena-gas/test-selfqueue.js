@@ -23,7 +23,8 @@ function makeEnv(opts) {
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
   const board = opts.board || [
-    { number: 50, title: '[T1] [REQUESTED] Draft a Reddit outreach checklist', body: 'Write the checklist', state: 'open' },
+    { number: 50, title: '[T1] [REQUESTED] Draft a Reddit outreach checklist', body: 'Already delegated', state: 'open' },
+    { number: 51, title: 'Draft a standalone FAQ outline', body: 'Unassigned open work item', state: 'open' },
     { number: 227, title: '[RECEIPT LOG] Claude scheduled-run receipts', body: '', state: 'open' },
     { number: 61, title: 'PR thing', body: '', pull_request: {} },
   ];
@@ -52,7 +53,7 @@ function makeEnv(opts) {
   const R = ctx.newRun_({ id: 'poll', actor: 'poll' });
   return { ctx, R, props, files, posts, refs, modelCalls };
 }
-const GOOD = { decision: 'QUEUE', source_issue: 50, title: 'Reddit outreach checklist',
+const GOOD = { decision: 'QUEUE', source_issue: 51, title: 'Standalone FAQ outline',
   objective: 'Write checklist.md: a 10-step value-first Reddit outreach checklist for the Niche Blueprint, no links, no numbers.',
   expected_files: ['checklist.md'], reason: 'drafting task, sandbox-safe' };
 let n = 0; const ok = (name) => { n++; console.log('ok   ' + name); };
@@ -94,17 +95,17 @@ let n = 0; const ok = (name) => { n++; console.log('ok   ' + name); };
 { // 1. idle and due: Icarus writes the job himself, pulse-authored pass criteria, announcement on the item
   const e = makeEnv();
   const out = e.ctx.selfQueueTick_(e.R, e.ctx.PropertiesService.getScriptProperties());
-  assert.strictEqual(out, 'queued auto-202611181000-50', out);
+  assert.strictEqual(out, 'queued auto-202611181000-51', out);
   const q = JSON.parse(e.files['icarus/ledger/queue/auto-202611181000-50.json']);
   assert.strictEqual(q.author, 'icarus:pulse-self-queue');
   assert.deepStrictEqual(q.verify_spec.expected_files, ['checklist.md']);
   assert(q.verify_spec.forbidden_patterns.includes('GH_TOKEN') && q.verify_spec.allowed_commands.includes('sh'));
-  assert.strictEqual(q.task.source_issue, 50);
+  assert.strictEqual(q.task.source_issue, 51);
   assert(e.refs.filter((r) => r.method === 'PUT').every((r) => r.ref === 'icarus-ledger'), 'writes must hit icarus-ledger');
-  assert.strictEqual(e.posts.length, 1); assert.strictEqual(e.posts[0].issue, 50);
+  assert.strictEqual(e.posts.length, 1); assert.strictEqual(e.posts[0].issue, 51);
   assert(e.ctx.OWN_OUTPUT.test(e.posts[0].body), 'announcement must not retrigger the pulse');
-  assert(!/RECEIPT LOG/.test(e.modelCalls[0].user) && !/PR thing/.test(e.modelCalls[0].user), 'receipt logs and PRs excluded from board');
-  assert.deepStrictEqual(JSON.parse(e.props.ATHENA_SELF_QUEUE_PICKED_V1), [50]);
+  assert(!/RECEIPT LOG/.test(e.modelCalls[0].user) && !/PR thing/.test(e.modelCalls[0].user) && !/Reddit outreach checklist/.test(e.modelCalls[0].user), 'receipt logs, PRs and already-delegated tasks excluded from board');
+  assert.deepStrictEqual(JSON.parse(e.props.ATHENA_SELF_QUEUE_PICKED_V1), [51]);
   assert.strictEqual(e.R.branch, 'main', 'branch restored');
   if (OUT_DIR) fs.writeFileSync(path.join(OUT_DIR, 'auto-job.json'), e.files['icarus/ledger/queue/auto-202611181000-50.json']);
   // 2. second tick in the same window does nothing
