@@ -223,6 +223,75 @@ class PulseRuntimeTests(unittest.TestCase):
         self.assertLessEqual(len(runtime.TOOL_RESULTS[0]), len("[step 3] comment_issue: ") + 200)
         runtime.TOOL_RESULTS.clear()
 
+    def test_pool_rejects_contract_invalid_decide_response_and_uses_next_model(self):
+        def response(answer):
+            return 200, json.dumps({"candidates": [{"content": {"parts": [
+                {"text": json.dumps({"answer": answer, "tool": None})}
+            ]}}]})
+
+        models = ["first-model", "second-model"]
+        with patch.multiple(
+            runtime, KEY="test-key", CFG=dict(runtime.CFG), STATE={"calls": 0},
+            PROVIDER={model: "google" for model in models}, LOG=[], RPD={}, USAGE={}, SKIPPED=[],
+        ), patch.object(runtime, "http", side_effect=[
+            response("DECIDE: DELEGATE"), response("DECISION: DELEGATE"),
+        ]) as provider, patch.object(runtime.time, "sleep") as sleep:
+            answer, used, err, hard = runtime.pool(
+                "system", "decide", models, None, 0, require_decision=True,
+            )
+
+        self.assertEqual(answer["answer"], "DECISION: DELEGATE")
+        self.assertEqual(used, "second-model")
+        self.assertEqual(err, "")
+        self.assertFalse(hard)
+        self.assertEqual(provider.call_count, 2)
+        sleep.assert_not_called()
+        self.assertTrue(any("contract-invalid DECIDE response from first-model" in line for line in runtime.LOG))
+
+    def test_pool_stops_after_every_decide_contract_is_invalid(self):
+        def response(answer):
+            return 200, json.dumps({"candidates": [{"content": {"parts": [
+                {"text": json.dumps({"answer": answer, "tool": None})}
+            ]}}]})
+
+        models = ["first-model", "second-model"]
+        with patch.multiple(
+            runtime, KEY="test-key", CFG=dict(runtime.CFG), STATE={"calls": 0},
+            PROVIDER={model: "google" for model in models}, LOG=[], RPD={}, USAGE={}, SKIPPED=[],
+        ), patch.object(runtime, "http", side_effect=[
+            response("DECIDE: DELEGATE"), response("I have completed the decision."),
+        ]) as provider, patch.object(runtime.time, "sleep") as sleep:
+            answer, used, err, hard = runtime.pool(
+                "system", "decide", models, None, 0, require_decision=True,
+            )
+
+        self.assertIsNone(answer)
+        self.assertEqual(used, "none")
+        self.assertIn("all approved models returned an invalid DECIDE contract", err)
+        self.assertFalse(hard)
+        self.assertEqual(provider.call_count, 2)
+        sleep.assert_not_called()
+
+    def test_run_step_stops_immediately_on_disallowed_tool_request(self):
+        cfg = dict(runtime.CFG)
+        cfg.update({"tools": ["delegate"], "maxToolCalls": 4})
+        with patch.multiple(
+            runtime, CFG=cfg, CUR_STEP={"n": 1}, BLOCKER_RECALLS={"n": 2},
+            ACT_EVENTS=[], TOOL_RESULTS=[],
+        ), patch.object(runtime, "pool", return_value=(
+            {"answer": "trying to delegate", "tool": {"name": "delegate", "args": {}}},
+            "test-model", "", False,
+        )) as provider, patch.dict(runtime.TOOLS, {"delegate": lambda _args: self.fail("disallowed tool executed")}):
+            answer, used, err, hard = runtime.run_step(
+                "system", "DISCOVER", "", [], None, None, [], allowed={"read_file"},
+            )
+
+        self.assertEqual(answer["answer"], "trying to delegate")
+        self.assertEqual(used, "test-model")
+        self.assertTrue(hard)
+        self.assertIn("DISALLOWED_TOOL_REQUEST", err)
+        provider.assert_called_once()
+
     def test_delegate_decision_with_a_read_back_delegation_passes(self):
         receipt = self.run_loop("DECISION: DELEGATE", act_events=[(3, "delegate", True)])
         self.assertIn("VERDICT: PASS - all gates passed", receipt)
