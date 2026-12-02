@@ -223,6 +223,14 @@ class PulseRuntimeTests(unittest.TestCase):
         self.assertLessEqual(len(runtime.TOOL_RESULTS[0]), len("[step 3] comment_issue: ") + 200)
         runtime.TOOL_RESULTS.clear()
 
+    def test_structured_decision_requires_one_supported_marker(self):
+        self.assertTrue(runtime._has_structured_decision({"answer": "DECISION: DELEGATE"}))
+        self.assertFalse(runtime._has_structured_decision({"answer": "DECIDE: DELEGATE"}))
+        self.assertFalse(runtime._has_structured_decision({
+            "answer": "DECISION: DELEGATE\nDECISION: DO_MYSELF",
+        }))
+        self.assertFalse(runtime._has_structured_decision({"answer": "DECISION: UNKNOWN"}))
+
     def test_pool_rejects_contract_invalid_decide_response_and_uses_next_model(self):
         def response(answer):
             return 200, json.dumps({"candidates": [{"content": {"parts": [
