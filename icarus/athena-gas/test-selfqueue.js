@@ -57,6 +57,15 @@ const GOOD = { decision: 'QUEUE', source_issue: 50, title: 'Reddit outreach chec
   expected_files: ['checklist.md'], reason: 'drafting task, sandbox-safe' };
 let n = 0; const ok = (name) => { n++; console.log('ok   ' + name); };
 
+{
+  // 0. No Script Property means disabled: this feature must be explicitly owner-enabled.
+  const e = makeEnv();
+  delete e.props.ATHENA_SELF_QUEUE_V1;
+  assert.strictEqual(e.ctx.selfQueueTick_(e.R, e.ctx.PropertiesService.getScriptProperties()), 'off (explicit opt-in required)');
+  assert.strictEqual(e.modelCalls.length, 0);
+  assert.strictEqual(e.posts.length, 0);
+  ok('default-off: no self-queue model call or ledger write without owner opt-in');
+}
 { // 1. idle and due: Icarus writes the job himself, pulse-authored pass criteria, announcement on the item
   const e = makeEnv();
   const out = e.ctx.selfQueueTick_(e.R, e.ctx.PropertiesService.getScriptProperties());
