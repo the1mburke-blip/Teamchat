@@ -230,9 +230,10 @@ class PulseRuntimeTests(unittest.TestCase):
             ]}}]})
 
         models = ["first-model", "second-model"]
+        logs = []
         with patch.multiple(
             runtime, KEY="test-key", CFG=dict(runtime.CFG), STATE={"calls": 0},
-            PROVIDER={model: "google" for model in models}, LOG=[], RPD={}, USAGE={}, SKIPPED=[],
+            PROVIDER={model: "google" for model in models}, LOG=logs, RPD={}, USAGE={}, SKIPPED=[],
         ), patch.object(runtime, "http", side_effect=[
             response("DECIDE: DELEGATE"), response("DECISION: DELEGATE"),
         ]) as provider, patch.object(runtime.time, "sleep") as sleep:
@@ -246,7 +247,7 @@ class PulseRuntimeTests(unittest.TestCase):
         self.assertFalse(hard)
         self.assertEqual(provider.call_count, 2)
         sleep.assert_not_called()
-        self.assertTrue(any("contract-invalid DECIDE response from first-model" in line for line in runtime.LOG))
+        self.assertTrue(any("contract-invalid DECIDE response from first-model" in line for line in logs))
 
     def test_pool_stops_after_every_decide_contract_is_invalid(self):
         def response(answer):
