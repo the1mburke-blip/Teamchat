@@ -138,7 +138,12 @@ function classifyComment_(c) {
   if (TEAM_ASSOC.indexOf(c.author_association) < 0) return null;
   if (String(c.html_url || '').indexOf('/pull/') >= 0) return null;
   if (OWN_OUTPUT.test(body) || body.indexOf('_Receipt: icarus/runs/') >= 0) return null;
-  if (body.indexOf('ICARUS_QUEUE') === 0) return c.author_association === 'OWNER' ? 'queue' : null;
+  if (body.indexOf('ICARUS_QUEUE') === 0) {
+    // All automation agents currently share the repository owner's GitHub identity.
+    // OWNER association is therefore not an identity boundary; queue intake is opt-in and off by default.
+    var queueOptIn = PropertiesService.getScriptProperties().getProperty('ATHENA_QUEUE_INTAKE_V1');
+    return c.author_association === 'OWNER' && queueOptIn === 'on' ? 'queue' : null;
+  }
   if (body.indexOf('ICARUS_RUN') === 0) return 'run';
   if (CLAIM_PASS.test(body)) return 'claim';
   if (ADDRESSED.test(body)) return 'addressed';
@@ -1123,7 +1128,11 @@ function executionIntegrity_(R, kind, requiredReads) {
 
 function runAthena_(ev, sourceRevision) {
   var R = newRun_(ev);
-  if (ev.kind === 'queue') return enqueueLedgerJob_(R, ev);
+  if (ev.kind === 'queue') {
+    if (PropertiesService.getScriptProperties().getProperty('ATHENA_QUEUE_INTAKE_V1') !== 'on')
+      return { verdict: 'BLOCKED', payload: 'ICARUS_QUEUE intake is disabled (ATHENA_QUEUE_INTAKE_V1 is not on).' };
+    return enqueueLedgerJob_(R, ev);
+  }
   R.cfg = loadCfg_(R);
   R.usage = usageToday_(R);
   var lines = String(R.raw).split(/\r?\n/), first = lines[0] || '';
@@ -1369,7 +1378,7 @@ function onLedgerBranch_(R, fn) {
   try { return fn(); } finally { R.branch = own; }
 }
 
-/** OWNER comment: "ICARUS_QUEUE" then a JSON object {job_id, task, verify_spec, max_attempts?}. */
+/** Queue intake requires ATHENA_QUEUE_INTAKE_V1=on. OWNER association alone is not a distinct actor identity because agents share the owner GitHub account. */
 function parseQueueJob_(body) {
   var s = String(body || '').slice('ICARUS_QUEUE'.length);
   var fence = /```(?:json)?\s*([\s\S]*?)```/.exec(s);
