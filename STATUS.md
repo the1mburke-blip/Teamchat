@@ -42,3 +42,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-01 10:39 UTC** (): docs(icarus): log 2026-12-01 Training-Led Issue Triage run and the logging-gap itself (HV-EXP-191)
 - **2026-12-01 11:53 UTC** (): docs: log HV-EXP-192 (github_intake GITHUB_REPOSITORY crash fix + test rewrite, PR #417)
 - **2026-12-01 14:09 UTC** (): triage: match recipes on majority of MATCH_TERMS, not all (issue #418)
+- **2026-12-02 18:22 UTC** (): ci(icarus): add manually dispatchable PR validation
