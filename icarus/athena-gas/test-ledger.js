@@ -106,7 +106,8 @@ const owner = { author_association: 'OWNER', html_url: 'https://github.com/x/y/i
   assert.strictEqual(posts.length, 1);
   assert.strictEqual(posts[0].issue, 7);
   assert.ok(posts[0].body.startsWith('[ICARUS via runtime]'));
-  assert.ok(/OWN_OUTPUT|/.test('') && ctx.classifyComment_({ ...owner, body: posts[0].body }) === null, 'relay must not retrigger');
+  assert.ok(ctx.OWN_OUTPUT.test(posts[0].body), 'relay should carry the self-output marker');
+  assert.strictEqual(ctx.classifyComment_({ ...owner, body: posts[0].body }), null, 'relay must not retrigger');
   assert.ok(Object.keys(props).some((k) => k.startsWith('ATHENA_LEDGER_RELAYED_V1|')));
 }
 
