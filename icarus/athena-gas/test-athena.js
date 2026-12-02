@@ -127,7 +127,8 @@ const ownerComment = (body, id = 5001) => [{ id, body, author_association: 'OWNE
 test('poll runs an owner ICARUS_RUN comment end to end: recall, 3-step loop, gate PASS, receipt, reply', () => {
   const env = makeEnv({ comments: ownerComment('ICARUS_RUN Say hello and list the last 3 entries in icarus/memory/learned.md.\nVERIFY_FILE: icarus/memory/learned.md'),
     gemini: (n) => n === 1 ? { answer: '', tool: { name: 'read_file', args: { path: 'icarus/memory/learned.md', offset: 0 } } }
-      : n === 2 ? { answer: 'DECISION: READ_ONLY', tool: null, unverified_claims: ['none'], needs_owner: false, owner_reason: '', lesson: '' }
+      : n === 2 ? { answer: 'DISCOVER complete', tool: null, unverified_claims: ['none'], needs_owner: false, owner_reason: '', lesson: '' }
+      : n === 3 ? { answer: 'DECISION: READ_ONLY', tool: null, unverified_claims: ['none'], needs_owner: false, owner_reason: '', lesson: '' }
       : { answer: 'step ' + n + ' done', tool: null, unverified_claims: ['none'], needs_owner: false, owner_reason: '', lesson: '' } });
   env.ctx.athenaPoll();
   const t = receiptOf(env);
@@ -548,7 +549,7 @@ test('invalid first DECIDE model fails over once to a valid second approved rout
   assert.strictEqual(env.geminiCalls.length, 4);
   assert.strictEqual(attemptOf(env).state, 'ACKNOWLEDGED');
   assert(receiptOf(env).includes('Execution verdict: PASS'));
-  assert(env.logs.some((line) => /DECIDE contract rejected/.test(line)) || receiptOf(env).includes('DECIDE contract rejected'));
+  assert.notStrictEqual(env.geminiCalls[2].url, env.geminiCalls[3].url, 'invalid route was retried instead of failing over');
 });
 
 test('disallowed tool request in DECIDE hard-stops without another model call or ACT', () => {
