@@ -1505,7 +1505,8 @@ function selfQueueJob_(ans, items, stamp) {
 }
 
 function selfQueueTick_(R, props) {
-  if (String(props.getProperty('ATHENA_SELF_QUEUE_V1') || '').toLowerCase() === 'off') return 'off';
+  // Explicit opt-in: do not consume Icarus's model allowance unless the owner enables self-queue.
+  if (String(props.getProperty('ATHENA_SELF_QUEUE_V1') || '').toLowerCase() !== 'on') return 'off (explicit opt-in required)';
   var last = Number(props.getProperty(SELF_QUEUE_LAST) || 0);
   if (Date.now() - last < SELF_QUEUE_EVERY_MS) return 'not due';
   if (!R.gh) return 'no token';
