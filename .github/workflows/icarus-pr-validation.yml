@@ -48,13 +48,13 @@ jobs:
         run: |
           set +e
           echo "PR_HEAD=$(git rev-parse HEAD)"
-          python -m pytest -q tests/test_icarus_duty_runner.py::DutyRunnerTests::test_scheduled_pilot_consumes_one_attempt_across_wakes
+          python -m pytest -q --showlocals --tb=long tests/test_icarus_duty_runner.py::DutyRunnerTests::test_scheduled_pilot_consumes_one_attempt_across_wakes
           pr_status=$?
           git fetch --no-tags origin main --depth=1
           git worktree add --detach /tmp/teamchat-main FETCH_HEAD
           cd /tmp/teamchat-main
           echo "MAIN_BASELINE=$(git rev-parse HEAD)"
-          python -m pytest -q tests/test_icarus_duty_runner.py::DutyRunnerTests::test_scheduled_pilot_consumes_one_attempt_across_wakes
+          python -m pytest -q --showlocals --tb=long tests/test_icarus_duty_runner.py::DutyRunnerTests::test_scheduled_pilot_consumes_one_attempt_across_wakes
           main_status=$?
           echo "FOCUSED_PR_EXIT=$pr_status"
           echo "FOCUSED_MAIN_EXIT=$main_status"
