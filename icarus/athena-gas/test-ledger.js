@@ -8,6 +8,7 @@ const SRC = fs.readFileSync(path.join(REPO_DIR, 'icarus/athena-gas/Athena.gs'), 
 function makeEnv() {
   const props = { GITHUB_PAT: 'ghp_TESTSECRET123456' };
   const files = {}, posts = [], refs = [];
+  let failNextPost = false, commentReadCode = 200;
   const blob = (x) => {
     const buf = Buffer.isBuffer(x) ? x : Array.isArray(x) ? Buffer.from(x.map((b) => b & 255)) : Buffer.from(String(x), 'utf8');
     return { getDataAsString: () => buf.toString('utf8'), getBytes: () => [...buf] };
@@ -45,11 +46,21 @@ function makeEnv() {
         return { code: existed ? 200 : 201, text: JSON.stringify({ commit: { sha: 'c0ffee' } }) };
       }
     }
-    const c = /^issues\/(\d+)\/comments$/.exec(p);
-    if (c && method === 'POST') { posts.push({ issue: Number(c[1]), body: body.body }); return { code: 201, text: JSON.stringify({ id: 900 + posts.length }) }; }
+    const c = /^issues\/(\d+)\/comments(?:\?.*)?$/.exec(p);
+    if (c && method === 'GET') {
+      if (commentReadCode !== 200) return { code: commentReadCode, text: '{}' };
+      const rows = posts.filter((x) => x.issue === Number(c[1])).map((x, i) => ({ id: 901 + i, body: x.body,
+        user: { id: 324897963 }, issue_url: 'https://github.com/x/y/issues/' + c[1] }));
+      return { code: 200, text: JSON.stringify(rows), link: '' };
+    }
+    if (c && method === 'POST') {
+      posts.push({ issue: Number(c[1]), body: body.body });
+      if (failNextPost) { failNextPost = false; return { code: 500, text: 'response lost after server accepted post' }; }
+      return { code: 201, text: JSON.stringify({ id: 900 + posts.length }) };
+    }
     return { code: 500, text: 'unexpected ' + method + ' ' + p };
   };
-  return { ctx, props, files, posts, refs };
+  return { ctx, props, files, posts, refs, loseNextPostResponse: () => { failNextPost = true; }, setCommentReadCode: (code) => { commentReadCode = code; } };
 }
 
 const job = { job_id: 'T-001', task: { objective: 'write hello' }, verify_spec: { expected_files: ['out.txt'] } };
@@ -106,9 +117,34 @@ const owner = { author_association: 'OWNER', html_url: 'https://github.com/x/y/i
   assert.strictEqual(posts.length, 1);
   assert.strictEqual(posts[0].issue, 7);
   assert.ok(posts[0].body.startsWith('[ICARUS via runtime]'));
+  assert.ok(posts[0].body.includes('<!-- ICARUS_LEDGER_RELAY_V1:T-001 -->'));
   assert.ok(ctx.OWN_OUTPUT.test(posts[0].body), 'relay should carry the self-output marker');
   assert.strictEqual(ctx.classifyComment_({ ...owner, body: posts[0].body }), null, 'relay must not retrigger');
   assert.ok(Object.keys(props).some((k) => k.startsWith('ATHENA_LEDGER_RELAYED_V1|')));
+}
+
+// 4b. uncertain POST: GitHub accepted the comment but the response was lost; marker readback prevents duplicates
+{
+  const { ctx, files, posts, props, loseNextPostResponse } = makeEnv();
+  files['icarus/ledger/queue/T-001.json'] = JSON.stringify({ task: { source_issue: 7 } });
+  files['icarus/ledger/state/T-001.json'] = JSON.stringify({ status: 'done', attempts: 1 });
+  loseNextPostResponse();
+  const R = ctx.newRun_({ id: 'poll', actor: 'poll' });
+  ctx.relayLedgerResult_(R, ctx.PropertiesService.getScriptProperties());
+  assert.strictEqual(posts.length, 1, 'first relay should be accepted once');
+  assert(Object.keys(props).some((k) => k.startsWith('ATHENA_LEDGER_RELAYED_V1|')), 'accepted post must be recorded after marker readback');
+  ctx.relayLedgerResult_(R, ctx.PropertiesService.getScriptProperties());
+  assert.strictEqual(posts.length, 1, 'uncertain POST must not be duplicated');
+}
+
+// 4c. if comment history cannot be read completely, do not POST a relay
+{
+  const { ctx, files, posts, setCommentReadCode } = makeEnv();
+  files['icarus/ledger/queue/T-001.json'] = JSON.stringify({ task: { source_issue: 7 } });
+  files['icarus/ledger/state/T-001.json'] = JSON.stringify({ status: 'done', attempts: 1 });
+  setCommentReadCode(503);
+  ctx.relayLedgerResult_(ctx.newRun_({ id: 'poll', actor: 'poll' }), ctx.PropertiesService.getScriptProperties());
+  assert.strictEqual(posts.length, 0, 'relay must fail closed when absence cannot be verified');
 }
 
 // 5. branch: every ledger contents call (reads and the PUT) targets icarus-ledger, never main,
