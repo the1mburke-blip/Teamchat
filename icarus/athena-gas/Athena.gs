@@ -1444,8 +1444,8 @@ function relayOnLedgerBranch_(R, props) {
     if (!before.complete) return;
     if (before.found) { storeAndReadBack_(props, key, String(before.found.id)); return; }
     var verdict = s.status === 'done' ? 'PASS (verifier icarus.primitives.verify; not self-awarded)' : 'BLOCKED (BLOCKER_DISCOVERED after ' + s.attempts + ' attempts)';
-    var body = marker + '\\n[ICARUS via runtime] Ledger job `' + id + '`: ' + verdict + '.\\nAttempts: ' + s.attempts +
-      '. Evidence: `' + LEDGER_DIR + '/state/' + name + '` and the receipt entries in `' + LEDGER_DIR + '/run_log.jsonl`.';
+    var body = '[ICARUS via runtime] Ledger job \`' + id + '\`: ' + verdict + '.\n' + marker + '\nAttempts: ' + s.attempts +
+      '. Evidence: \`' + LEDGER_DIR + '/state/' + name + '\` and the receipt entries in \`' + LEDGER_DIR + '/run_log.jsonl\`.'
     var post = gh_(R, 'POST', 'issues/' + issue + '/comments', { body: body });
     if (post.code === 201) {
       storeAndReadBack_(props, key, String(JSON.parse(post.text).id));
