@@ -330,7 +330,7 @@ class PulseRuntimeTests(unittest.TestCase):
         with patch.multiple(
             runtime, CFG=cfg, CUR_STEP={"n": 2}, LOOP_ON={"v": True},
             BLOCKER_RECALLS={"n": 2}, ACT_EVENTS=[], TOOL_RESULTS=[],
-        ), patch.object(runtime, "pool", side_effect=lambda *a, **k: next(replies)) as provider, \\
+        ), patch.object(runtime, "pool", side_effect=lambda *a, **k: next(replies)) as provider, \
              patch.dict(runtime.TOOLS, {"delegate": lambda _args: "DELEGATED (status REQUESTED, NOT executed): task #900; readback OK"}):
             answer, used, err, hard = runtime.run_step(
                 "system", "DECIDE", "", ["test-model"], None, 0, [], allowed={"delegate"},
