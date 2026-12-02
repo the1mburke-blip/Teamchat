@@ -40,7 +40,7 @@ jobs:
       - name: Install Python test dependencies
         run: |
           python -m pip install --upgrade pip
-          sed '/^requirements$/d' requirements.txt > /tmp/icarus-requirements.txt
+          sed -e '/^requirements$/d' -e '/^github-client$/d' requirements.txt > /tmp/icarus-requirements.txt
           python -m pip install -r /tmp/icarus-requirements.txt -r requirements-dev.txt
 
       - name: Run GAS runtime tests
