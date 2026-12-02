@@ -6,7 +6,7 @@ const SRC = fs.readFileSync(path.join(REPO_DIR, 'icarus/athena-gas/Athena.gs'), 
 
 function makeEnv(opts) {
   opts = opts || {};
-  const props = Object.assign({ GITHUB_PAT: 'ghp_TESTSECRET123456' }, opts.props || {});
+  const props = Object.assign({ GITHUB_PAT: 'ghp_TESTSECRET123456', ATHENA_SELF_QUEUE_V1: 'on' }, opts.props || {});
   const files = Object.assign({}, opts.files || {}), posts = [], refs = [], modelCalls = [];
   const blob = (x) => {
     const buf = Buffer.isBuffer(x) ? x : Array.isArray(x) ? Buffer.from(x.map((b) => b & 255)) : Buffer.from(String(x), 'utf8');
