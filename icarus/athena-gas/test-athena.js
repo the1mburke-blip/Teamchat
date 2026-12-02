@@ -562,5 +562,16 @@ test('disallowed tool request in DECIDE hard-stops without another model call or
   assert(receiptOf(env).includes('HARD STOP: DENIED: tool is not allowed in this step'));
 });
 
+
+test('recoverable DENIED tool result is returned to the model instead of hard-stopping', () => {
+  const env = makeEnv({ comments: ownerComment('ICARUS_RUN inspect STATUS.md\\nloop: off\\nVERIFY_FILE: STATUS.md'),
+    gemini: (n) => n === 1 ? { tool: { name: 'read_file', args: { path: 'STATUS.md' } } }
+      : { answer: 'corrected after recoverable tool error', tool: null } });
+  env.ctx.TOOLS.read_file = () => 'DENIED: path typo';
+  env.ctx.athenaPoll();
+  assert.strictEqual(env.geminiCalls.length, 2, 'runtime did not give the model a chance to correct the tool arguments');
+  assert(receiptOf(env).includes('corrected after recoverable tool error'));
+});
+
 console.log(failures ? failures + ' FAILED' : 'all passed');
 process.exitCode = failures ? 1 : 0;
