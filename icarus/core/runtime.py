@@ -1025,7 +1025,7 @@ def pool(system, user, cands, test_cap, inject, require_decision=False):
             elif code not in FAILOVER_CODES and not is_or:
                 return None, used, f"{n}: HTTP {code} {redact(txt)[:200]}", True
         if active_cands and all(n in rejected_contract for n in active_cands):
-            return None, used, err or "all approved models returned an invalid DECIDE contract", False
+            return None, used, "all approved models returned an invalid DECIDE contract: " + err, False
     return None, used, err or (f"pool exhausted after {MAX_ROUNDS} rounds: " + "; ".join(LOG)), False
 
 
