@@ -615,7 +615,7 @@ function pool_(R, system, user, cands, testCap, inject, requireDecision) {
           if (!contract.ok) throw new Error('DECIDE contract rejected: ' + contract.error);
         }
         return { ans: parsed, used: n, err: '', hard: false };
-      } catch (ex) { err = 'invalid response on ' + n; }
+      } catch (ex) { err = 'invalid response on ' + n + ': ' + String(ex && ex.message || ex); }
     } else {
       err = n + ': HTTP ' + r.code;
       // Auth/permission/invalid requests are hard boundaries, including OR.
