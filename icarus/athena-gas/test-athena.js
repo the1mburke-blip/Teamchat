@@ -506,5 +506,60 @@ test('runtime budget exhaustion prevents fallback request', () => {
   assert(receiptOf(env).includes('call budget exhausted'));
 });
 
+
+test('GAS DECIDE contract rejects ambiguous and malformed markers and incomplete delegation plans', () => {
+  const env = makeEnv({ comments: [], gemini: () => ({ answer: 'unused', tool: null }) });
+  const invalid = [
+    'DECISION: READ_ONLY\nDECISION: DO_MYSELF',
+    'DECIDE: READ_ONLY',
+    'DECISION: UNKNOWN',
+    'no structured decision',
+    'DECISION: DELEGATE\nACTION_TO: CLAUDE\nACTION_OBJECTIVE: fix source issue #182',
+    'DECISION: DELEGATE\nACTION_TO: CLAUDE\nACTION_TO: SOL\nACTION_OBJECTIVE: fix source issue #182\nACTION_EVIDENCE: PR readback'
+  ];
+  for (const answer of invalid) {
+    const result = env.ctx.decisionContract_(answer);
+    assert.strictEqual(result.ok, false, 'accepted invalid decision: ' + answer);
+  }
+  const valid = env.ctx.decisionContract_('ACTION_TO: CLAUDE\nACTION_OBJECTIVE: fix source issue #182\nACTION_EVIDENCE: exact PR and CI readback\nDECISION: DELEGATE');
+  assert.strictEqual(valid.ok, true);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(valid.delegation)), {
+    to: 'CLAUDE', objective: 'fix source issue #182', evidence: 'exact PR and CI readback'
+  });
+});
+
+test('DECIDE cannot borrow a marker from DISCOVER; both approved routes must return a valid DECIDE contract', () => {
+  const env = makeEnv({ comments: ownerComment('ICARUS_RUN inspect STATUS.md\nVERIFY_FILE: STATUS.md'),
+    gemini: (n) => n === 1 ? { answer: 'DISCOVER note: DECISION: READ_ONLY', tool: null }
+      : { answer: 'I recommend reading STATUS.md, but no structured decision is present', tool: null } });
+  env.ctx.athenaPoll();
+  assert.strictEqual(env.geminiCalls.length, 3, 'expected DISCOVER plus two invalid DECIDE candidates');
+  assert.strictEqual(attemptOf(env).state, 'FAILED');
+  assert(receiptOf(env).includes('BLOCKED: invalid response on'));
+});
+
+test('invalid first DECIDE model fails over once to a valid second approved route', () => {
+  const env = makeEnv({ comments: ownerComment('ICARUS_RUN inspect STATUS.md\nVERIFY_FILE: STATUS.md'),
+    gemini: (n) => n === 1 ? { answer: 'discovered', tool: null }
+      : n === 2 ? { answer: 'DECISION: READ_ONLY\nDECISION: DO_MYSELF', tool: null }
+      : n === 3 ? { answer: 'DECISION: READ_ONLY', tool: null }
+      : { answer: 'ACT evidence read', tool: null } });
+  env.ctx.athenaPoll();
+  assert.strictEqual(env.geminiCalls.length, 4);
+  assert.strictEqual(attemptOf(env).state, 'ACKNOWLEDGED');
+  assert(receiptOf(env).includes('Execution verdict: PASS'));
+  assert(env.logs.some((line) => /DECIDE contract rejected/.test(line)) || receiptOf(env).includes('DECIDE contract rejected'));
+});
+
+test('disallowed tool request in DECIDE hard-stops without another model call or ACT', () => {
+  const env = makeEnv({ comments: ownerComment('ICARUS_RUN inspect STATUS.md\nVERIFY_FILE: STATUS.md'),
+    gemini: (n) => n === 1 ? { answer: 'discovered', tool: null }
+      : { answer: 'DECISION: READ_ONLY', tool: { name: 'read_file', args: { path: 'STATUS.md' } } } });
+  env.ctx.athenaPoll();
+  assert.strictEqual(env.geminiCalls.length, 2, 'runtime retried after disallowed tool request');
+  assert.strictEqual(attemptOf(env).state, 'FAILED');
+  assert(receiptOf(env).includes('HARD STOP: DENIED: tool is not allowed in this step'));
+});
+
 console.log(failures ? failures + ' FAILED' : 'all passed');
 process.exitCode = failures ? 1 : 0;
