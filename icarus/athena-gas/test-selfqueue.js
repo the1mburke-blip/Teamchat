@@ -139,7 +139,7 @@ let n = 0; const ok = (name) => { n++; console.log('ok   ' + name); };
   const e = makeEnv({ answer: { decision: 'NOTHING_TO_DO', reason: 'all items need credentials' } });
   assert(/^nothing to do/.test(e.ctx.selfQueueTick_(e.R, e.ctx.PropertiesService.getScriptProperties())));
   const k = makeEnv({ props: { ATHENA_SELF_QUEUE_V1: 'off' } });
-  assert.strictEqual(k.ctx.selfQueueTick_(k.R, k.ctx.PropertiesService.getScriptProperties()), 'off');
+  assert.strictEqual(k.ctx.selfQueueTick_(k.R, k.ctx.PropertiesService.getScriptProperties()), 'off', 'explicit off remains a clean disabled state');
   assert.strictEqual(k.modelCalls.length, 0);
   ok('NOTHING_TO_DO and kill switch write nothing');
 }
