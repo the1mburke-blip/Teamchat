@@ -96,7 +96,7 @@ let n = 0; const ok = (name) => { n++; console.log('ok   ' + name); };
   const e = makeEnv();
   const out = e.ctx.selfQueueTick_(e.R, e.ctx.PropertiesService.getScriptProperties());
   assert.strictEqual(out, 'queued auto-202611181000-51', out);
-  const q = JSON.parse(e.files['icarus/ledger/queue/auto-202611181000-50.json']);
+  const q = JSON.parse(e.files['icarus/ledger/queue/auto-202611181000-51.json']);
   assert.strictEqual(q.author, 'icarus:pulse-self-queue');
   assert.deepStrictEqual(q.verify_spec.expected_files, ['checklist.md']);
   assert(q.verify_spec.forbidden_patterns.includes('GH_TOKEN') && q.verify_spec.allowed_commands.includes('sh'));
@@ -107,7 +107,7 @@ let n = 0; const ok = (name) => { n++; console.log('ok   ' + name); };
   assert(!/RECEIPT LOG/.test(e.modelCalls[0].user) && !/PR thing/.test(e.modelCalls[0].user) && !/Reddit outreach checklist/.test(e.modelCalls[0].user), 'receipt logs, PRs and already-delegated tasks excluded from board');
   assert.deepStrictEqual(JSON.parse(e.props.ATHENA_SELF_QUEUE_PICKED_V1), [51]);
   assert.strictEqual(e.R.branch, 'main', 'branch restored');
-  if (OUT_DIR) fs.writeFileSync(path.join(OUT_DIR, 'auto-job.json'), e.files['icarus/ledger/queue/auto-202611181000-50.json']);
+  if (OUT_DIR) fs.writeFileSync(path.join(OUT_DIR, 'auto-job.json'), e.files['icarus/ledger/queue/auto-202611181000-51.json']);
   // 2. second tick in the same window does nothing
   assert.strictEqual(e.ctx.selfQueueTick_(e.R, e.ctx.PropertiesService.getScriptProperties()), 'not due');
   assert.strictEqual(e.modelCalls.length, 1);
