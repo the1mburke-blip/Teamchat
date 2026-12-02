@@ -67,6 +67,7 @@ def test_valid_events_still_require_task_binding_and_verified_readback():
 
 @pytest.mark.parametrize("script,args", [
     ("icarus/athena-gas/test-athena.js", [str(ROOT)]),
+    ("icarus/athena-gas/test-delegate.js", [str(ROOT)]),
     ("icarus/athena-gas/test-ledger.js", [str(ROOT)]),
     ("icarus/athena-gas/test-selfqueue.js", [str(ROOT)]),
     ("tests/grace-packet.test.cjs", []),
