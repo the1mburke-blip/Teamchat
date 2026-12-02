@@ -131,29 +131,33 @@ const say = (answer) => ({ answer, tool: null, unverified_claims: [], needs_owne
 const del = (objective) => ({ answer: '', tool: { name: 'delegate', args: { to: 'SOL', objective, evidence: 'A REQUESTED task issue readback' } } });
 const CMD = 'ICARUS_RUN Run the loop and DELEGATE the top undelegated item to SOL.\nVERIFY_FILE: STATUS.md';
 
-test('A: model that keeps calling delegate in every step still ends in exactly ONE real delegation (receipt 6905217187 case)', () => {
-  const env = makeEnv({ comments: ownerComment(CMD), gemini: () => del('Reconstruct task denominator and score failures (source issue #214)') });
+test('A: DISCOVER delegate plan plus repeated ACT delegate request still creates exactly ONE task (receipt 6905217187 case)', () => {
+  const objective = 'Reconstruct task denominator and score failures (source issue #214)';
+  const decision = 'ACTION_TO: SOL\\nACTION_OBJECTIVE: ' + objective + '\\nACTION_EVIDENCE: A REQUESTED task issue readback\\nDECISION: DELEGATE';
+  const env = makeEnv({ comments: ownerComment(CMD), gemini: (n) => n === 1 ? del(objective) : n === 2 ? say(decision) : del(objective) });
   env.ctx.athenaPoll();
   const t = rcpt(env);
   console.log('     gemini calls=' + env.geminiCalls.length + ' issues created=' + env.created.length + ' | ' + lineOf(t, /Execution verdict/) + ' | ' + lineOf(t, /Execution integrity/));
-  console.log('     ' + lineOf(t, /calls used/).replace(/.*\(/, '('));
+  console.log('     ' + lineOf(t, /calls used/).replace(/.*\\(/, '('));
   assert.strictEqual(env.created.length, 1, 'expected exactly one task issue');
-  assert(/\[TO\] \[SOL\]/.test(env.created[0].body) && /\[STATUS\] REQUESTED/.test(env.created[0].body));
-  assert(env.geminiCalls.length <= 3, 'model calls not bounded: ' + env.geminiCalls.length);
-  assert(/runtime:delegate\(/.test(t), 'ACT dispatcher delegate not logged');
+  assert(/\\[TO\\] \\[SOL\\]/.test(env.created[0].body) && /\\[STATUS\\] REQUESTED/.test(env.created[0].body));
+  assert.strictEqual(env.geminiCalls.length, 3, 'expected DISCOVER, DECIDE and ACT model calls');
+  assert(/runtime:delegate\\(/.test(t), 'ACT dispatcher delegate not logged');
+  assert(/repeat_delegate_ignored/.test(t), 'repeated ACT delegate request must not execute twice');
   assert(/Execution verdict: PASS/.test(t), 'verdict: ' + lineOf(t, /Execution verdict/));
   assert(/#999/.test(t), 'new task number not in receipt');
 });
 
-test('B: plan emitted in DISCOVER, prose only in DECIDE (receipt 6905135569 case) still delegates once', () => {
+test('B: a DECISION marker in DISCOVER cannot be borrowed when DECIDE returns prose (receipt 6905135569 case)', () => {
   const env = makeEnv({ comments: ownerComment(CMD), gemini: (n) => n === 1
     ? say('Board read.\nACTION_TO: SOL\nACTION_OBJECTIVE: Reconstruct task denominator and score failures (source issue #214)\nACTION_EVIDENCE: REQUESTED task readback\nDECISION: DELEGATE')
     : n === 2 ? say('Selected #214 and chose to delegate to SOL.') : say('Delegated; see runtime readback. PARTIAL') });
   env.ctx.athenaPoll();
   const t = rcpt(env);
   console.log('     gemini calls=' + env.geminiCalls.length + ' issues created=' + env.created.length + ' | ' + lineOf(t, /Execution verdict/));
-  assert.strictEqual(env.created.length, 1);
-  assert(/Execution verdict: PASS/.test(t), lineOf(t, /Execution verdict/) + lineOf(t, /^[A-Z_]+/));
+  assert.strictEqual(env.created.length, 0, 'DISCOVER marker must not authorize a delegation');
+  assert(/Execution verdict: FAIL/.test(t), lineOf(t, /Execution verdict/));
+  assert(/DECISION_MARKER_COUNT_0/.test(t), 'DECIDE must supply its own marker');
 });
 
 test('C: well-formed DECIDE (markdown-bold labels) delegates once; model answer in ACT', () => {
