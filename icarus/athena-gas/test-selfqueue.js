@@ -58,6 +58,31 @@ const GOOD = { decision: 'QUEUE', source_issue: 50, title: 'Reddit outreach chec
 let n = 0; const ok = (name) => { n++; console.log('ok   ' + name); };
 
 {
+  // 0a. An incomplete GitHub comment scan is not an idle board; never self-queue around unseen commands.
+  const e = makeEnv();
+  e.ctx.cutoverConfig_ = () => ({ mode: 'active', proof: 'proof', historicalThrough: '2026-01-01T00:00:00Z' });
+  e.props.ATHENA_CUTOVER_OBSERVED_V1 = 'proof';
+  e.ctx.reconcileOnePendingReceipt_ = () => {};
+  e.ctx.nextTrigger_ = (R) => { R.commentScanComplete = false; return null; };
+  let calls = 0;
+  e.ctx.selfQueueTick_ = () => { calls++; return 'queued'; };
+  e.ctx.athenaPoll();
+  assert.strictEqual(calls, 0, 'self-queue ran although the comment scan was incomplete');
+  ok('incomplete comment scan never triggers self-queue');
+
+  // A fully completed scan with no waiting command is the only idle state that may self-queue.
+  const complete = makeEnv();
+  complete.ctx.cutoverConfig_ = () => ({ mode: 'active', proof: 'proof', historicalThrough: '2026-01-01T00:00:00Z' });
+  complete.props.ATHENA_CUTOVER_OBSERVED_V1 = 'proof';
+  complete.ctx.reconcileOnePendingReceipt_ = () => {};
+  complete.ctx.nextTrigger_ = (R) => { R.commentScanComplete = true; return null; };
+  let completeCalls = 0;
+  complete.ctx.selfQueueTick_ = () => { completeCalls++; return 'queued'; };
+  complete.ctx.athenaPoll();
+  assert.strictEqual(completeCalls, 1, 'self-queue did not run after a complete idle scan');
+  ok('complete idle scan can trigger self-queue');
+}
+{
   // 0. No Script Property means disabled: this feature must be explicitly owner-enabled.
   const e = makeEnv();
   delete e.props.ATHENA_SELF_QUEUE_V1;
