@@ -944,10 +944,8 @@ def _has_structured_decision(answer):
     if not isinstance(answer, dict):
         return False
     body = str(answer.get("answer", ""))
-    return re.search(
-        r"(?im)^\s*(?:[-*]\s*)?DECISION\s*:\s*(?:DELEGATE|DO_MYSELF|READ_ONLY|NOTHING_TO_DO|ASK_OWNER)\s*$",
-        body,
-    ) is not None
+    markers = re.findall(r"(?im)^\s*(?:[-*]\s*)?DECISION\s*:\s*([A-Z_]+)\s*$", body)
+    return len(markers) == 1 and markers[0].upper() in DECISIONS
 
 
 def pool(system, user, cands, test_cap, inject, require_decision=False):
