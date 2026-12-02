@@ -943,7 +943,7 @@ def _has_structured_decision(answer):
     """DECIDE is usable only when its answer contains one exact supported DECISION marker."""
     if not isinstance(answer, dict):
         return False
-    body = str(answer.get("answer", ""))
+    body = str(answer.get("answer", "")).replace("*", "").replace("`", "")
     markers = re.findall(r"(?im)^\s*(?:[-*]\s*)?DECISION\s*:\s*([A-Z_]+)\s*$", body)
     return len(markers) == 1 and markers[0].upper() in DECISIONS
 
@@ -1012,7 +1012,8 @@ def pool(system, user, cands, test_cap, inject, require_decision=False):
                         parts = json.loads(txt)["candidates"][0]["content"]["parts"]
                         part = "".join(p.get("text", "") for p in parts if not p.get("thought"))
                     answer = parse_json(part) or {"answer": part, "unverified_claims": [], "needs_owner": False, "owner_reason": ""}
-                    if require_decision and not _has_structured_decision(answer):
+                    is_tool_turn = isinstance(answer.get("tool"), dict) and bool(answer["tool"].get("name"))
+                    if require_decision and not is_tool_turn and not _has_structured_decision(answer):
                         err = f"contract-invalid DECIDE response from {n}: missing exact DECISION marker"
                         LOG.append(err + "; skipping this model for this run")
                         rejected_contract.add(n)
@@ -1039,7 +1040,7 @@ def run_step(system, step, context, cands, test_cap, inject, tool_log, allowed=N
             user += "\n\nTOOL BUDGET EXHAUSTED: answer now without calling a tool."
         ans, used, err, hard = pool(
             system, user, cands, test_cap, inject,
-            require_decision=(CUR_STEP["n"] == 2),
+            require_decision=(LOOP_ON["v"] and CUR_STEP["n"] == 2),
         )
         if ans is None or hard:
             return ans, used, err, hard
