@@ -66,9 +66,13 @@ function makeEnv() {
 const job = { job_id: 'T-001', task: { objective: 'write hello' }, verify_spec: { expected_files: ['out.txt'] } };
 const owner = { author_association: 'OWNER', html_url: 'https://github.com/x/y/issues/7#c', body: '' };
 
-// 1. classification: only OWNER may queue; others are ignored (not turned into runs)
+// 1. Queue intake defaults off because agents share the repository owner's GitHub identity.
 {
-  const { ctx } = makeEnv();
+  const { ctx, props } = makeEnv();
+  assert.strictEqual(ctx.classifyComment_({ ...owner, body: 'ICARUS_QUEUE\n{}' }), null);
+  assert.strictEqual(ctx.runAthena_({ kind: 'queue', body: 'ICARUS_QUEUE\n{}', id: '1', actor: 'michael', issue: 7 }, 'f').verdict, 'BLOCKED');
+  assert.deepStrictEqual(Object.keys(props).sort(), ['GITHUB_PAT']);
+  props.ATHENA_QUEUE_INTAKE_V1 = 'on';
   assert.strictEqual(ctx.classifyComment_({ ...owner, body: 'ICARUS_QUEUE\n{}' }), 'queue');
   assert.strictEqual(ctx.classifyComment_({ ...owner, author_association: 'COLLABORATOR', body: 'ICARUS_QUEUE\n{}' }), null);
   assert.strictEqual(ctx.classifyComment_({ ...owner, body: 'ICARUS_RUN x' }), 'run');
@@ -76,7 +80,8 @@ const owner = { author_association: 'OWNER', html_url: 'https://github.com/x/y/i
 
 // 2. validation: pass criteria must be set at enqueue; bad ids and JSON refused; nothing written
 {
-  const { ctx, files } = makeEnv();
+  const { ctx, files, props } = makeEnv();
+  props.ATHENA_QUEUE_INTAKE_V1 = 'on';
   const run = (b) => ctx.runAthena_({ kind: 'queue', body: b, id: '1', actor: 'michael', issue: 7 }, 'f');
   for (const bad of ['ICARUS_QUEUE not json',
     'ICARUS_QUEUE ' + JSON.stringify({ ...job, verify_spec: {} }),
@@ -89,7 +94,8 @@ const owner = { author_association: 'OWNER', html_url: 'https://github.com/x/y/i
 
 // 3. enqueue: fenced JSON accepted, immutable queue file written and read back, never claims PASS
 {
-  const { ctx, files } = makeEnv();
+  const { ctx, files, props } = makeEnv();
+  props.ATHENA_QUEUE_INTAKE_V1 = 'on';
   const body = 'ICARUS_QUEUE\n```json\n' + JSON.stringify(job) + '\n```';
   const r = ctx.runAthena_({ kind: 'queue', body, id: '1', actor: 'michael', issue: 7 }, 'f');
   assert.strictEqual(r.verdict, 'PARTIAL');
