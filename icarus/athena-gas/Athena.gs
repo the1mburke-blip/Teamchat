@@ -1056,7 +1056,7 @@ function runStep_(R, system, step, context, cands, testCap, inject, toolLog, all
     }
     out = executeTool_(R, name, args, allowed);
     toolLog.push(name + '(' + JSON.stringify(args).slice(0, 70) + ')');
-    if (/^DENIED:/.test(out)) {
+    if (out === 'DENIED: tool is not allowed in this step') {
       res.ans.tool = null;
       res.hard = true;
       res.err = 'HARD STOP: ' + out;
