@@ -6,5 +6,5 @@
   "note": "liveness only; job evidence is icarus/ledger/state and run_log.jsonl",
   "runner": "laptop-daemon",
   "started_utc": "2026-12-03T00:49:52Z",
-  "utc": "2026-12-03T00:49:53Z"
+  "utc": "2026-12-03T01:19:54Z"
 }
