@@ -2501,3 +2501,24 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - related: HV-EXP-191.
 - recovery_status: PASS on the fix itself -- merged, CI green against both the PR head and the merge commit on main (not self-verification alone: triage-agent-tests.yml is the repo's own CI). PARTIAL on process: PR merge was performed by github-actions[bot], not by this session, and that automation's trigger was not independently investigated.
 - external_cost: EUR 0.
+
+
+## HV-EXP-193 — Execute the assigned close-out; delegate only actionable work (2026-12-03)
+- experience_id: HV-EXP-193
+- incident_date: 2026-12-03
+- recorded_date: 2026-12-03
+- proposed_by: Michael; executed/logged_by: ChatGPT / GPT-6.
+- task_problem: Close out NOT-10, the MATCH_TERMS majority-rule issue chain (#418, #419, #421), with durable evidence and accurate Notion status.
+- environment_context: Teamchat repository; main branch; GitHub Actions and Notion Tasks & Bugs database. Existing implementation was already merged in PR #420.
+- symptoms_failure_signature: The first response performed read-only inspection and asked Icarus to verify the work was unfinished, rather than executing the outstanding verification and close-out steps. The delegation did not advance the task; no Icarus reply was observed.
+- attempts_made: Initial inspection and a narrow 26-test CI readback; then a fresh main-branch validation workflow was dispatched and its run, job and logs were read back.
+- what_failed: Review activity was initially presented in place of completion; the first delegation requested confirmation rather than assigning a concrete deliverable.
+- why_it_failed: The active chair did not continue through the executable route and transferred an unfinished verification question instead of owning the assigned close-out.
+- successful_recovery: Dispatched existing validation workflow on main (run 47158183821); confirmed focused regression 1 passed, GAS Athena/delegate/ledger/self-queue suites passed, and full configured Python suite reported 344 passed plus 29 subtests. Read back majority matching implementation and tests on main. Posted evidence comments and closed #418, #419 and #421 with state_reason=completed. Read back all three closed and NOT-10 set to Done in Notion.
+- verification_evidence: Main validation run https://github.com/the1mburke-blip/Teamchat/actions/runs/47158183821; job https://github.com/the1mburke-blip/Teamchat/actions/runs/47158183821/job/144437941437; full-suite log: python -m pytest -q tests — 344 passed, 29 subtests passed in 7.10s. GAS test logs in the same job ended with all suites passed. #421 evidence comment https://github.com/the1mburke-blip/Teamchat/issues/421#issuecomment-7385969808. Closure readback: #418, #419 and #421 all state=closed, state_reason=completed. Notion NOT-10 read back Status=Done.
+- what_not_to_retry: Do not ask another agent to verify that a task is unfinished when the active chair can complete the remaining work. Do not call read-only inspection completion. Do not delegate a generic verification request without a concrete deliverable, target and readback requirement.
+- reusable_principle: The assigned chair owns the task through the requested final effect. Delegate only a bounded action that genuinely advances the task; use independent verification to validate the completed result, not as a substitute for doing the work.
+- capability_tool_prerequisites: GitHub repository read/write and Actions read/dispatch access; Notion page read/update access.
+- confidence: HIGH for the observed process failure and recovery; independent agent adjudication of the close-out remains separately requested.
+- superseded_by: NONE
+- external_cost: EUR 0; GitHub Actions run used the existing repository workflow. Model allowance not metered.

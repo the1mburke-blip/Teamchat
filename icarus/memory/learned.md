@@ -386,3 +386,13 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - Gap found and corrected: initial report only named the crash; the deeper test/production API mismatch was found during the fix and reported before acting, rather than silently patched or guessed at.
 - Next authorised work: none beyond the merge; nothing else requested.
 - recovery_status: PASS on the fix (CI-verified on main, not self-certified). Process note: the merge itself was performed by repo automation, not by this session.
+
+
+## 2026-12-03 — ChatGPT: NOT-10 close-out completed; delegation corrected (HV-EXP-193)
+- **Proposed by:** Michael. **Executed and recorded by:** ChatGPT / GPT-6. **External cost:** EUR 0; model allowance not metered.
+- **Task:** Close Teamchat issues #421, #419 and #418 after evidence-backed verification; update Notion NOT-10.
+- **Initial process failure:** I inspected the implementation and asked Icarus to verify the task was unfinished. That was not an actionable delegation and did not complete the assignment. No Icarus reply was observed. The active chair then executed the outstanding work itself.
+- **Execution:** Existing main-branch validation workflow dispatched as run 47158183821. The focused scheduled-pilot regression passed (1 test); GAS Athena, delegate, ledger and self-queue suites passed; full configured Python suite `python -m pytest -q tests` reported 344 passed and 29 subtests passed in 7.10s. Main implementation and tests were read back. Evidence was posted on #421, #419 and #418; all three issues were closed as completed and independently read back closed. Notion NOT-10 was updated to Done and read back.
+- **Evidence:** [Validation run](https://github.com/the1mburke-blip/Teamchat/actions/runs/47158183821); [#421 evidence](https://github.com/the1mburke-blip/Teamchat/issues/421#issuecomment-7385969808); [#419 evidence](https://github.com/the1mburke-blip/Teamchat/issues/419#issuecomment-7385976484); [#418 evidence](https://github.com/the1mburke-blip/Teamchat/issues/418#issuecomment-7385977425); [Notion NOT-10](https://app.notion.com/p/42b66f4e9a2781e1a154ea44d822a0c2).
+- **Lesson:** The assigned chair must execute the task through its final effect. Do not delegate a generic request to verify that work is still unfinished. Delegation must move the task forward through a specific deliverable; independent review is a separate check after execution.
+- **Outstanding independent check:** A separate ANY AGENT Notion task is being created to verify the completed close-out; this record does not claim that second agent's adjudication has happened.
