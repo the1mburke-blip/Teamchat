@@ -91,7 +91,7 @@ function makeEnv(scenario) {
         return res(override ? override.code : 201, c);
       }
       if (scenario.receiptListError && scenario.receiptListError()) return res(503, {});
-      return pageOf(remoteReceipts.filter((c) => c.issue_url === GH + '/issues/' + issue), rest);
+      return pageOf(remoteReceipts.concat(scenario.comments || []).filter((c) => c.issue_url === GH + '/issues/' + issue), rest);
     }
     if (/^issues\/\d+$/.test(rest)) return res(200, { number: Number(rest.split('/')[1]), title: 'Test issue', body: 'body', state: 'open', comments: 0 });
     if (rest.startsWith('issues?') && m === 'post') return res(201, { number: 999, html_url: 'https://github.com/i/999' });
@@ -571,6 +571,23 @@ test('recoverable DENIED tool result is returned to the model instead of hard-st
   env.ctx.athenaPoll();
   assert.strictEqual(env.geminiCalls.length, 2, 'runtime did not give the model a chance to correct the tool arguments');
   assert(receiptOf(env).includes('corrected after recoverable tool error'));
+});
+
+
+
+test('conversation context supplies the 16 most recent issue comments and excludes the active command', () => {
+  const comments = Array.from({ length: 20 }, (_, i) => ({
+    id: 6000 + i, body: 'conversation turn ' + i, author_association: 'OWNER',
+    user: { login: 'the1mburke-blip' }, issue_url: GH + '/issues/120',
+    created_at: new Date(Date.UTC(2026, 10, 28, 0, i)).toISOString()
+  }));
+  const env = makeEnv({ comments, gemini: () => ({ answer: 'unused', tool: null }) });
+  const R = env.ctx.newRun_({ id: '9999', actor: 'owner', issue: 120, body: 'ICARUS_RUN current turn' });
+  const context = env.ctx.threadContext_(R);
+  assert(context.includes('conversation turn 4'), 'oldest of the 16 retained turns missing');
+  assert(context.includes('conversation turn 19'), 'latest prior turn missing');
+  assert(!context.includes('conversation turn 3'), 'older-than-window turn unexpectedly included');
+  assert(!context.includes('current turn'), 'active command should not be duplicated in context');
 });
 
 console.log(failures ? failures + ' FAILED' : 'all passed');
