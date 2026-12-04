@@ -43,6 +43,26 @@
     return index;
   }
 
+  function statusCommentIndex(comments, ownerId, repository, issueNumber) {
+    var index = new Map();
+    var commandPattern = new RegExp(
+      "^Command:\\s*" + escapeRegExp(repository) + "/" +
+      Number(issueNumber) + "/(\\d+)\\s*$", "mi"
+    );
+    (comments || []).forEach(function (c) {
+      if (!c || !c.user || Number(c.user.id) !== Number(ownerId)) return;
+      var body = String(c.body || "");
+      if (body.indexOf("# Icarus status v1") !== 0) return;
+      if (!/^State:\\s*PROCESSING\\s*$/mi.test(body)) return;
+      var match = commandPattern.exec(body);
+      if (!match) return;
+      var key = String(match[1]);
+      var previous = index.get(key);
+      if (!previous || Date.parse(c.created_at || 0) >= Date.parse(previous.created_at || 0)) index.set(key, c);
+    });
+    return index;
+  }
+
   function parseReceipt(text) {
     var sections = {}, current = "_head";
     sections[current] = [];
@@ -81,6 +101,7 @@
   return Object.freeze({
     ownerCommands: ownerCommands,
     receiptCommentIndex: receiptCommentIndex,
+    statusCommentIndex: statusCommentIndex,
     parseReceipt: parseReceipt
   });
 }));
