@@ -81,19 +81,25 @@ function icarusChatAllComments_(R) {
 
 function icarusChatLegacyReceipts_(R, comments) {
   var commands = comments.filter(function (c) {
-    return c && c.user && Number(c.user.id) === ICARUS_CHAT_OWNER_ID &&
-      /^(\*\*)?ICARUS_RUN(\s|\*\*|$)/.test(String(c.body || ''));
+    if (!c || !c.user || Number(c.user.id) !== ICARUS_CHAT_OWNER_ID) return false;
+    var body = String(c.body || '');
+    return body === 'ICARUS_RUN' || body.indexOf('ICARUS_RUN ') === 0 ||
+      body.indexOf('ICARUS_RUN\n') === 0 || body.indexOf('**ICARUS_RUN ') === 0;
   });
   if (!commands.length) return {};
 
-  var commandPattern = new RegExp('^Command:\\s*' + icarusChatEscapeRegex_(R.repo) + '/' + ICARUS_CHAT_ISSUE + '/(\\d+)\\s*$', 'mi');
   var hasReceipt = {};
+  var commandPrefix = R.repo.toLowerCase() + '/' + ICARUS_CHAT_ISSUE + '/';
   comments.forEach(function (c) {
     if (!c || !c.user || Number(c.user.id) !== ICARUS_CHAT_OWNER_ID) return;
     var body = String(c.body || '');
     if (body.indexOf('# Icarus run receipt v1') !== 0) return;
-    var m = commandPattern.exec(body);
-    if (m) hasReceipt[m[1]] = true;
+    var line = body.split('\n').find(function (x) { return x.indexOf('Command:') === 0; });
+    var value = line ? line.slice(8).trim().toLowerCase() : '';
+    if (value.indexOf(commandPrefix) === 0) {
+      var id = value.slice(commandPrefix.length);
+      if (/^\d+$/.test(id)) hasReceipt[id] = true;
+    }
   });
   var missing = commands.filter(function (c) { return !hasReceipt[String(c.id)]; }).slice(-25);
   if (!missing.length) return {};
@@ -104,8 +110,11 @@ function icarusChatLegacyReceipts_(R, comments) {
   if (!Array.isArray(commits)) return {};
   var shaByComment = {};
   commits.forEach(function (c) {
-    var m = /receipt for comment (\\d+)/i.exec(String((c.commit || {}).message || ''));
-    if (m && !shaByComment[m[1]]) shaByComment[m[1]] = c.sha;
+    var message = String((c.commit || {}).message || '').toLowerCase();
+    var marker = 'receipt for comment ';
+    var pos = message.indexOf(marker);
+    var id = pos >= 0 ? (message.slice(pos + marker.length).match(/^\d+/) || [])[0] : '';
+    if (id && !shaByComment[id]) shaByComment[id] = c.sha;
   });
 
   var out = {};
@@ -127,6 +136,3 @@ function icarusChatLegacyReceipts_(R, comments) {
   return out;
 }
 
-function icarusChatEscapeRegex_(value) {
-  return String(value).replace(/[.*+?^()|[\]\\]/g, '\\$&').replace(/\$/g, '\\$&');
-}
