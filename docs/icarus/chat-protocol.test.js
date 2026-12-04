@@ -91,14 +91,23 @@ test("receipt parser reads GAS verdict, model output and model name", () => {
 });
 
 
-test("published page inline JavaScript parses and loads the protocol module", () => {
-  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  const scripts = Array.from(html.matchAll(/<script>\s*([\s\S]*?)<\/script>/g));
-  assert.equal(scripts.length, 1, "expected one inline application script");
-  assert.match(html, /<script src="\.\/chat-protocol\.js"><\/script>/);
-  assert.doesNotThrow(() => new Function(scripts[0][1]));
-  assert.match(scripts[0][1], /async function allIssueComments/);
-  assert.match(scripts[0][1], /Chat\.receiptCommentIndex/);
+test("private GAS chat app uses server-side RPC and contains no browser GitHub credential", () => {
+  const appPath = path.join(__dirname, "../../icarus/athena-gas/IcarusApp.html");
+  const protocolPath = path.join(__dirname, "../../icarus/athena-gas/ChatProtocol.html");
+  const html = fs.readFileSync(appPath, "utf8");
+  const protocol = fs.readFileSync(protocolPath, "utf8");
+  assert.ok(html.includes("include_('ChatProtocol')"));
+  for (const forbidden of ["github_pat_", "icarus-chat-token", "api.github.com", "Authorization", "localStorage", "fetch("]) {
+    assert.equal(html.includes(forbidden), false, "browser source contains " + forbidden);
+  }
+  const expanded = html.replace("<?!= include_('ChatProtocol'); ?>", protocol);
+  const scripts = expanded.split("<script>").slice(1).map((part) => part.split("</script>")[0]);
+  assert.equal(scripts.length, 2);
+  assert.doesNotThrow(() => new Function(scripts[0]));
+  assert.doesNotThrow(() => new Function(scripts[1]));
+  assert.ok(scripts[1].includes("google.script.run"));
+  assert.ok(scripts[1].includes("icarusChatSnapshot"));
+  assert.ok(scripts[1].includes("icarusChatSend"));
 });
 
 test("legacy branch receipt format remains readable", () => {

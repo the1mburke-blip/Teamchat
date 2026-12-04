@@ -4,16 +4,14 @@ on:
   pull_request:
     paths:
       - "docs/icarus/**"
-      - "icarus/athena-gas/Athena.gs"
-      - "icarus/athena-gas/test-athena.js"
+      - "icarus/athena-gas/**"
       - ".github/workflows/icarus-chat-validation.yml"
   push:
     branches:
-      - "fix/icarus-personal-chat-20261204"
+      - "fix/icarus-tokenless-bridge-20261204"
     paths:
       - "docs/icarus/**"
-      - "icarus/athena-gas/Athena.gs"
-      - "icarus/athena-gas/test-athena.js"
+      - "icarus/athena-gas/**"
       - ".github/workflows/icarus-chat-validation.yml"
 
 permissions:
@@ -35,3 +33,5 @@ jobs:
         run: node --test docs/icarus/chat-protocol.test.js
       - name: Test GAS runtime and conversation context
         run: node icarus/athena-gas/test-athena.js "$PWD"
+      - name: Test private chat bridge and owner-only server RPC
+        run: node icarus/athena-gas/test-chat-bridge.js
