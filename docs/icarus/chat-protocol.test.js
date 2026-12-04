@@ -91,12 +91,12 @@ test("receipt parser reads GAS verdict, model output and model name", () => {
 
 test("published page inline JavaScript parses and loads the protocol module", () => {
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-  const scripts = Array.from(html.matchAll(/<script>\\s*([\\s\\S]*?)<\\/script>/g));
+  const scripts = Array.from(html.matchAll(/<script>\s*([\s\S]*?)<\/script>/g));
   assert.equal(scripts.length, 1, "expected one inline application script");
-  assert.match(html, /<script src="\\.\\/chat-protocol\\.js"><\\/script>/);
+  assert.match(html, /<script src="\.\/chat-protocol\.js"><\/script>/);
   assert.doesNotThrow(() => new Function(scripts[0][1]));
   assert.match(scripts[0][1], /async function allIssueComments/);
-  assert.match(scripts[0][1], /Chat\\.receiptCommentIndex/);
+  assert.match(scripts[0][1], /Chat\.receiptCommentIndex/);
 });
 
 test("legacy branch receipt format remains readable", () => {
