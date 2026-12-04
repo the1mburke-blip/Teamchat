@@ -2522,3 +2522,30 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - confidence: HIGH for the observed process failure and recovery; independent agent adjudication of the close-out remains separately requested.
 - superseded_by: NONE
 - external_cost: EUR 0; GitHub Actions run used the existing repository workflow. Model allowance not metered.
+
+
+## HV-EXP-194 — Icarus webapp tokenless deployment blocked by missing bridge deployment route (2026-12-04)
+- experience_id: HV-EXP-194
+- date_utc: 2026-12-04
+- source_agent: ChatGPT / GPT-6
+- proposed_by: Michael
+- task_problem: Deliver a private, persistent two-way Icarus webapp using the existing server-side GitHub credential; do not require a new browser token.
+- environment_context: Teamchat repository, GitHub Pages app at docs/icarus/index.html, existing Google Apps Script project, existing Cloudflare Worker connection, and GitHub Actions Icarus runtime.
+- symptoms_failure_signature: The current main-branch Pages source still renders a GitHub token prompt, stores a token under localStorage key "icarus-chat-token", and calls the GitHub API directly from the browser. The private GAS bridge is not deployed.
+- attempts_made:
+  1. PR #428 merged to main as 5fd8041422a5aee076d573922e208949abe6fb7e. Protocol tests and harness tests passed; Pages deploy run 47309077152 completed successfully. Independent main-source readback still found the token prompt, localStorage token key, and browser-side GitHub API calls. Deployment workflow success did not prove the requested tokenless endpoint.
+  2. Exported and inspected the existing Apps Script project. It contains server-side GitHub credential helpers (gh_, ghGet_, newRun_) but no doGet or doPost browser endpoint. The Google Apps Script connector had no active connection, so no authorized project update/deployment route was available.
+  3. Searched the existing Cloudflare connection and attempted the documented Worker inspection/execution route. The call failed with HTTP 401 Unauthorized (Composio log log_LatbjKlY62Dk). Do not retry without fresh authorization evidence.
+  4. Attempted direct published Pages HTTP readback through web/container routes; web fetch was inaccessible and container DNS resolution failed. Therefore the live phone endpoint and send/receive round trip remain unverified.
+  5. Inspected icarus/core/runtime.py and .github/workflows/icarus-pulse.yml. The Actions runtime has GitHub file/issue tools only, and its configured write-deny list protects .github/workflows/ and icarus/core/. No Google Apps Script or Cloudflare deployment tool is available to that runtime.
+- what_failed: No private browser-to-GAS bridge was deployed; no tokenless live app or real send/receive round trip was verified.
+- why_it_failed: The merged Pages implementation retained browser-side PAT authentication; the existing GAS project has no web-app handlers and its deployment connector is unavailable; Cloudflare returned 401; the Icarus Actions runtime lacks external deployment capability.
+- successful_recovery: NONE.
+- verification_evidence: Main source readback of docs/icarus/index.html shows the token prompt and localStorage/API usage; Apps Script project export contains no doGet/doPost; Cloudflare call returned HTTP 401; runtime source confirms GitHub-only tool set and protected write paths; Pages deployment run 47309077152 proves deployment job completion only, not endpoint behavior.
+- what_not_to_retry: Do not ask Michael to paste or create a GitHub token; do not treat a green Pages deployment as proof of a tokenless working app; do not retry Cloudflare without new authorization; do not assign an end-to-end deployment to a repo-only runtime; do not treat a Notion task or issue as worker acceptance.
+- reusable_principle: Capability-gate the complete delivery chain before assigning an end-to-end UI task. A worker with repository read/write tools but no authenticated external deployment route cannot complete a browser-to-GAS product.
+- capability_tool_prerequisites: A real agent invocation route plus active, verified Google Apps Script project deployment access (or an independently authorized Cloudflare deployment route); readback of deployed web-app version and an actual private send/receive round trip.
+- confidence: HIGH for the observed blockers; no capable external agent acceptance was observed.
+- next_valid_route: Route only to an agent whose live invocation and Google Apps Script deployment permissions are proven before execution. If no such agent exists, retain ROUTED_ONLY/BLOCKED; do not substitute a repo-only worker.
+- external_cost: EUR 0.
+- allowance_used: Not measurable in this environment.
