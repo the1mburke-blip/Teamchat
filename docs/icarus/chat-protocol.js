@@ -53,7 +53,7 @@
       if (!c || !c.user || Number(c.user.id) !== Number(ownerId)) return;
       var body = String(c.body || "");
       if (body.indexOf("# Icarus status v1") !== 0) return;
-      if (!/^State:\\s*PROCESSING\\s*$/mi.test(body)) return;
+      if (!/^State:\s*PROCESSING\s*$/mi.test(body)) return;
       var match = commandPattern.exec(body);
       if (!match) return;
       var key = String(match[1]);
