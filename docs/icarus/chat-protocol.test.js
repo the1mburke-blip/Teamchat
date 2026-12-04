@@ -30,7 +30,7 @@ test("owner commands are sorted chronologically and non-owner comments are exclu
 test("GAS receipt comments correlate to the exact source command", () => {
   const receipt = [
     "# Icarus run receipt v1",
-    "Command: " + REPO + "/" + ISSUE + "/7353941193",
+    "Command: " + REPO.toLowerCase() + "/" + ISSUE + "/7353941193",
     "Attempt: run-123",
     "Receipt key: key-123",
     "Digest: sha256:abc",
