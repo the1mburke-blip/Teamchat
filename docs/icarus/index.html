@@ -93,7 +93,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 <body>
 <header>
   <img src="./icon.svg" alt="" width="30" height="30" style="border-radius:8px">
-  <h1>Icarus<span class="sub" id="sub">Teamchat #99</span></h1>
+  <h1>Icarus<span class="sub" id="sub">Personal conversation</span></h1>
   <button class="icon-btn" id="refresh" aria-label="Refresh">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
   </button>
@@ -207,8 +207,8 @@ function renderBot(cid, receipt, stale) {
     } else {
       const t = el("div", "thinking"); const d = el("span", "dots");
       d.append(el("span"), el("span"), el("span"));
-      t.append(d, el("span", "", "Sent to Teamchat #99 · awaiting Icarus reply."));
-      m.append(t, el("div", "meta", "Waiting for a matching execution receipt. A successful GitHub send is not proof that Icarus has processed it."));
+      t.append(d, el("span", "", "Sent to Icarus · awaiting reply."));
+      m.append(t, el("div", "meta", "Saved in conversation thread #99. Waiting for Icarus to return a matching execution receipt."));
     }
     return m;
   }
@@ -308,7 +308,7 @@ async function refresh(scroll) {
       }
     }
     log.replaceChildren(frag);
-    $("sub").textContent = "Teamchat #99 · updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    $("sub").textContent = "Personal conversation · updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     if (stick) toBottom();
   } catch (e) {
     showErr(e.status === 401 ? "GitHub rejected the token. Open settings to replace it." : "Couldn't load conversation: " + e.message);
