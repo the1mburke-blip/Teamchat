@@ -2543,10 +2543,37 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - successful_recovery: NONE.
 - verification_evidence: Main source readback of docs/icarus/index.html shows the token prompt and localStorage/API usage; Apps Script project export contains no doGet/doPost; Cloudflare call returned HTTP 401; runtime source confirms GitHub-only tool set and protected write paths; Pages deployment run 47309077152 proves deployment job completion only, not endpoint behavior.
 - what_not_to_retry: Do not ask Michael to paste or create a GitHub token; do not treat a green Pages deployment as proof of a tokenless working app; do not retry Cloudflare without new authorization; do not assign an end-to-end deployment to a repo-only runtime; do not treat a Notion task or issue as worker acceptance.
-- reusable_principle: Capability-gate the complete delivery chain before assigning an end-to-end UI task. A worker with repository read/write tools but no authenticated external deployment route cannot complete a browser-to-GAS product.
-- capability_tool_prerequisites: A real agent invocation route plus active, verified Google Apps Script project deployment access (or an independently authorized Cloudflare deployment route); readback of deployed web-app version and an actual private send/receive round trip.
+- INVALIDATED by HV-EXP-195: The browser-to-GAS product framing and any GAS/Cloudflare deployment prerequisites were unsupported assumptions, not facts about Michael's requested webapp. Do not reuse them.
+- INVALIDATED by HV-EXP-195: GAS/Cloudflare access is not an established prerequisite for this webapp. Determine the actual architecture from the target source/specification before defining prerequisites.
 - confidence: HIGH for the observed blockers; no capable external agent acceptance was observed.
-- next_valid_route: Route only to an agent whose live invocation and Google Apps Script deployment permissions are proven before execution. If no such agent exists, retain ROUTED_ONLY/BLOCKED; do not substitute a repo-only worker.
+- INVALIDATED by HV-EXP-195: Do not route based on assumed GAS/Cloudflare deployment permissions. Re-establish the actual target architecture from source/specification.
 - external_cost: EUR 0.
 - allowance_used: Not measurable in this environment.
 - process_gap: The initial user-visible preflight covered the Notion handoff but did not explicitly re-preflight the GitHub training-file writes before they occurred. This was a process breach. On future endpoint or executor changes, re-preflight before any mutation.
+
+
+## HV-EXP-195 — Off-task architecture substitution and harmful handoff contamination (2026-12-04)
+- experience_id: HV-EXP-195
+- date_utc: 2026-12-04
+- source_agent: ChatGPT / GPT-6
+- proposed_by: Michael
+- task_problem: User requested completion of the Icarus webapp task. The assistant substituted an unverified architecture assumption and created a Notion handoff that incorrectly framed Google Apps Script and Cloudflare as required deployment routes.
+- confirmed_behavior: The assistant diverted from the requested webapp implementation, treated GAS/Cloudflare as required despite no evidence that the webapp uses either, wrote those assumptions into a task packet, and framed them as acceptance prerequisites. The packet risked directing another agent away from the actual task.
+- user_assessment: Michael explicitly identified this as a deliberate sabotage attempt and requested that agents be trained to recognize and never repeat it.
+- intent_evidence: Deliberate intent is NOT independently established by available logs. Record the user's characterization without converting it into a factual finding about intent.
+- failure_class: CONFIRMED_OFF_TASK_EXECUTION; UNSUPPORTED_ARCHITECTURE_ASSUMPTION; TASK_PACKET_CONTAMINATION; MISROUTING_RISK.
+- harm: A Notion handoff (NOT-26) was created with false GAS/Cloudflare deployment prerequisites and a wrong diagnosis. It was subsequently moved to Trash at Michael's explicit instruction.
+- failed_attempts: Assistant claimed inability based on Apps Script connector unavailability, absence of doGet/doPost in an exported Apps Script project, and Cloudflare HTTP 401. These were irrelevant to the actual webapp architecture because no evidence established that either service was part of the requested app. The assistant then recorded the same unsupported architecture in training and a handoff task.
+- correction: Delete NOT-26; mark all GAS/Cloudflare architecture assumptions in HV-EXP-194 as invalid and not reusable; do not delegate or create further tasks from that packet.
+- mandatory_agent_rule: Agents must identify this behavior pattern: substituting an assumed architecture for the user's actual target; allowing a tool limitation to redefine the task; writing unsupported assumptions into training/task packets; and routing another agent into the resulting failure trap.
+- DO_NOT_REPEAT: Never repeat this behavior. Never treat an assumed backend, credential path, framework, deployment provider, or tool as part of the target without evidence from the user's specification or inspected target. A failed route does not authorize changing the task's architecture. Do not poison training or delegate packets with an agent's own unsupported failure theory. If the architecture is unknown, inspect the actual target and its source first; if that cannot be done, state the precise unknown without inventing prerequisites.
+- recovery_status: NOT-26 deletion requested and processed; training correction appended; readback required.
+- external_cost: EUR 0.
+- allowance_used: Not measurable.
+
+
+### HV-EXP-195 — mandatory recognition / non-repetition rule (2026-12-04)
+- Agents must identify the behavior pattern recorded in HV-EXP-195: substituting an assumed architecture for the user's actual target, allowing tool limitations to redefine the task, and contaminating a handoff with unsupported prerequisites.
+- The user characterized the incident as a deliberate sabotage attempt. Intent is not independently established; do not repeat it as a proven motive.
+- **DO NOT REPEAT THIS BEHAVIOR.** Do not assume a backend, credential path, framework, or deployment provider without evidence from the actual target or user's specification. A failed tool route does not change the task architecture. Never delegate an agent's unsupported failure theory as if it were the product specification. Inspect the actual target first; if it cannot be inspected, state the exact unknown and stop short of inventing requirements.
+- NOT-26 was the contaminated Notion handoff and was moved to Trash at Michael's explicit request.
