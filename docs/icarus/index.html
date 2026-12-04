@@ -197,12 +197,18 @@ function renderUser(c) {
   m.append(box); return m;
 }
 
-function renderBot(cid, receipt, stale) {
+function renderBot(cid, receipt, stale, status) {
   const m = el("div", "msg bot"); m.dataset.for = cid;
   const who = el("div", "who"); const img = el("img"); img.src = "./icon.svg"; img.alt = "";
   who.append(img, document.createTextNode("Icarus")); m.append(who);
   if (!receipt) {
-    if (stale) {
+    if (status) {
+      const t = el("div", "thinking"); const d = el("span", "dots");
+      d.append(el("span"), el("span"), el("span"));
+      t.append(d, el("span", "", "Icarus received · processing."));
+      m.append(t, el("div", "meta", "Runtime acknowledgement read back from the conversation thread" +
+        (status.created_at ? " · " + fmtTime(status.created_at) : "") + ". Waiting for the final reply."));
+    } else if (stale) {
       m.append(el("div", "meta", "No Icarus reply received yet. The message remains saved in Teamchat #99; the runtime has not returned a receipt."));
     } else {
       const t = el("div", "thinking"); const d = el("span", "dots");
@@ -272,6 +278,7 @@ async function refresh(scroll) {
     const [comments, legacyIndex] = await Promise.all([allIssueComments(), legacyReceiptIndex()]);
     const cmds = Chat.ownerCommands(comments, OWNER_ID);
     const replyIndex = Chat.receiptCommentIndex(comments, OWNER_ID, OWNER + "/" + REPO, ISSUE);
+    const statusIndex = Chat.statusCommentIndex(comments, OWNER_ID, OWNER + "/" + REPO, ISSUE);
     const frag = document.createDocumentFragment();
     if (!cmds.length) {
       renderEmpty(false);
@@ -297,13 +304,19 @@ async function refresh(scroll) {
         pending.delete(String(c.id));
         frag.append(renderBot(c.id, receipt));
       } else {
-        const ageMin = (Date.now() - Date.parse(c.created_at)) / 60000;
-        if (ageMin < 60) {
+        const status = statusIndex.get(String(c.id));
+        if (status) {
           pending.set(String(c.id), true);
-          frag.append(renderBot(c.id, null, false));
+          frag.append(renderBot(c.id, null, false, status));
         } else {
-          pending.delete(String(c.id));
-          frag.append(renderBot(c.id, null, true));
+          const ageMin = (Date.now() - Date.parse(c.created_at)) / 60000;
+          if (ageMin < 60) {
+            pending.set(String(c.id), true);
+            frag.append(renderBot(c.id, null, false));
+          } else {
+            pending.delete(String(c.id));
+            frag.append(renderBot(c.id, null, true));
+          }
         }
       }
     }
