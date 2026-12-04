@@ -60,9 +60,11 @@ test("processing status comments correlate to the exact command and exclude unre
     "State: PROCESSING",
     "Icarus has accepted this command and started execution."
   ].join("\n");
-  const rows = [comment(30, status), comment(31, status, 123)];
+  const bot = comment(32, status, 41898282);
+  bot.user.login = "github-actions[bot]";
+  const rows = [comment(30, status), comment(31, status, 123), bot];
   const index = Chat.statusCommentIndex(rows, OWNER_ID, REPO, ISSUE);
-  assert.equal(index.get("7353941193").id, 30);
+  assert.equal(index.get("7353941193").id, 32);
   assert.equal(index.has("7353941194"), false);
 });
 
