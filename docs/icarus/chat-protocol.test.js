@@ -51,6 +51,21 @@ test("GAS receipt comments correlate to the exact source command", () => {
   assert.equal(index.has("7353941195"), false);
 });
 
+
+test("processing status comments correlate to the exact command and exclude unrelated authors", () => {
+  const status = [
+    "# Icarus status v1",
+    "Command: " + REPO.toLowerCase() + "/" + ISSUE + "/7353941193",
+    "Attempt: run-123",
+    "State: PROCESSING",
+    "Icarus has accepted this command and started execution."
+  ].join("\n");
+  const rows = [comment(30, status), comment(31, status, 123)];
+  const index = Chat.statusCommentIndex(rows, OWNER_ID, REPO, ISSUE);
+  assert.equal(index.get("7353941193").id, 30);
+  assert.equal(index.has("7353941194"), false);
+});
+
 test("receipt parser reads GAS verdict, model output and model name", () => {
   const receipt = [
     "# Icarus run receipt v1",
