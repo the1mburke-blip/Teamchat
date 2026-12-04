@@ -1,0 +1,37 @@
+name: Icarus Chat Validation
+
+on:
+  pull_request:
+    paths:
+      - "docs/icarus/**"
+      - "icarus/athena-gas/Athena.gs"
+      - "icarus/athena-gas/test-athena.js"
+      - ".github/workflows/icarus-chat-validation.yml"
+  push:
+    branches:
+      - "fix/icarus-personal-chat-20261204"
+    paths:
+      - "docs/icarus/**"
+      - "icarus/athena-gas/Athena.gs"
+      - "icarus/athena-gas/test-athena.js"
+      - ".github/workflows/icarus-chat-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  chat:
+    name: Personal Icarus chat and GAS context tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Test chat receipt correlation and parsing
+        run: node --test docs/icarus/chat-protocol.test.js
+      - name: Test GAS runtime and conversation context
+        run: node icarus/athena-gas/test-athena.js "$PWD"

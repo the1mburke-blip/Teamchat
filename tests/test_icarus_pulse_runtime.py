@@ -515,3 +515,52 @@ class PulseRuntimeTests(unittest.TestCase):
         self.assertTrue(url.endswith(f"/{runtime.PULSE_MODEL}:generateContent"))
         self.assertIn("#12 [open] backlog fixture", json.dumps(body))
         sleep.assert_not_called()
+
+
+    def test_thread_context_supplies_sixteen_prior_comments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            event_path = Path(directory) / "event.json"
+            event_path.write_text(json.dumps({"issue": {"number": 99}}), encoding="utf-8")
+            with patch.dict(os.environ, {"GITHUB_EVENT_PATH": str(event_path)}), \
+                 patch.multiple(runtime, REPO="the1mburke-blip/Teamchat", CID="7353941193"), \
+                 patch.object(runtime, "http", return_value=(200, json.dumps({"title": "Icarus inbox", "body": "history"}))), \
+                 patch.object(runtime, "_issue_comments", return_value=["prior comment"]) as comments:
+                number, context = runtime.thread_context()
+        self.assertEqual(number, 99)
+        comments.assert_called_once_with(99, 16, 1200, "7353941193")
+        self.assertIn("prior comment", context)
+
+    def test_processing_status_posts_and_verifies_exact_runtime_acknowledgement(self):
+        body = "\n".join([
+            "# Icarus status v1",
+            "Command: the1mburke-blip/teamchat/99/7353941193",
+            "Attempt: 46938394899:1",
+            "State: PROCESSING",
+            "Icarus has accepted this command and started execution.",
+        ])
+        base_url = "https://api.github.com/repos/the1mburke-blip/Teamchat"
+        readback = {
+            "id": 555,
+            "body": body,
+            "issue_url": base_url + "/issues/99",
+            "user": {"login": "github-actions[bot]"},
+        }
+        with patch.multiple(runtime, REPO="the1mburke-blip/Teamchat", GH_TOKEN="test-token"), \
+             patch.dict(os.environ, {"GITHUB_RUN_ID": "46938394899", "GITHUB_RUN_ATTEMPT": "1"}), \
+             patch.object(runtime, "http", side_effect=[
+                 (201, json.dumps({"id": 555})),
+                 (200, json.dumps(readback)),
+             ]) as request:
+            result = runtime.post_processing_status(99, "7353941193")
+        self.assertEqual(result, "processing status readback verified: comment 555")
+        self.assertEqual(request.call_args_list[0].args[0], "POST")
+        self.assertEqual(request.call_args_list[0].args[2], {"body": body})
+        self.assertEqual(request.call_args_list[1].args[0], "GET")
+
+    def test_processing_status_failure_is_nonfatal_and_not_claimed_as_verified(self):
+        with patch.multiple(runtime, REPO="the1mburke-blip/Teamchat", GH_TOKEN="test-token"), \
+             patch.dict(os.environ, {"GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}), \
+             patch.object(runtime, "http", return_value=(403, "forbidden")) as request:
+            result = runtime.post_processing_status(99, "7353941193")
+        self.assertEqual(result, "processing status post failed: HTTP 403")
+        request.assert_called_once()

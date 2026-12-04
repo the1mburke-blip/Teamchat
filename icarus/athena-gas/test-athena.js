@@ -28,7 +28,7 @@ function fmt(d, f) {
 function makeEnv(scenario) {
   const props = { ATHENA_SELF_QUEUE_V1: 'off', /* self-queue has its own suite: test-selfqueue.js */ GITHUB_PAT: SECRET, GEMINI_API_KEY: GKEY, ATHENA_CUTOVER_V1: JSON.stringify(config),
     [QUARANTINE]: 'QUARANTINED_UNCERTAIN', [PROOF]: proof(config) };
-  const writes = {}, posted = [], remoteReceipts = [], geminiCalls = [], requests = [];
+  const writes = {}, posted = [], statusPosted = [], remoteReceipts = [], geminiCalls = [], requests = [];
   const logs = [];
   let locked = false;
   const blob = (x) => {
@@ -82,16 +82,18 @@ function makeEnv(scenario) {
       const issue = rest.split('/')[1];
       if (m === 'post') {
         const stamp = new Date().toISOString();
-        const c = { id: 100000 + posted.length, body: body.body, user: { id: ACTOR },
+        const isStatus = String(body.body || '').indexOf('# Icarus status v1') === 0;
+        const c = { id: 100000 + posted.length + statusPosted.length, body: body.body, user: { id: ACTOR },
           issue_url: GH + '/issues/' + issue, created_at: stamp, updated_at: stamp };
-        posted.push({ issue, body: body.body });
-        const override = scenario.receiptPost && scenario.receiptPost(c, props);
+        if (isStatus) statusPosted.push({ issue, body: body.body });
+        else posted.push({ issue, body: body.body });
+        const override = !isStatus && scenario.receiptPost && scenario.receiptPost(c, props);
         if (!override || override.commit) remoteReceipts.push(c);
         if (override && override.throw) throw new Error('transport lost');
         return res(override ? override.code : 201, c);
       }
       if (scenario.receiptListError && scenario.receiptListError()) return res(503, {});
-      return pageOf(remoteReceipts.filter((c) => c.issue_url === GH + '/issues/' + issue), rest);
+      return pageOf(remoteReceipts.concat(scenario.comments || []).filter((c) => c.issue_url === GH + '/issues/' + issue), rest);
     }
     if (/^issues\/\d+$/.test(rest)) return res(200, { number: Number(rest.split('/')[1]), title: 'Test issue', body: 'body', state: 'open', comments: 0 });
     if (rest.startsWith('issues?') && m === 'post') return res(201, { number: 999, html_url: 'https://github.com/i/999' });
@@ -115,7 +117,7 @@ function makeEnv(scenario) {
   };
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx, { filename: 'Athena.gs' });
-  return { ctx, props, writes, posted, remoteReceipts, geminiCalls, requests, logs };
+  return { ctx, props, writes, posted, statusPosted, remoteReceipts, geminiCalls, requests, logs };
 }
 
 let failures = 0;
@@ -140,6 +142,7 @@ test('poll runs an owner ICARUS_RUN comment end to end: recall, 3-step loop, gat
   assert(/read_file\(/.test(t), 'tool call not logged');
   assert(!t.includes(SECRET) && !t.includes(GKEY), 'secret leaked');
   assert.strictEqual(env.posted.filter((p) => p.issue === '120').length, 1, 'no reply on issue 120');
+  assert.strictEqual(env.statusPosted.filter((p) => p.issue === '120').length, 1, 'processing acknowledgement missing');
   assert.strictEqual(env.props[CURSOR], '2026-10-28T22:00:00Z');
   assert.strictEqual(attemptOf(env).state, 'ACKNOWLEDGED');
 });
@@ -571,6 +574,34 @@ test('recoverable DENIED tool result is returned to the model instead of hard-st
   env.ctx.athenaPoll();
   assert.strictEqual(env.geminiCalls.length, 2, 'runtime did not give the model a chance to correct the tool arguments');
   assert(receiptOf(env).includes('corrected after recoverable tool error'));
+});
+
+
+
+test('conversation context supplies the 16 most recent issue comments and excludes the active command', () => {
+  const comments = Array.from({ length: 20 }, (_, i) => ({
+    id: 6000 + i, body: 'conversation turn ' + i, author_association: 'OWNER',
+    user: { login: 'the1mburke-blip' }, issue_url: GH + '/issues/120',
+    created_at: new Date(Date.UTC(2026, 10, 28, 0, i)).toISOString()
+  }));
+  const env = makeEnv({ comments, gemini: () => ({ answer: 'unused', tool: null }) });
+  const R = env.ctx.newRun_({ id: '9999', actor: 'owner', issue: 120, body: 'ICARUS_RUN current turn' });
+  const context = env.ctx.threadContext_(R);
+  assert(context.includes('conversation turn 4'), 'oldest of the 16 retained turns missing');
+  assert(context.includes('conversation turn 19'), 'latest prior turn missing');
+  assert(!context.includes('conversation turn 3'), 'older-than-window turn unexpectedly included');
+  assert(!context.includes('current turn'), 'active command should not be duplicated in context');
+});
+
+
+test('interactive run posts a correlated processing acknowledgement before the final receipt', () => {
+  const env = makeEnv({ comments: ownerComment('ICARUS_RUN hello\nloop: off\nVERIFY_FILE: STATUS.md'), gemini: successfulRead });
+  env.ctx.athenaPoll();
+  assert.strictEqual(env.statusPosted.length, 1);
+  assert(env.statusPosted[0].body.startsWith('# Icarus status v1\n'));
+  assert(env.statusPosted[0].body.includes('Command: ' + REPO.toLowerCase() + '/120/5001'));
+  assert(env.statusPosted[0].body.includes('State: PROCESSING'));
+  assert.strictEqual(env.posted.length, 1, 'final receipt still required');
 });
 
 console.log(failures ? failures + ' FAILED' : 'all passed');

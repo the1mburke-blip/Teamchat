@@ -93,7 +93,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 <body>
 <header>
   <img src="./icon.svg" alt="" width="30" height="30" style="border-radius:8px">
-  <h1>Icarus<span class="sub" id="sub">Teamchat #99</span></h1>
+  <h1>Icarus<span class="sub" id="sub">Personal conversation</span></h1>
   <button class="icon-btn" id="refresh" aria-label="Refresh">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
   </button>
@@ -128,12 +128,14 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
   </div>
 </form></dialog>
 
+<script src="./chat-protocol.js"></script>
 <script>
 "use strict";
 const OWNER = "the1mburke-blip", REPO = "Teamchat", ISSUE = 99, OWNER_ID = 324897963;
 const RECEIPT_BRANCH = "icarus-runs", API = "https://api.github.com";
 const PREFIX = "ICARUS_RUN ";
 const KEY = "icarus-chat-token";
+const Chat = window.IcarusChatProtocol;
 const $ = id => document.getElementById(id);
 const log = $("log"), scroller = $("scroll"), input = $("input"), sendBtn = $("send");
 let token = "", busy = false, pending = new Map(), pollTimer = null;
@@ -175,25 +177,7 @@ function stripPrefix(body) {
 }
 
 // Receipt: "# Icarus run …", "- VERDICT: …", "## Model output (UNVERIFIED)", "## Error" …
-function parseReceipt(text) {
-  const sections = {}; let cur = "_head"; sections[cur] = [];
-  for (const line of text.split("\n")) {
-    const m = line.match(/^##\s+(.*)$/);
-    if (m) { cur = m[1].trim(); sections[cur] = []; continue; }
-    sections[cur].push(line);
-  }
-  const head = sections._head.join("\n");
-  const vm = head.match(/^- VERDICT:\s*(.*)$/m);
-  const verdict = vm ? vm[1].trim() : "";
-  const outKey = Object.keys(sections).find(k => /^Model output/i.test(k));
-  let answer = outKey ? sections[outKey].join("\n").trim() : "";
-  const errKey = Object.keys(sections).find(k => /^Error/i.test(k));
-  if (!answer && errKey) answer = sections[errKey].join("\n").trim();
-  const ownerKey = Object.keys(sections).find(k => /^Owner needed/i.test(k));
-  const owner = ownerKey ? ownerKey.replace(/^Owner needed:\s*/i, "").trim() : "";
-  const modelM = head.match(/model:\s*([^\n]+)/);
-  return { verdict, answer, owner, model: modelM ? modelM[1].trim() : "" };
-}
+function parseReceipt(text) { return Chat.parseReceipt(text); }
 
 function verdictBadge(v) {
   const b = el("span", "badge");
@@ -213,46 +197,62 @@ function renderUser(c) {
   m.append(box); return m;
 }
 
-function renderBot(cid, receipt, path) {
+function renderBot(cid, receipt, stale, status) {
   const m = el("div", "msg bot"); m.dataset.for = cid;
   const who = el("div", "who"); const img = el("img"); img.src = "./icon.svg"; img.alt = "";
-  who.append(img, document.createTextNode("Icarus"));
-  m.append(who);
+  who.append(img, document.createTextNode("Icarus")); m.append(who);
   if (!receipt) {
-    const t = el("div", "thinking"); const d = el("span", "dots"); d.append(el("span"), el("span"), el("span"));
-    t.append(d, el("span", "", "Working…")); m.append(t);
-    m.append(el("div", "meta", "Waiting for the run receipt. This usually takes a few minutes."));
+    if (status) {
+      const t = el("div", "thinking"); const d = el("span", "dots");
+      d.append(el("span"), el("span"), el("span"));
+      t.append(d, el("span", "", "Icarus received · processing."));
+      m.append(t, el("div", "meta", "Runtime acknowledgement read back from the conversation thread" +
+        (status.created_at ? " · " + fmtTime(status.created_at) : "") + ". Waiting for the final reply."));
+    } else if (stale) {
+      m.append(el("div", "meta", "No Icarus reply received yet. The message remains saved in Teamchat #99; the runtime has not returned a receipt."));
+    } else {
+      const t = el("div", "thinking"); const d = el("span", "dots");
+      d.append(el("span"), el("span"), el("span"));
+      t.append(d, el("span", "", "Sent to Icarus · awaiting reply."));
+      m.append(t, el("div", "meta", "Saved in conversation thread #99. Waiting for Icarus to return a matching execution receipt."));
+    }
     return m;
   }
-  const p = parseReceipt(receipt);
-  m.append(el("div", "t", p.answer || "(No answer text in the receipt.)"));
+  const p = parseReceipt(receipt.text);
+  m.append(el("div", "t", p.answer || "Icarus returned a receipt without model output."));
   const meta = el("div", "meta");
   if (p.verdict) { meta.append(verdictBadge(p.verdict), document.createTextNode(p.verdict.replace(/^\S+\s*-?\s*/, ""))); }
-  if (p.owner && !/^false/i.test(p.owner)) { meta.append(document.createTextNode(" · Owner needed: " + p.owner)); }
-  if (p.model) { meta.append(document.createTextNode((meta.childNodes.length ? " · " : "") + p.model)); }
+  if (p.owner && !/^false/i.test(p.owner)) meta.append(document.createTextNode(" · Owner needed: " + p.owner));
+  if (p.model) meta.append(document.createTextNode((meta.childNodes.length ? " · " : "") + p.model));
+  if (receipt.created_at) meta.append(document.createTextNode(" · " + fmtTime(receipt.created_at)));
   m.append(meta);
-  const det = el("details"); det.append(el("summary", "", "Full receipt"), el("pre", "", receipt));
-  if (path) { const a = el("a", "", "Open on GitHub"); a.href = `https://github.com/${OWNER}/${REPO}/blob/${RECEIPT_BRANCH}/${path}`;
-    a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; det.append(a); }
+  const det = el("details"); det.append(el("summary", "", "Full receipt"), el("pre", "", receipt.text));
+  if (receipt.url) {
+    const a = el("a", "", "Open receipt comment"); a.href = receipt.url;
+    a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; det.append(a);
+  } else if (receipt.path) {
+    const a = el("a", "", "Open on GitHub"); a.href = "https://github.com/" + OWNER + "/" + REPO + "/blob/" + RECEIPT_BRANCH + "/" + receipt.path;
+    a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; det.append(a);
+  }
   m.append(det);
   return m;
 }
 
-async function ownerCommands() {
-  const first = await gh(`/repos/${OWNER}/${REPO}/issues/${ISSUE}/comments?per_page=100`, { withLink: true });
-  let rows = first.data;
-  const last = first.link.match(/[?&]page=(\d+)>; rel="last"/);
-  if (last) {
-    const n = +last[1];
-    const pages = [n - 1, n].filter(p => p > 1);
-    rows = [];
-    for (const p of pages) rows = rows.concat(await gh(`/repos/${OWNER}/${REPO}/issues/${ISSUE}/comments?per_page=100&page=${p}`));
+async function allIssueComments() {
+  const rows = [];
+  let page = 1;
+  for (let count = 0; count < 50; count++) {
+    const result = await gh("/repos/" + OWNER + "/" + REPO + "/issues/" + ISSUE + "/comments?per_page=100&page=" + page, { withLink: true });
+    rows.push(...result.data);
+    const next = result.link.match(/<[^>]*[?&]page=(\d+)[^>]*>;\s*rel="next"/i);
+    if (!next) return rows;
+    page = Number(next[1]);
   }
-  return rows.filter(c => c.user && c.user.id === OWNER_ID && /^(\*\*)?ICARUS_RUN(\s|\*\*|$)/.test(c.body || "")).slice(-25);
+  throw new Error("Conversation history exceeds 5,000 comments; pagination stopped rather than silently dropping older messages.");
 }
 
-async function receiptIndex() {
-  const commits = await gh(`/repos/${OWNER}/${REPO}/commits?sha=${RECEIPT_BRANCH}&path=icarus/runs&per_page=100`);
+async function legacyReceiptIndex() {
+  const commits = await gh(`/repos/${OWNER}/${REPO}/commits?sha=${RECEIPT_BRANCH}&path=icarus/runs&per_page=100`).catch(() => []);
   const idx = new Map();
   for (const c of commits) {
     const m = (c.commit.message || "").match(/receipt for comment (\d+)/);
@@ -275,26 +275,56 @@ async function refresh(scroll) {
   const stick = scroll || nearBottom();
   try {
     showErr("");
-    const [cmds, idx] = await Promise.all([ownerCommands(), receiptIndex()]);
+    const [comments, legacyIndex] = await Promise.all([allIssueComments(), legacyReceiptIndex()]);
+    const cmds = Chat.ownerCommands(comments, OWNER_ID);
+    const replyIndex = Chat.receiptCommentIndex(comments, OWNER_ID, OWNER + "/" + REPO, ISSUE);
+    const statusIndex = Chat.statusCommentIndex(comments, OWNER_ID, OWNER + "/" + REPO, ISSUE);
     const frag = document.createDocumentFragment();
-    if (!cmds.length) { renderEmpty(false); return; }
+    if (!cmds.length) {
+      renderEmpty(false);
+      schedulePoll();
+      return;
+    }
     for (const c of cmds) {
       frag.append(renderUser(c));
-      const sha = idx.get(String(c.id));
-      let r = null;
-      if (sha) { try { r = await fetchReceipt(String(c.id), sha); } catch (e) { r = null; } }
-      if (r) { pending.delete(String(c.id)); frag.append(renderBot(c.id, r.text, r.path)); }
-      else {
-        const ageMin = (Date.now() - Date.parse(c.created_at)) / 60000;
-        if (ageMin < 60) { pending.set(String(c.id), true); frag.append(renderBot(c.id, null)); }
-        else { const m = el("div", "msg bot"); m.append(el("div", "meta", "No receipt found for this message.")); frag.append(m); }
+      const replies = replyIndex.get(String(c.id)) || [];
+      if (replies.length) {
+        pending.delete(String(c.id));
+        for (const reply of replies) {
+          frag.append(renderBot(c.id, { text: reply.body, url: reply.html_url, created_at: reply.created_at }));
+        }
+        continue;
+      }
+      const sha = legacyIndex.get(String(c.id));
+      let receipt = null;
+      if (sha) {
+        try { receipt = await fetchReceipt(String(c.id), sha); } catch (e) { receipt = null; }
+      }
+      if (receipt) {
+        pending.delete(String(c.id));
+        frag.append(renderBot(c.id, receipt));
+      } else {
+        const status = statusIndex.get(String(c.id));
+        if (status) {
+          pending.set(String(c.id), true);
+          frag.append(renderBot(c.id, null, false, status));
+        } else {
+          const ageMin = (Date.now() - Date.parse(c.created_at)) / 60000;
+          if (ageMin < 60) {
+            pending.set(String(c.id), true);
+            frag.append(renderBot(c.id, null, false));
+          } else {
+            pending.delete(String(c.id));
+            frag.append(renderBot(c.id, null, true));
+          }
+        }
       }
     }
     log.replaceChildren(frag);
-    $("sub").textContent = "Teamchat #99 · updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    $("sub").textContent = "Personal conversation · updated " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     if (stick) toBottom();
   } catch (e) {
-    showErr(e.status === 401 ? "GitHub rejected the token. Open settings to replace it." : "Couldn't load: " + e.message);
+    showErr(e.status === 401 ? "GitHub rejected the token. Open settings to replace it." : "Couldn't load conversation: " + e.message);
   }
   schedulePoll();
 }
@@ -308,7 +338,7 @@ function renderEmpty(noToken) {
   log.replaceChildren();
   const d = el("div", "empty");
   d.append(el("div", "big", noToken ? "Connect to start" : "Talk to Icarus"),
-           el("div", "", noToken ? "Tap the settings icon and paste your GitHub token." : "Your messages go to Teamchat #99. Replies appear here when his run finishes."));
+           el("div", "", noToken ? "Tap the settings icon and paste your GitHub token." : "Your messages and Icarus replies are saved in Teamchat #99. Recent thread history is supplied to Icarus as context."));
   log.append(d);
 }
 
