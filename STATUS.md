@@ -44,3 +44,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-01 14:09 UTC** (): triage: match recipes on majority of MATCH_TERMS, not all (issue #418)
 - **2026-12-02 18:22 UTC** (): ci(icarus): add manually dispatchable PR validation
 - **2026-12-02 18:25 UTC** (): ci(icarus): exclude non-installable requirements labels
+- **2026-12-04 09:42 UTC** (): fix(icarus-chat): deliver personal Icarus Pages app
