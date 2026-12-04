@@ -3,6 +3,7 @@
  * Security boundary: appsscript.json webapp.access MUST remain MYSELF.
  * GitHub credentials stay in Script Properties and never leave this server.
  */
+var ICARUS_CHAT_OWNER_EMAIL = 'the1mburke@gmail.com';
 var ICARUS_CHAT_OWNER_ID = 324897963;
 var ICARUS_CHAT_ISSUE = 99;
 var ICARUS_CHAT_REPO = 'the1mburke-blip/Teamchat';
@@ -54,8 +55,7 @@ function icarusChatSend(message, readOnly) {
 
 function icarusChatAssertGoogleOwner_() {
   var effective = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
-  var active = String(Session.getActiveUser().getEmail() || '').toLowerCase();
-  if (!effective || (active && active !== effective)) throw new Error('Access denied. Open this private app with the Google account that owns the deployment.');
+  if (!effective || effective !== ICARUS_CHAT_OWNER_EMAIL) throw new Error('Access denied. Sign in with the authorised Google account.');
 }
 
 function icarusChatContext_() {
