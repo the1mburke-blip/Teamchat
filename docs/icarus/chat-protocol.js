@@ -23,7 +23,7 @@
     var index = new Map();
     var commandPattern = new RegExp(
       "^Command:\\s*" + escapeRegExp(repository) + "/" +
-      Number(issueNumber) + "/(\\d+)\\s*$", "m"
+      Number(issueNumber) + "/(\\d+)\\s*$", "mi"
     );
     (comments || []).forEach(function (c) {
       if (!c || !c.user || Number(c.user.id) !== Number(ownerId)) return;
