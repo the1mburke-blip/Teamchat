@@ -2549,3 +2549,4 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - next_valid_route: Route only to an agent whose live invocation and Google Apps Script deployment permissions are proven before execution. If no such agent exists, retain ROUTED_ONLY/BLOCKED; do not substitute a repo-only worker.
 - external_cost: EUR 0.
 - allowance_used: Not measurable in this environment.
+- process_gap: The initial user-visible preflight covered the Notion handoff but did not explicitly re-preflight the GitHub training-file writes before they occurred. This was a process breach. On future endpoint or executor changes, re-preflight before any mutation.
