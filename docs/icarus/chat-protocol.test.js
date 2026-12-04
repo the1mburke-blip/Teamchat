@@ -1,6 +1,8 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const Chat = require("./chat-protocol.js");
 
 const OWNER_ID = 324897963;
@@ -69,6 +71,17 @@ test("receipt parser reads GAS verdict, model output and model name", () => {
   assert.equal(parsed.verdict, "FAIL - no evidence gate supplied");
   assert.equal(parsed.answer, "Icarus is online but has no verified evidence.");
   assert.equal(parsed.model, "gemini-3.5-flash-lite");
+});
+
+
+test("published page inline JavaScript parses and loads the protocol module", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const scripts = Array.from(html.matchAll(/<script>\\s*([\\s\\S]*?)<\\/script>/g));
+  assert.equal(scripts.length, 1, "expected one inline application script");
+  assert.match(html, /<script src="\\.\\/chat-protocol\\.js"><\\/script>/);
+  assert.doesNotThrow(() => new Function(scripts[0][1]));
+  assert.match(scripts[0][1], /async function allIssueComments/);
+  assert.match(scripts[0][1], /Chat\\.receiptCommentIndex/);
 });
 
 test("legacy branch receipt format remains readable", () => {
