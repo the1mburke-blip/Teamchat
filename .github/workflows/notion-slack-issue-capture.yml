@@ -66,7 +66,7 @@ jobs:
 
           body = issue.get("body") or ""
           slack_match = re.search(
-              r"https?://(?:[A-Za-z0-9-]+\.)?slack\.com/archives/[A-Z0-9]+/p[0-9]+(?:\?[^\s<>()]*)?",
+              r"https?://mad-scientist-global\.slack\.com/archives/[A-Z0-9]+/p[0-9]+(?:\?[^\s<>()]*)?",
               body,
               re.IGNORECASE,
           )
