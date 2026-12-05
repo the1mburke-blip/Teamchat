@@ -15,13 +15,14 @@ The workflows normalize surrounding whitespace and validate Notion authenticatio
 
 `.github/workflows/notion-ready-dispatch.yml` polls the Tasks & Bugs database every five minutes.
 
-- It selects only rows whose `Status` is exactly `Ready`.
+- It selects only rows whose `Status` is exactly `Ready` **and** whose `GitHub Dispatch` checkbox is checked.
+- The checkbox is an explicit opt-in; new and existing tasks remain ineligible until an owner checks it. A Ready status alone never dispatches a task.
 - It creates or links the deterministic `feat/NOT-<id>-<slug>` branch from `main`.
 - It changes the task to `In Progress` only after the branch exists.
 - It reads the Notion page back and verifies both the status and branch URL.
 - It posts a Slack message containing the Notion task and branch links.
 
-The schedule is deliberately gated by the repository Actions variable `NOTION_DISPATCH_ENABLED=true`. During the first canary, set `NOTION_DISPATCH_TASK_ID=40` as well. That limits the scheduled run to NOT-40. After the canary passes, delete `NOTION_DISPATCH_TASK_ID` to allow the dispatcher to process all Ready tasks. Do not enable the unrestricted schedule before the NOT-40 canary passes.
+The schedule is deliberately gated by the repository Actions variable `NOTION_DISPATCH_ENABLED=true`. Manual dispatch requires one explicit task number. The first live canary will be restricted to NOT-40, and only that page will have its `GitHub Dispatch` checkbox enabled. Do not enable unrestricted scheduled dispatch; opt each task in explicitly by checking its `GitHub Dispatch` box.
 
 A manual `workflow_dispatch` requires a task number; it cannot accidentally process the entire queue.
 
