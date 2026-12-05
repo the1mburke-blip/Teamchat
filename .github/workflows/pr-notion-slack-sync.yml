@@ -1,0 +1,148 @@
+name: Sync GitHub PR state to Notion
+
+on:
+  pull_request:
+    types:
+      - opened
+      - edited
+      - reopened
+      - ready_for_review
+      - closed
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-notion-sync-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  sync-pr-state:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    env:
+      NOTION_TOKEN: ${{ secrets.NOTION_API_KEY }}
+      NOTION_API: "https://api.notion.com/v1"
+
+    steps:
+      - name: Validate and normalize Notion API credential
+        shell: bash
+        run: |
+          set -euo pipefail
+          token="$(printf '%s' "$NOTION_TOKEN" | tr -d '\r\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+          if [ -z "$token" ]; then
+            echo "::error title=Notion credential missing::NOTION_API_KEY is empty."
+            exit 1
+          fi
+          echo "::add-mask::$token"
+          printf 'NOTION_TOKEN=%s\n' "$token" >> "$GITHUB_ENV"
+          status=$(curl -sS -o /tmp/notion-me.json -w "%{http_code}" \
+            -H "Authorization: Bearer $token" \
+            -H "Notion-Version: 2022-06-28" \
+            "$NOTION_API/users/me")
+          if [ "$status" != "200" ]; then
+            code=$(jq -r '.code // "unknown"' /tmp/notion-me.json)
+            request_id=$(jq -r '.request_id // "unknown"' /tmp/notion-me.json)
+            echo "::error title=Notion authentication failed::HTTP $status; code=$code; request_id=$request_id"
+            exit 1
+          fi
+          echo "Notion API authentication passed."
+
+      - name: Extract linked Notion task and target state
+        id: meta
+        shell: bash
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          import re
+
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8"))
+          pr = event["pull_request"]
+          text = (pr.get("title") or "") + "\n" + (pr.get("body") or "")
+          patterns = (
+              r"https?://app\.notion\.com/p/[^\s<>()]+",
+              r"https?://(?:www\.)?notion\.so/[^\s<>()]+",
+          )
+          page_id = ""
+          for pattern in patterns:
+              for match in re.finditer(pattern, text, re.IGNORECASE):
+                  candidate = match.group(0).rstrip(".,;!?")
+                  ids = re.findall(
+                      r"[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+                      candidate,
+                      re.IGNORECASE,
+                  )
+                  if ids:
+                      page_id = ids[-1].replace("-", "").lower()
+                      break
+              if page_id:
+                  break
+
+          if page_id:
+              page_id = (
+                  f"{page_id[:8]}-{page_id[8:12]}-{page_id[12:16]}-"
+                  f"{page_id[16:20]}-{page_id[20:]}"
+              )
+              print("has_notion=true")
+              print(f"notion_page_id={page_id}")
+          else:
+              print("has_notion=false")
+
+          action = event.get("action", "")
+          merged = bool(pr.get("merged"))
+          if action == "closed" and merged:
+              status = "Done"
+          elif action == "closed":
+              status = "In Progress"
+          else:
+              status = "In Review"
+          print(f"notion_status={status}")
+          PY
+
+      - name: Require Notion task link
+        if: steps.meta.outputs.has_notion != 'true'
+        run: |
+          echo "::error title=Missing Notion task URL::Add the canonical Notion task URL to the PR title or description."
+          exit 1
+
+      - name: Update Notion and verify the physical state
+        env:
+          PAGE_ID: ${{ steps.meta.outputs.notion_page_id }}
+          STATUS_NAME: ${{ steps.meta.outputs.notion_status }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PAYLOAD=$(jq -n --arg status "$STATUS_NAME" --arg pr_url "$PR_URL" '{
+            properties: {
+              "Status": {"select": {"name": $status}},
+              "GitHub PR": {"url": $pr_url}
+            }
+          }')
+          PATCH_STATUS=$(curl -sS -o /tmp/notion-patch.json -w "%{http_code}" \
+            -X PATCH "$NOTION_API/pages/$PAGE_ID" \
+            -H "Authorization: Bearer $NOTION_TOKEN" \
+            -H "Content-Type: application/json" \
+            -H "Notion-Version: 2022-06-28" \
+            --data "$PAYLOAD")
+          if [ "$PATCH_STATUS" -lt 200 ] || [ "$PATCH_STATUS" -ge 300 ]; then
+            code=$(jq -r '.code // "unknown"' /tmp/notion-patch.json)
+            request_id=$(jq -r '.request_id // "unknown"' /tmp/notion-patch.json)
+            echo "::error title=Notion PR sync failed::HTTP $PATCH_STATUS; code=$code; request_id=$request_id"
+            exit 1
+          fi
+
+          READBACK_STATUS=$(curl -sS -o /tmp/notion-readback.json -w "%{http_code}" \
+            -H "Authorization: Bearer $NOTION_TOKEN" \
+            -H "Notion-Version: 2022-06-28" \
+            "$NOTION_API/pages/$PAGE_ID")
+          if [ "$READBACK_STATUS" != "200" ]; then
+            echo "::error title=Notion PR readback failed::HTTP $READBACK_STATUS"
+            exit 1
+          fi
+          jq -e --arg status "$STATUS_NAME" --arg pr_url "$PR_URL" \
+            '.properties.Status.select.name == $status and .properties["GitHub PR"].url == $pr_url' \
+            /tmp/notion-readback.json >/dev/null
+          echo "::notice title=Notion PR state verified::$STATUS_NAME -> $PR_URL"
