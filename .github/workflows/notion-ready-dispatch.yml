@@ -1,0 +1,217 @@
+name: Dispatch Notion Ready Tasks to GitHub
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: "Dispatch one Ready task only (for example 40)."
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      task_id:
+        description: "Dispatch one Ready task only."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: notion-ready-task-dispatch
+  cancel-in-progress: false
+
+jobs:
+  dispatch-ready-tasks:
+    if: |
+      (github.event_name == 'schedule' && vars.NOTION_DISPATCH_ENABLED == 'true') ||
+      (github.event_name == 'workflow_dispatch' && inputs.task_id != '') ||
+      (github.event_name == 'workflow_call' && inputs.task_id != '')
+    runs-on: ubuntu-latest
+    env:
+      NOTION_TOKEN: ${{ secrets.NOTION_API_KEY }}
+      GITHUB_TOKEN: ${{ github.token }}
+      NOTION_DATABASE_ID: "42866f4e-9a27-81a2-9458-fe255ad03982"
+      REPO_OWNER: "the1mburke-blip"
+      REPO_NAME: "Teamchat"
+      TASK_ID_INPUT: ${{ inputs.task_id }}
+
+    steps:
+      - name: Validate and normalize Notion API credential
+        shell: bash
+        run: |
+          set -euo pipefail
+          token="$(printf '%s' "$NOTION_TOKEN" | tr -d '\r\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+          if [ -z "$token" ]; then
+            echo "::error title=Notion credential missing::NOTION_API_KEY is empty."
+            exit 1
+          fi
+          echo "::add-mask::$token"
+          printf 'NOTION_TOKEN=%s\n' "$token" >> "$GITHUB_ENV"
+
+          status=$(curl -sS -o /tmp/notion-me.json -w "%{http_code}" \
+            -H "Authorization: Bearer $token" \
+            -H "Notion-Version: 2022-06-28" \
+            "https://api.notion.com/v1/users/me")
+          if [ "$status" != "200" ]; then
+            code=$(jq -r '.code // "unknown"' /tmp/notion-me.json)
+            request_id=$(jq -r '.request_id // "unknown"' /tmp/notion-me.json)
+            echo "::error title=Notion authentication failed::HTTP $status; code=$code; request_id=$request_id"
+            exit 1
+          fi
+          echo "Notion API authentication passed."
+
+      - name: Create or link deterministic branches and update Notion
+        shell: bash
+        run: |
+          set -euo pipefail
+          API="https://api.github.com"
+          NOTION_API="https://api.notion.com/v1"
+
+          MAIN_STATUS=$(curl -sS -o /tmp/main-ref.json -w "%{http_code}" \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$API/repos/$REPO_OWNER/$REPO_NAME/git/ref/heads/main")
+          if [ "$MAIN_STATUS" != "200" ]; then
+            echo "::error title=GitHub main ref unavailable::HTTP $MAIN_STATUS"
+            exit 1
+          fi
+          MAIN_SHA=$(jq -er '.object.sha' /tmp/main-ref.json)
+
+          CURSOR=""
+          MATCHED_COUNT=0
+          while :; do
+            if [ -n "$CURSOR" ]; then
+              QUERY=$(jq -n --arg cursor "$CURSOR" '{
+                page_size: 100,
+                start_cursor: $cursor,
+                filter: {property: "Status", select: {equals: "Ready"}}
+              }')
+            else
+              QUERY=$(jq -n '{
+                page_size: 100,
+                filter: {property: "Status", select: {equals: "Ready"}}
+              }')
+            fi
+
+            QUERY_STATUS=$(curl -sS -o /tmp/notion-query.json -w "%{http_code}" \
+              -X POST "$NOTION_API/databases/$NOTION_DATABASE_ID/query" \
+              -H "Authorization: Bearer $NOTION_TOKEN" \
+              -H "Content-Type: application/json" \
+              -H "Notion-Version: 2022-06-28" \
+              --data "$QUERY")
+            if [ "$QUERY_STATUS" -lt 200 ] || [ "$QUERY_STATUS" -ge 300 ]; then
+              code=$(jq -r '.code // "unknown"' /tmp/notion-query.json)
+              request_id=$(jq -r '.request_id // "unknown"' /tmp/notion-query.json)
+              echo "::error title=Notion Ready query failed::HTTP $QUERY_STATUS; code=$code; request_id=$request_id"
+              exit 1
+            fi
+            jq -e '.results | type == "array"' /tmp/notion-query.json >/dev/null
+            jq -c '.results[]' /tmp/notion-query.json > /tmp/notion-ready-rows.jsonl
+
+            while IFS= read -r TASK; do
+              PAGE_ID=$(printf '%s' "$TASK" | jq -er '.id')
+              TASK_NUMBER=$(printf '%s' "$TASK" | jq -er '.properties["Task ID"].unique_id.number | tostring')
+              TASK_PREFIX=$(printf '%s' "$TASK" | jq -r '.properties["Task ID"].unique_id.prefix // "NOT"')
+              TASK_TITLE=$(printf '%s' "$TASK" | jq -r '[.properties.Task.title[]?.plain_text] | join("")')
+              EXISTING_BRANCH_URL=$(printf '%s' "$TASK" | jq -r '.properties["GitHub Branch"].url // empty')
+
+              if [ -n "$TASK_ID_INPUT" ] && [ "$TASK_NUMBER" != "$TASK_ID_INPUT" ]; then
+                continue
+              fi
+              MATCHED_COUNT=$((MATCHED_COUNT + 1))
+              TASK_ID="$TASK_PREFIX-$TASK_NUMBER"
+              SLUG=$(printf '%s' "$TASK_TITLE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-48)
+              [ -n "$SLUG" ] || SLUG="task"
+              EXPECTED_BRANCH="feat/$TASK_ID-$SLUG"
+              BRANCH="$EXPECTED_BRANCH"
+
+              if [ -n "$EXISTING_BRANCH_URL" ]; then
+                case "$EXISTING_BRANCH_URL" in
+                  "https://github.com/$REPO_OWNER/$REPO_NAME/tree/"*)
+                    BRANCH=$(printf '%s' "$EXISTING_BRANCH_URL" | sed "s#^https://github.com/$REPO_OWNER/$REPO_NAME/tree/##")
+                    ;;
+                  *)
+                    echo "::error title=Invalid existing branch link::$TASK_ID has a branch URL outside the target repository."
+                    exit 1
+                    ;;
+                esac
+                case "$BRANCH" in
+                  "feat/$TASK_ID-"*) ;;
+                  *)
+                    echo "::error title=Unexpected branch mapping::$TASK_ID points to a non-deterministic branch."
+                    exit 1
+                    ;;
+                esac
+              fi
+
+              REF_STATUS=$(curl -sS -o /tmp/task-ref.json -w "%{http_code}" \
+                -H "Authorization: Bearer $GITHUB_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "$API/repos/$REPO_OWNER/$REPO_NAME/git/ref/heads/$BRANCH")
+
+              if [ "$REF_STATUS" = "404" ]; then
+                CREATE_STATUS=$(curl -sS -o /tmp/create-ref.json -w "%{http_code}" \
+                  -X POST "$API/repos/$REPO_OWNER/$REPO_NAME/git/refs" \
+                  -H "Authorization: Bearer $GITHUB_TOKEN" \
+                  -H "Accept: application/vnd.github+json" \
+                  -H "Content-Type: application/json" \
+                  --data "$(jq -n --arg ref "refs/heads/$BRANCH" --arg sha "$MAIN_SHA" '{ref:$ref,sha:$sha}')")
+                if [ "$CREATE_STATUS" != "201" ]; then
+                  echo "::error title=Branch creation failed::$TASK_ID; HTTP $CREATE_STATUS"
+                  cat /tmp/create-ref.json
+                  exit 1
+                fi
+              elif [ "$REF_STATUS" != "200" ]; then
+                echo "::error title=Branch lookup failed::$TASK_ID; HTTP $REF_STATUS"
+                cat /tmp/task-ref.json
+                exit 1
+              fi
+
+              BRANCH_URL="https://github.com/$REPO_OWNER/$REPO_NAME/tree/$BRANCH"
+              PATCH=$(jq -n --arg branch "$BRANCH_URL" '{
+                properties: {
+                  "Status": {"select": {"name": "In Progress"}},
+                  "GitHub Branch": {"url": $branch}
+                }
+              }')
+              PATCH_STATUS=$(curl -sS -o /tmp/notion-patch.json -w "%{http_code}" \
+                -X PATCH "$NOTION_API/pages/$PAGE_ID" \
+                -H "Authorization: Bearer $NOTION_TOKEN" \
+                -H "Content-Type: application/json" \
+                -H "Notion-Version: 2022-06-28" \
+                --data "$PATCH")
+              if [ "$PATCH_STATUS" -lt 200 ] || [ "$PATCH_STATUS" -ge 300 ]; then
+                code=$(jq -r '.code // "unknown"' /tmp/notion-patch.json)
+                request_id=$(jq -r '.request_id // "unknown"' /tmp/notion-patch.json)
+                echo "::error title=Notion task update failed::$TASK_ID; HTTP $PATCH_STATUS; code=$code; request_id=$request_id"
+                exit 1
+              fi
+
+              READBACK_STATUS=$(curl -sS -o /tmp/notion-readback.json -w "%{http_code}" \
+                -H "Authorization: Bearer $NOTION_TOKEN" \
+                -H "Notion-Version: 2022-06-28" \
+                "$NOTION_API/pages/$PAGE_ID")
+              if [ "$READBACK_STATUS" != "200" ]; then
+                echo "::error title=Notion readback failed::$TASK_ID; HTTP $READBACK_STATUS"
+                exit 1
+              fi
+              jq -e --arg branch "$BRANCH_URL" \
+                '.properties.Status.select.name == "In Progress" and .properties["GitHub Branch"].url == $branch' \
+                /tmp/notion-readback.json >/dev/null
+
+              echo "::notice title=Task dispatched::$TASK_ID -> $BRANCH_URL"
+            done < /tmp/notion-ready-rows.jsonl
+
+            HAS_MORE=$(jq -r '.has_more' /tmp/notion-query.json)
+            [ "$HAS_MORE" = "true" ] || break
+            CURSOR=$(jq -r '.next_cursor' /tmp/notion-query.json)
+          done
+
+          if [ -n "$TASK_ID_INPUT" ] && [ "$MATCHED_COUNT" -eq 0 ]; then
+            echo "::error title=Canary task not Ready::No Ready task matched NOT-$TASK_ID_INPUT."
+            exit 1
+          fi
+          echo "Verified $MATCHED_COUNT Ready task(s)."
