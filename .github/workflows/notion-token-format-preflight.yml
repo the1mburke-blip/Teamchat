@@ -23,7 +23,7 @@ jobs:
           python3 - <<'PY'
           import os
           raw = os.environ.get("NOTION_TOKEN_RAW", "")
-          token = raw.strip()
+          token = raw.replace("\\r", "").replace("\\n", "").strip()
           format_class = "other"
           if len(token) >= 2 and token.startswith('"') and token.endswith('"'):
               token = token[1:-1].strip()
