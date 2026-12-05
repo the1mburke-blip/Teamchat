@@ -212,7 +212,7 @@ jobs:
           NOTION_URL=$(jq -er '.url' /tmp/notion-link.json)
           PAGE_ID=$(jq -er '.page_id' /tmp/notion-link.json)
           export NOTION_URL PAGE_ID
-          python3 - <<'PY'
+          UPDATE_REQUIRED=$(python3 - <<'PY'
           import json
           import os
           event = json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8"))
@@ -220,21 +220,28 @@ jobs:
           body = issue.get("body") or ""
           notion_url = os.environ["NOTION_URL"]
           page_id = os.environ["PAGE_ID"]
-          if "Notion task:" not in body:
-              body += f"\n\nNotion task: {notion_url}\nNotion page ID: {page_id}\n"
-          json.dump({"body": body}, open("/tmp/issue-update.json", "w", encoding="utf-8"))
+          needs_update = notion_url not in body or page_id not in body
+          if needs_update:
+              body += f"\\n\\nNotion task: {notion_url}\\nNotion page ID: {page_id}\\n"
+              json.dump({"body": body}, open("/tmp/issue-update.json", "w", encoding="utf-8"))
+          print("true" if needs_update else "false")
           PY
-          UPDATE_STATUS=$(curl -sS -o /tmp/issue-update-result.json -w "%{http_code}" \
-            -X PATCH "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/issues/$ISSUE_NUMBER" \
-            -H "Authorization: Bearer $GITHUB_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: application/json" \
-            --data-binary @/tmp/issue-update.json)
-          if [ "$UPDATE_STATUS" -lt 200 ] || [ "$UPDATE_STATUS" -ge 300 ]; then
-            echo "::error title=GitHub issue link update failed::HTTP $UPDATE_STATUS"
-            exit 1
+          )
+          if [ "$UPDATE_REQUIRED" = "true" ]; then
+            UPDATE_STATUS=$(curl -sS -o /tmp/issue-update-result.json -w "%{http_code}" \\
+              -X PATCH "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/issues/$ISSUE_NUMBER" \\
+              -H "Authorization: Bearer $GITHUB_TOKEN" \\
+              -H "Accept: application/vnd.github+json" \\
+              -H "Content-Type: application/json" \\
+              --data-binary @/tmp/issue-update.json)
+            if [ "$UPDATE_STATUS" -lt 200 ] || [ "$UPDATE_STATUS" -ge 300 ]; then
+              echo "::error title=GitHub issue link update failed::HTTP $UPDATE_STATUS"
+              exit 1
+            fi
+            jq -e --arg url "$NOTION_URL" --arg id "$PAGE_ID" \\
+              '.body | contains($url) and contains($id)' /tmp/issue-update-result.json >/dev/null
+          else
+            jq -e --arg url "$NOTION_URL" --arg id "$PAGE_ID" \\
+              '.issue.body | contains($url) and contains($id)' "$GITHUB_EVENT_PATH" >/dev/null
           fi
-          export NOTION_URL PAGE_ID
-          jq -e --arg url "$NOTION_URL" --arg id "$PAGE_ID" \
-            '.body | contains($url) and contains($id)' /tmp/issue-update-result.json >/dev/null
           echo "::notice title=Slack bug capture verified::Issue #$ISSUE_NUMBER linked to $NOTION_URL"
