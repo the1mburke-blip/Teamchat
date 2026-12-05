@@ -33,10 +33,11 @@ jobs:
     env:
       NOTION_TOKEN: ${{ secrets.NOTION_API_KEY }}
       GITHUB_TOKEN: ${{ github.token }}
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
       NOTION_DATABASE_ID: "42866f4e-9a27-81a2-9458-fe255ad03982"
       REPO_OWNER: "the1mburke-blip"
       REPO_NAME: "Teamchat"
-      TASK_ID_INPUT: ${{ inputs.task_id }}
+      TASK_ID_INPUT: ${{ inputs.task_id || vars.NOTION_DISPATCH_TASK_ID }}
 
     steps:
       - name: Validate and normalize Notion API credential
@@ -202,7 +203,29 @@ jobs:
                 '.properties.Status.select.name == "In Progress" and .properties["GitHub Branch"].url == $branch' \
                 /tmp/notion-readback.json >/dev/null
 
-              echo "::notice title=Task dispatched::$TASK_ID -> $BRANCH_URL"
+              NOTION_URL=$(jq -r '.url // empty' /tmp/notion-readback.json)
+              if [ -z "$NOTION_URL" ]; then
+                PAGE_ID_COMPACT=$(printf '%s' "$PAGE_ID" | tr -d '-')
+                NOTION_URL="https://app.notion.com/p/$PAGE_ID_COMPACT"
+              fi
+              if [ -z "$SLACK_WEBHOOK_URL" ]; then
+                echo "::error title=Slack webhook missing::SLACK_WEBHOOK_URL is not configured."
+                exit 1
+              fi
+              SLACK_PAYLOAD=$(jq -n --arg task "$TASK_ID" --arg title "$TASK_TITLE" --arg notion "$NOTION_URL" --arg branch "$BRANCH_URL" '{
+                text: ("Notion task dispatched: *" + $task + " — " + $title + "*\\n<" + $notion + "|Open Notion task> · <" + $branch + "|Open GitHub branch>")
+              }')
+              SLACK_STATUS=$(curl -sS -o /tmp/slack-response.txt -w "%{http_code}" \
+                -X POST "$SLACK_WEBHOOK_URL" \
+                -H "Content-Type: application/json" \
+                --data "$SLACK_PAYLOAD")
+              if [ "$SLACK_STATUS" -lt 200 ] || [ "$SLACK_STATUS" -ge 300 ] || ! grep -q "ok" /tmp/slack-response.txt; then
+                echo "::error title=Slack dispatch notification failed::HTTP $SLACK_STATUS"
+                cat /tmp/slack-response.txt
+                exit 1
+              fi
+
+              echo "::notice title=Task dispatched::$TASK_ID -> $BRANCH_URL; Slack webhook accepted notification."
             done < /tmp/notion-ready-rows.jsonl
 
             HAS_MORE=$(jq -r '.has_more' /tmp/notion-query.json)
