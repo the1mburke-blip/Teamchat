@@ -158,9 +158,9 @@ jobs:
                   -H "Content-Type: application/json" \
                   --data "$(jq -n --arg ref "refs/heads/$BRANCH" --arg sha "$MAIN_SHA" '{ref:$ref,sha:$sha}')")
                 if [ "$CREATE_STATUS" = "422" ]; then
-                  REF_STATUS=$(curl -sS -o /tmp/task-ref.json -w "%{http_code}" \\
-                    -H "Authorization: Bearer $GITHUB_TOKEN" \\
-                    -H "Accept: application/vnd.github+json" \\
+                  REF_STATUS=$(curl -sS -o /tmp/task-ref.json -w "%{http_code}" \
+                    -H "Authorization: Bearer $GITHUB_TOKEN" \
+                    -H "Accept: application/vnd.github+json" \
                     "$API/repos/$REPO_OWNER/$REPO_NAME/git/ref/heads/$BRANCH")
                   if [ "$REF_STATUS" != "200" ]; then
                     echo "::error title=Concurrent branch creation not verified::$TASK_ID; HTTP $REF_STATUS"
