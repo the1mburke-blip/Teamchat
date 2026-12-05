@@ -213,7 +213,7 @@ jobs:
                 exit 1
               fi
               SLACK_PAYLOAD=$(jq -n --arg task "$TASK_ID" --arg title "$TASK_TITLE" --arg notion "$NOTION_URL" --arg branch "$BRANCH_URL" '{
-                text: ("Notion task dispatched: *" + $task + " — " + $title + "*\\n<" + $notion + "|Open Notion task> · <" + $branch + "|Open GitHub branch>")
+                text: ("Notion task dispatched: *" + $task + " — " + $title + "*\n<" + $notion + "|Open Notion task> · <" + $branch + "|Open GitHub branch>")
               }')
               SLACK_STATUS=$(curl -sS -o /tmp/slack-response.txt -w "%{http_code}" \
                 -X POST "$SLACK_WEBHOOK_URL" \
