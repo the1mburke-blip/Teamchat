@@ -88,12 +88,18 @@ jobs:
               QUERY=$(jq -n --arg cursor "$CURSOR" '{
                 page_size: 100,
                 start_cursor: $cursor,
-                filter: {property: "Status", select: {equals: "Ready"}}
+                filter: {and: [
+                  {property: "Status", select: {equals: "Ready"}},
+                  {property: "GitHub Dispatch", checkbox: {equals: true}}
+                ]}
               }')
             else
               QUERY=$(jq -n '{
                 page_size: 100,
-                filter: {property: "Status", select: {equals: "Ready"}}
+                filter: {and: [
+                  {property: "Status", select: {equals: "Ready"}},
+                  {property: "GitHub Dispatch", checkbox: {equals: true}}
+                ]}
               }')
             fi
 
@@ -117,6 +123,10 @@ jobs:
               TASK_NUMBER=$(printf '%s' "$TASK" | jq -er '.properties["Task ID"].unique_id.number | tostring')
               TASK_PREFIX=$(printf '%s' "$TASK" | jq -r '.properties["Task ID"].unique_id.prefix // "NOT"')
               TASK_TITLE=$(printf '%s' "$TASK" | jq -r '[.properties.Task.title[]?.plain_text] | join("")')
+              jq -e '.properties["GitHub Dispatch"].checkbox == true' <<< "$TASK" >/dev/null || {
+                echo "::error title=Dispatch opt-in missing::Task $TASK_NUMBER was returned without explicit GitHub Dispatch approval."
+                exit 1
+              }
               EXISTING_BRANCH_URL=$(printf '%s' "$TASK" | jq -r '.properties["GitHub Branch"].url // empty')
 
               if [ -n "$TASK_ID_INPUT" ] && [ "$TASK_NUMBER" != "$TASK_ID_INPUT" ]; then
