@@ -19,6 +19,7 @@ permissions:
 
 jobs:
   notify-slack:
+    if: vars.SLACK_GITHUB_APP_SUBSCRIBED != 'true'
     runs-on: ubuntu-latest
     env:
       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
