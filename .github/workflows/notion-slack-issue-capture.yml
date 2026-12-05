@@ -185,14 +185,14 @@ jobs:
                   }
                   status, created = notion_request("POST", "/pages", payload)
                   page_id = created["id"]
-          else:
-              patch = {
-                  "properties": {
-                      "GitHub Issue": {"url": issue_url},
-                      "Slack Thread": {"url": slack_url},
-                  }
+
+          patch = {
+              "properties": {
+                  "GitHub Issue": {"url": issue_url},
+                  "Slack Thread": {"url": slack_url},
               }
-              notion_request("PATCH", f"/pages/{page_id}", patch)
+          }
+          notion_request("PATCH", f"/pages/{page_id}", patch)
 
           status, page = notion_request("GET", f"/pages/{page_id}")
           props = page.get("properties", {})
@@ -211,6 +211,7 @@ jobs:
 
           NOTION_URL=$(jq -er '.url' /tmp/notion-link.json)
           PAGE_ID=$(jq -er '.page_id' /tmp/notion-link.json)
+          export NOTION_URL PAGE_ID
           python3 - <<'PY'
           import json
           import os
