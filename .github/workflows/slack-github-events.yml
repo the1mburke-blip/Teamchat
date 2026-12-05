@@ -106,7 +106,7 @@ jobs:
             cat /tmp/slack-response.txt
             exit 1
           fi
-          if ! grep -q "ok" /tmp/slack-response.txt; then
+          if ! grep -qx "ok" /tmp/slack-response.txt; then
             echo "::error title=Slack did not confirm delivery::Unexpected response."
             cat /tmp/slack-response.txt
             exit 1
