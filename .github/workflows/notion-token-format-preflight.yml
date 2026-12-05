@@ -20,30 +20,34 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          token="$(printf '%s' "$NOTION_TOKEN_RAW" | tr -d '\r\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
-          format_class="other"
-          if [[ "$token" == \"*\" && "$token" == *\" ]]; then
-            token="${token:1:${#token}-2}"
-            format_class="quoted"
-          fi
-          if [[ "$token" == \"Bearer \"* ]]; then
-            token="${token#Bearer }"
-            format_class="bearer-prefix"
-          fi
-          case "$token" in
-            ntn_*) format_class="notion-ntn-prefix" ;;
-            secret_*) format_class="notion-secret-prefix" ;;
-          esac
-          length=${#token}
-          if [ "$length" -lt 40 ]; then length_bucket="under-40"
-          elif [ "$length" -lt 80 ]; then length_bucket="40-to-79"
-          else length_bucket="80-plus"; fi
-          echo "::notice::Notion token format class=$format_class; length_bucket=$length_bucket"
-          if [ -z "$token" ]; then
+          python3 - <<'PY'
+          import os
+          raw = os.environ.get("NOTION_TOKEN_RAW", "")
+          token = raw.strip()
+          format_class = "other"
+          if len(token) >= 2 and token.startswith('"') and token.endswith('"'):
+              token = token[1:-1].strip()
+              format_class = "quoted"
+          if token.lower().startswith("bearer "):
+              token = token[7:].strip()
+              format_class = "bearer-prefix"
+          if token.startswith("ntn_"):
+              format_class = "notion-ntn-prefix"
+          elif token.startswith("secret_"):
+              format_class = "notion-secret-prefix"
+          length = len(token)
+          bucket = "under-40" if length < 40 else ("40-to-79" if length < 80 else "80-plus")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"format_class={format_class}\\nlength_bucket={bucket}\\n")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"NOTION_TOKEN={token}\\n")
+          print(f"Notion token format class={format_class}; length_bucket={bucket}")
+          PY
+          echo "::add-mask::$NOTION_TOKEN"
+          if [ -z "$NOTION_TOKEN" ]; then
             echo "::error title=Notion credential missing::NOTION_API_KEY is empty."
             exit 1
           fi
-          echo "::add-mask::$token"
           status=$(curl -sS -o /tmp/notion-me.json -w "%{http_code}" \
             -H "Authorization: Bearer $token" \
             -H "Notion-Version: 2022-06-28" \
