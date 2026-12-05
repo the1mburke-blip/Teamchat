@@ -59,4 +59,14 @@ Every update is followed by a Notion API readback that verifies the status and G
 - Submitted PR reviews.
 - Terminal deployment states: success, failure or error.
 
-The GitHub Slack app can additionally be subscribed in a channel with `/github subscribe the1mburke-blip/Teamchat`. That channel-level subscription is separate from the webhook delivery path.
+The GitHub Slack app can be subscribed in `#dev-prs` with these commands:
+
+```text
+/github subscribe the1mburke-blip/Teamchat pulls
+/github subscribe the1mburke-blip/Teamchat reviews:"channel"
+/github subscribe the1mburke-blip/Teamchat deployments
+```
+
+The GitHub app's `pulls` subscription covers PR lifecycle events; `reviews:"channel"` broadcasts review events to the channel rather than only the PR thread; `deployments` enables deployment status notifications. The app's subscription is a Slack slash-command action, not a GitHub repository secret.
+
+Until the app subscription is verified, `.github/workflows/slack-github-events.yml` delivers the same filtered events through `SLACK_WEBHOOK_URL`. After a real app notification is observed, set repository variable `SLACK_GITHUB_APP_SUBSCRIBED=true` to disable the webhook fallback and prevent duplicate messages. The GitHub app's message shortcut (message menu → Create an Issue GitHub) automatically appends the Slack conversation link; the issue-capture workflow uses that link.
