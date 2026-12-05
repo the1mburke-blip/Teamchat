@@ -139,13 +139,10 @@ jobs:
                     exit 1
                     ;;
                 esac
-                case "$BRANCH" in
-                  "feat/$TASK_ID-"*) ;;
-                  *)
-                    echo "::error title=Unexpected branch mapping::$TASK_ID points to a non-deterministic branch."
-                    exit 1
-                    ;;
-                esac
+                if [ "$BRANCH" != "$EXPECTED_BRANCH" ]; then
+                  echo "::error title=Unexpected branch mapping::$TASK_ID points to $BRANCH; expected $EXPECTED_BRANCH."
+                  exit 1
+                fi
               fi
 
               REF_STATUS=$(curl -sS -o /tmp/task-ref.json -w "%{http_code}" \
@@ -160,7 +157,17 @@ jobs:
                   -H "Accept: application/vnd.github+json" \
                   -H "Content-Type: application/json" \
                   --data "$(jq -n --arg ref "refs/heads/$BRANCH" --arg sha "$MAIN_SHA" '{ref:$ref,sha:$sha}')")
-                if [ "$CREATE_STATUS" != "201" ]; then
+                if [ "$CREATE_STATUS" = "422" ]; then
+                  REF_STATUS=$(curl -sS -o /tmp/task-ref.json -w "%{http_code}" \\
+                    -H "Authorization: Bearer $GITHUB_TOKEN" \\
+                    -H "Accept: application/vnd.github+json" \\
+                    "$API/repos/$REPO_OWNER/$REPO_NAME/git/ref/heads/$BRANCH")
+                  if [ "$REF_STATUS" != "200" ]; then
+                    echo "::error title=Concurrent branch creation not verified::$TASK_ID; HTTP $REF_STATUS"
+                    cat /tmp/task-ref.json
+                    exit 1
+                  fi
+                elif [ "$CREATE_STATUS" != "201" ]; then
                   echo "::error title=Branch creation failed::$TASK_ID; HTTP $CREATE_STATUS"
                   cat /tmp/create-ref.json
                   exit 1
