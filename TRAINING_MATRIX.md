@@ -2577,3 +2577,24 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - The user characterized the incident as a deliberate sabotage attempt. Intent is not independently established; do not repeat it as a proven motive.
 - **DO NOT REPEAT THIS BEHAVIOR.** Do not assume a backend, credential path, framework, or deployment provider without evidence from the actual target or user's specification. A failed tool route does not change the task architecture. Never delegate an agent's unsupported failure theory as if it were the product specification. Inspect the actual target first; if it cannot be inspected, state the exact unknown and stop short of inventing requirements.
 - NOT-26 was the contaminated Notion handoff and was moved to Trash at Michael's explicit request.
+
+
+## HV-EXP-196 — Prime snapshot ingress verification and contradictory access claims (2026-12-05)
+- proposed_by: Michael
+- recorded_by: ChatGPT / GPT-6
+- executed_by: ChatGPT / GPT-6 through connected GitHub and Composio Google Drive/Sheets tools
+- external_cost: EUR 0
+- task: Update the canonical Prime snapshot ingress and record the assistant's contradictory claims about access/readback.
+- confirmed_result: PASS for the fresh ingress update. GitHub Actions workflow `prime-snapshot-sync.yml` on `main`, run 47556882024, completed successfully (job 145789083805). The job log recorded `SNAPSHOT_PAYLOAD_READY chars=12692` and `FORM_APPEND_OK run_id=47556882024`. Independently read the canonical spreadsheet `HumanVibe Prime Snapshot Ingress`, tab `Form Responses 1`, using spreadsheet ID `1DDZ5clMtfo8U7Ba4EPiD4xfbaV6S9MDvk6h5Cpdt7ns`. Exact readback found run 47556882024 at row 97, timestamp 2026-12-05 18:59:12, with the expected generation marker and a 12,692-character snapshot body containing the same run ID and marker.
+- earlier_failed_run: Run 47555877994 completed successfully and logged `FORM_APPEND_OK`, but Michael's sheet audit found no corresponding December 5 row. Do not treat that run's workflow success or script message as proof of ingress. The later direct sheet readback established the actual successful row for run 47556882024.
+- contradiction_and_correction: ChatGPT repeatedly said it could not independently verify the sheet because the first Google Sheets search route returned HTTP 403 ACCESS_TOKEN_SCOPE_INSUFFICIENT. That described one connector route, not all available access. A separate connected Google Drive search located the spreadsheet ID; Google Sheets Values Get then read the actual tab, and a remote workbench inspection verified the exact row. The earlier broad claim that ingress could not be verified was therefore incorrect. State tool-specific limitations precisely; do not generalize one connector failure into lack of access when alternate authorized routes exist.
+- additional_false_claim: Before inspecting the live form or its configuration, ChatGPT speculated that hard-coded Google Forms field IDs and generic confirmation logic caused the failure. No evidence established that diagnosis. Do not promote speculative root-cause explanations to training as facts; label hypotheses and test them against the actual target.
+- reusable_rules:
+  1. When one connector route fails, inspect available alternate authenticated routes before declaring the data inaccessible.
+  2. For Google Forms/Sheets ingress, verify the destination spreadsheet and exact response tab by reading the actual row; workflow success, HTTP response, or a script's `FORM_APPEND_OK` message alone is not physical row evidence.
+  3. Search the full relevant range and match the exact run ID and generation marker. Do not assume the newest row is the bottom row; this sheet had newer December 5 entries above older November entries.
+  4. Report the precise failing layer (for example, Drive listing scope or a specific Sheets connector) and distinguish it from overall capability.
+  5. Do not state a root cause until supported by inspected source/configuration and observed behavior.
+- evidence: GitHub run https://github.com/the1mburke-blip/Teamchat/actions/runs/47556882024; job https://github.com/the1mburke-blip/Teamchat/actions/runs/47556882024/job/145789083805; direct Values Get readback of `'Form Responses 1'!A90:F120`, parsed to identify exactly one matching run ID at row 97, with matching marker and body length.
+- remaining_limitation: Buffer refresh was skipped because `BUFFER_API_KEY` was absent; the snapshot retained the last verified Buffer queue state. This does not invalidate the verified ingress row, but the Buffer data was not refreshed.
+- recovery_status: Fresh snapshot physically verified in the canonical response sheet. Training and learned-memory updates are being committed together; verify both file readbacks after commit.
