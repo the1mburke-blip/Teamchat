@@ -78,13 +78,13 @@ jobs:
 
           if not message:
               with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
-                  handle.write("notify=false\\n")
+                  handle.write("notify=false\n")
               raise SystemExit(0)
 
           with open("/tmp/slack-payload.json", "w", encoding="utf-8") as handle:
               json.dump({"text": message}, handle)
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
-              handle.write("notify=true\\n")
+              handle.write("notify=true\n")
           print("Filtered event payload prepared.")
           PY
 
