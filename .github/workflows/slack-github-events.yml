@@ -1,0 +1,110 @@
+name: Notify Slack of filtered GitHub events
+
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - ready_for_review
+      - closed
+  pull_request_review:
+    types:
+      - submitted
+  deployment_status:
+
+permissions:
+  contents: read
+  pull-requests: read
+  deployments: read
+
+jobs:
+  notify-slack:
+    runs-on: ubuntu-latest
+    env:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+    steps:
+      - name: Build filtered event message
+        id: payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+
+          event_name = os.environ["GITHUB_EVENT_NAME"]
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8"))
+          repo = event.get("repository", {}).get("full_name", "unknown/repository")
+          actor = event.get("sender", {}).get("login", "unknown")
+          message = None
+
+          if event_name == "pull_request":
+              pr = event["pull_request"]
+              action = event.get("action", "")
+              if action == "closed" and pr.get("merged"):
+                  state = "MERGED"
+              elif action == "closed":
+                  state = "CLOSED (not merged)"
+              elif action == "ready_for_review":
+                  state = "READY FOR REVIEW"
+              else:
+                  state = action.upper()
+              message = (
+                  f"*{state}* — <{pr['html_url']}|{repo} #{pr['number']}: {pr['title']}>\n"
+                  f"Author: {pr.get('user', {}).get('login', actor)} · "
+                  f"Branch: {pr.get('head', {}).get('ref', '')} → {pr.get('base', {}).get('ref', '')}"
+              )
+
+          elif event_name == "pull_request_review":
+              pr = event["pull_request"]
+              review = event["review"]
+              state = (review.get("state") or "submitted").replace("_", " ").upper()
+              message = (
+                  f"*REVIEW {state}* — <{pr['html_url']}|{repo} #{pr['number']}: {pr['title']}>\n"
+                  f"Reviewer: {review.get('user', {}).get('login', actor)}"
+              )
+
+          elif event_name == "deployment_status":
+              deployment = event.get("deployment", {})
+              status = event.get("deployment_status", {})
+              state = status.get("state", "unknown").lower()
+              if state not in {"success", "failure", "error"}:
+                  raise SystemExit(0)
+              environment = deployment.get("environment", "unknown")
+              target = status.get("target_url") or deployment.get("payload", {}).get("web_url") or ""
+              suffix = f" · <{target}|details>" if target else ""
+              message = f"*DEPLOYMENT {state.upper()}* — {repo} · {environment}{suffix}"
+
+          if not message:
+              raise SystemExit(0)
+
+          with open("/tmp/slack-payload.json", "w", encoding="utf-8") as handle:
+              json.dump({"text": message}, handle)
+          print("Filtered event payload prepared.")
+          PY
+
+      - name: Deliver to configured Slack channel
+        if: steps.payload.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$SLACK_WEBHOOK_URL" ]; then
+            echo "::error title=Slack webhook missing::SLACK_WEBHOOK_URL is not configured."
+            exit 1
+          fi
+          status=$(curl -sS -o /tmp/slack-response.txt -w "%{http_code}" \
+            -X POST "$SLACK_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            --data-binary @/tmp/slack-payload.json)
+          if [ "$status" -lt 200 ] || [ "$status" -ge 300 ]; then
+            echo "::error title=Slack delivery failed::HTTP $status"
+            cat /tmp/slack-response.txt
+            exit 1
+          fi
+          if ! grep -q "ok" /tmp/slack-response.txt; then
+            echo "::error title=Slack did not confirm delivery::Unexpected response."
+            cat /tmp/slack-response.txt
+            exit 1
+          fi
+          echo "Slack webhook accepted the filtered GitHub event."
