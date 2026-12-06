@@ -17,8 +17,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Retired: preserve this workflow and its history, but never execute the wake job.
   wake:
-    if: github.ref == 'refs/heads/main' && github.event.sender.id == 41898282
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
