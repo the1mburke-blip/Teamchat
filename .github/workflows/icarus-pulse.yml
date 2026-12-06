@@ -16,6 +16,7 @@ jobs:
   icarus-pulse:
     needs: icarus-owner-command
     if: >-
+      false &&
       always() &&
       (
         github.event_name == 'schedule' ||
@@ -93,6 +94,7 @@ jobs:
 
   icarus-owner-command:
     if: >-
+      false &&
       (
         github.event_name == 'issues' &&
         github.event.action == 'opened' &&
@@ -205,7 +207,7 @@ jobs:
             }
 
   sidecar-verifier:
-    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.ICARUS_SIDECAR_ENABLED == 'true'
+    if: false && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.ICARUS_SIDECAR_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: icarus-sidecar
