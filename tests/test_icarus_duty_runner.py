@@ -285,6 +285,16 @@ class DutyRunnerTests(unittest.TestCase):
         dispatch = self.start_backlog()
         self.issues.append({**issue(11, title="[READY] Next independent task"), "state": "open"})
         expired_at = datetime(2026, 11, 8, 21, 7, tzinfo=timezone.utc)
+        policy, _ = pilot_state.load_policy()
+        codex_report = comment(
+            20000, f"{pilot_state.SEAT_REPORT}\\nSeat: CODEX\\nAvailability: available",
+            association="NONE", author="codex[bot]",
+        )
+        codex_report.update(
+            user={"id": policy["seat_reporters"]["CODEX"], "login": "codex[bot]"},
+            created_at="2026-11-08T20:00:00Z", updated_at="2026-11-08T20:00:00Z",
+        )
+        self.comments.setdefault(8, []).append(codex_report)
 
         row = self.run_pulse(at=expired_at)
 
