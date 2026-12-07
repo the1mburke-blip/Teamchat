@@ -342,7 +342,7 @@ class DutyRunnerTests(unittest.TestCase):
         dispatch_id = 731
         invalidated_claim = comment(
             901,
-            f"{pilot_state.CLAIM_INVALIDATED}\\nTask ID: {task_id}\\n"
+            f"{pilot_state.CLAIM_INVALIDATED}\nTask ID: {task_id}\n"
             f"Dispatch Comment ID: {dispatch_id}\\nPrevious Chair: [CODEX]\\n"
             "Reason: RECEIPT_TTL_EXPIRED",
             association="NONE", author="github-actions[bot]",
@@ -350,7 +350,7 @@ class DutyRunnerTests(unittest.TestCase):
         invalidated_claim["user"]["id"] = pilot_state.PULSE_ACTOR_ID
         release_marker = comment(
             902,
-            f"{pilot_state.ASSIGNMENT_RELEASED}\\nTask ID: {task_id}\\n"
+            f"{pilot_state.ASSIGNMENT_RELEASED}\nTask ID: {task_id}\n"
             f"Dispatch Comment ID: {dispatch_id}\\nPrevious Chair: [CODEX]\\n"
             "Previous Chair Status: NON_RESPONSIVE\\nReason: RECEIPT_TTL_EXPIRED",
             association="NONE", author="github-actions[bot]",
