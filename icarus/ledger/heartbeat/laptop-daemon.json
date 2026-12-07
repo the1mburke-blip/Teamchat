@@ -2,9 +2,9 @@
   "build": "b675139",
   "interval_seconds": 1800,
   "jobs_settled_since_start": 0,
-  "last_status": "idle",
+  "last_status": "ledger_error",
   "note": "liveness only; job evidence is icarus/ledger/state and run_log.jsonl",
   "runner": "laptop-daemon",
-  "started_utc": "2026-12-06T20:45:18Z",
-  "utc": "2026-12-06T23:17:41Z"
+  "started_utc": "2026-12-07T21:40:32Z",
+  "utc": "2026-12-07T21:44:44Z"
 }
