@@ -8,12 +8,13 @@ Constitutional rules enforced here:
 - The model never self-awards PASS. Verdict is binary and comes only from deterministic gates
   (VERIFY_FILE / VERIFY_URL lines in the task). If no task gate is supplied, run the default
   `git status --porcelain` verifier and record its result.
-- No blind retries for manual Pulse inference: one request on its sole approved Google route, with no cooldown or fallback. General autonomy uses one cooldown retry per approved model and bounded pool resets.
+- Transient provider failures (network/timeout, HTTP 408/429/500/502/503/504) receive up to four attempts with exponential backoff and jitter. Pulse inference may fail over only to additional owner-approved, compatibility-verified zero-cost Google routes.
 - No secrets are printed. Memory is never rewritten, only a new receipt file is added.
 """
 import os, re, json, time, base64, pathlib, datetime, urllib.request, urllib.error, urllib.parse
 import sys
 import subprocess
+import random
 from difflib import SequenceMatcher
 
 KEY = os.environ.get("GEMINI_API_KEY", "")
@@ -993,7 +994,8 @@ def pool(system, user, cands, test_cap, inject, require_decision=False, single_a
                 LOG.append(f"{n}: own usage {USAGE.get(n, 0)}/{lim} per day (>=95%) -> skip")
                 continue
             code, txt = 0, ""
-            for tryno in ((1,) if single_attempt else (1, 2)):
+            max_attempts = 4
+            for tryno in range(1, max_attempts + 1):
                 why = over_budget(0)
                 if why:
                     return None, used, "HARD STOP: " + why, True
@@ -1007,15 +1009,20 @@ def pool(system, user, cands, test_cap, inject, require_decision=False, single_a
                 LOG.append(f"{n}#{tryno}: HTTP {code}" + ("" if code == 200 else f" ({redact(txt)[:90]})"))
                 daily_cap = code == 429 and re.search(r"per ?day|daily|free-models-per-day", txt, re.I) is not None
                 if daily_cap:
-                    LOG.append(f"{n}: daily quota exhausted -> skip (a cooldown cannot reset a daily cap)")
+                    LOG.append(f"{n}: daily quota exhausted -> skip (backoff cannot reset a daily cap)")
                     break
-                if not single_attempt and code in (429, 503) and tryno == 1:
-                    why = over_budget(COOLDOWN)
-                    if why:
-                        return None, used, "HARD STOP: " + why, True
-                    time.sleep(COOLDOWN)
-                    continue
-                break
+                transient = code in (0, 408, 429, 500, 502, 503, 504)
+                if code == 200 or not transient or tryno >= max_attempts:
+                    break
+                delay = (2 ** tryno) + random.uniform(0, 0.5)
+                why = over_budget(delay)
+                if why:
+                    return None, used, "HARD STOP: " + why, True
+                error = f"HTTP {code}: {redact(txt)[:120]}" if code else f"network/timeout: {redact(txt)[:120]}"
+                retry_msg = f"[RETRY] Transient API error ({error}), retrying in {delay:.2f}s... (attempt {tryno}/{max_attempts})"
+                print(retry_msg, flush=True)
+                LOG.append(retry_msg)
+                time.sleep(delay)
             if code == 200:
                 try:
                     if is_or:
@@ -1317,7 +1324,23 @@ def main(pulse_issue=None, self_task=False):
     else:
         cands, e = approved()
         if pulse_issue is not None:
-            cands = [model for model in cands if model == PULSE_MODEL and PROVIDER[model] == "google"]
+            # Pulse may use only explicitly approved, compatibility-verified zero-cost Google routes.
+            try:
+                route_cfg = json.loads(pathlib.Path("icarus/runtime/approved-routes.json").read_text(encoding="utf-8"))
+                pulse_routes = [
+                    r["model"] for r in route_cfg.get("routes", [])
+                    if r.get("provider") == "google"
+                    and r.get("approved") is True
+                    and r.get("costPolicy") == "verified-zero-cost"
+                    and r.get("compatibilityVerified") is True
+                    and r.get("model") in cands
+                ]
+                cands = ([PULSE_MODEL] if PULSE_MODEL in pulse_routes else []) + [
+                    model for model in pulse_routes if model != PULSE_MODEL
+                ]
+            except Exception as ex:
+                cands = [PULSE_MODEL] if PULSE_MODEL in cands else []
+                log.append(f"Pulse fallback route list unavailable: {type(ex).__name__}: {ex}")
         if model_override:
             cands = ([model_override] + [c for c in cands if c != model_override]) if model_override in cands else []
             e = e or f"MODEL override {model_override} is not an approved route"
