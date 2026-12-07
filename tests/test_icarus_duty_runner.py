@@ -333,6 +333,28 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertIn(("BACKLOG-9", str(dispatch)), pilot_state.released_dispatches(self.comments[9]))
         self.assertEqual(row["task_states"]["BACKLOG-9"]["target_chair"], "[CODEX]")
 
+    def test_timeout_releases_claim_and_wake_even_when_source_changed(self):
+        dispatch = self.start_backlog()
+        self.issues[-1]["body"] += "\\nScope changed after dispatch."
+        expired_at = datetime(2026, 11, 8, 21, 7, tzinfo=timezone.utc)
+
+        row = self.run_pulse(at=expired_at)
+
+        self.assertEqual(row["assignment_releases"][0]["dispatch_comment_id"], dispatch)
+        self.assertEqual(row["timeout_reissue_blocked"][0]["blocker"],
+                         "SOURCE_CHANGED_OR_ISSUE_NOT_OPEN")
+        self.assertEqual(row["timeout_reissues"], [])
+        self.assertEqual(row["task_states"]["BACKLOG-9"]["status"], "BLOCKED")
+        old_dispatch = next(c for c in self.comments[9] if c["id"] == dispatch)
+        packet = next(packet for _, packet in runner.comment_packets(
+            [old_dispatch], runner.DISPATCH_HEADER, bot_only=True))
+        claim_id = int(packet["source issue"].split("comment ")[1][:-1])
+        old_claim = next(c for c in self.comments[9] if c["id"] == claim_id)
+        self.assertTrue(old_claim["body"].startswith(pilot_state.CLAIM_INVALIDATED))
+        self.assertTrue(any(c["body"].startswith(pilot_state.TEAMCHAT_WAKE_REVOKED)
+                            and "TASK_ID: BACKLOG-9" in c["body"] for c in self.comments[8]))
+        self.assertIn(("BACKLOG-9", str(dispatch)), pilot_state.released_dispatches(self.comments[9]))
+
     def test_timed_out_dispatch_rejects_late_receipt_after_claim_invalidation(self):
         dispatch = self.start_backlog()
         expired_at = datetime(2026, 11, 8, 21, 7, tzinfo=timezone.utc)
