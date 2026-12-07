@@ -117,7 +117,7 @@ def released_dispatches(comments):
         invalidated = fields(comment, CLAIM_INVALIDATED)
         task_id = invalidated.get("Task ID", "")
         dispatch_id = invalidated.get("Dispatch Comment ID", "")
-        if (re.fullmatch(r"BACKLOG-[1-9][0-9]*", task_id)
+        if (TASK_ID_PATTERN.fullmatch(task_id)
                 and dispatch_id.isascii() and dispatch_id.isdecimal()
                 and int(dispatch_id) > 0
                 and invalidated.get("Previous Chair", "").startswith("[")
@@ -128,7 +128,7 @@ def released_dispatches(comments):
         packet = fields(comment, ASSIGNMENT_RELEASED)
         task_id = packet.get("Task ID", "")
         dispatch_id = packet.get("Dispatch Comment ID", "")
-        if (re.fullmatch(r"BACKLOG-[1-9][0-9]*", task_id)
+        if (TASK_ID_PATTERN.fullmatch(task_id)
                 and dispatch_id.isascii() and dispatch_id.isdecimal()
                 and int(dispatch_id) > 0
                 and packet.get("Previous Chair", "").startswith("[")
