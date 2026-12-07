@@ -339,7 +339,13 @@ class DutyRunnerTests(unittest.TestCase):
 
     def test_timeout_releases_claim_and_wake_even_when_source_changed(self):
         dispatch = self.start_backlog()
-        self.issues[-1]["body"] += "\nScope changed after dispatch."
+        source = self.repo / "harness-runner.py"
+        source.write_text("# Source changed after dispatch\\n", encoding="utf-8")
+        subprocess.run(["git", "add", "harness-runner.py"], cwd=self.repo, check=True)
+        subprocess.run([
+            "git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "--quiet", "-m", "Change pinned source after dispatch",
+        ], cwd=self.repo, check=True)
         expired_at = datetime(2026, 11, 8, 21, 7, tzinfo=timezone.utc)
 
         row = self.run_pulse(at=expired_at)
