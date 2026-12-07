@@ -36,7 +36,11 @@ def fields(comment, header):
     if first.strip() != header:
         return {}
     result = {}
-    for line in body.splitlines():
+    # Invalidation records retain the original claim after this delimiter.
+    # Parse only the authoritative metadata header; original claim fields may
+    # repeat names such as Task ID and must not invalidate the release record.
+    metadata, _, _ = body.partition("\nOriginal Claim:\n")
+    for line in metadata.splitlines():
         name, sep, value = line.partition(":")
         if not sep or name in result:
             return {}
