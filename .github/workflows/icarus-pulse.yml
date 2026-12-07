@@ -65,14 +65,14 @@ jobs:
 
       - name: Check ICARUS Pulse inference partition
         id: pulse_quota
-        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == env.ICARUS_PULSE_DUTY_SCHEDULE)
+        if: github.event_name == 'schedule' && github.event.schedule == env.ICARUS_PULSE_DUTY_SCHEDULE
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 -m icarus.core.runtime --pulse-reserve
 
       - name: Persist ICARUS Pulse inference reservation
         id: pulse_reservation
-        if: steps.pulse_quota.outputs.day != ''
+        if: github.event_name == 'schedule' && steps.pulse_quota.outputs.day != ''
         uses: actions/upload-artifact@v4
         with:
           name: icarus-pulse-quota-${{ steps.pulse_quota.outputs.day }}
@@ -81,15 +81,21 @@ jobs:
           retention-days: 31
 
       - name: Execute ICARUS Pulse reasoning
-        if: steps.pulse_reservation.outputs.artifact-id != ''
+        if: github.event_name == 'workflow_dispatch' || steps.pulse_reservation.outputs.artifact-id != ''
         timeout-minutes: 3
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           COMMENT_ID: pulse-${{ github.run_id }}
           COMMENT_ACTOR: schedule
+          ICARUS_TASK_ISSUE: ${{ inputs.task_issue }}
           PULSE_RESERVATION_ID: ${{ steps.pulse_reservation.outputs.artifact-id }}
-        run: python3 -m icarus.core.runtime --pulse-infer
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            python3 -m icarus.core.runtime --pulse-infer-manual
+          else
+            python3 -m icarus.core.runtime --pulse-infer
+          fi
 
       - name: Persist Execution Evidence
         if: always()
