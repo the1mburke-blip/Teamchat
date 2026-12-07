@@ -565,28 +565,26 @@ class DutyRunnerTests(unittest.TestCase):
             self.assertIn(f"Target Chair: {chair}", body)
             self.assertIn("Repair Leash: 1 attempt", body)
 
-    def test_any_executor_explicit_task_dispatches_to_available_enrolled_chair(self):
+    def test_any_executor_explicit_task_dispatches_to_scheduled_pickup_chair_without_heartbeat(self):
         self.comments[6] = [comment(10, task("ANY-EXPLICIT").replace(
             "Target Chair: [WORK]", "Target Chair: [ANY]"))]
         reporters = {"CODEX": 101, "SOL": 102}
-        self.add_seat_reports(reporters, "available")
         policy = {"seat_reporters": reporters, "verifier_user_id": None, "approved_pilots": {}}
         with patch.object(pilot_state, "load_policy", return_value=(policy, "digest")):
             record = self.run_pulse()
-        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CODEX]")
-        self.assertEqual(self.posts[0].splitlines()[2], "Target Chair: [CODEX]")
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CLAUDE]")
+        self.assertEqual(self.posts[0].splitlines()[2], "Target Chair: [CLAUDE]")
 
-    def test_any_executor_backlog_dispatches_to_available_enrolled_chair(self):
+    def test_any_executor_backlog_dispatches_to_scheduled_pickup_chair_without_heartbeat(self):
         self.issues.append({**issue(7, title="[READY] Generic executor backlog", body="[TO] [ANY]"),
                             "state": "open"})
         reporters = {"CODEX": 101, "SOL": 102}
-        self.add_seat_reports(reporters, "available")
         policy = {"seat_reporters": reporters, "verifier_user_id": None, "approved_pilots": {}}
         with (patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}),
               patch.object(pilot_state, "load_policy", return_value=(policy, "digest"))):
             record = self.run_pulse()
         self.assertEqual(record["dispatch_receipts"][0]["task_id"], "BACKLOG-7")
-        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CODEX]")
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CLAUDE]")
 
     def test_any_executor_falls_back_to_claude_when_no_enrolled_worker_is_available(self):
         self.comments[6] = [comment(10, task("ANY-CLAUDE").replace(
@@ -599,20 +597,17 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CLAUDE]")
         self.assertEqual(self.posts[0].splitlines()[2], "Target Chair: [CLAUDE]")
 
-    def test_any_executor_holds_cleanly_when_no_enrolled_worker_is_available(self):
-        self.comments[6] = [comment(10, task("ANY-HOLD").replace(
+    def test_any_executor_bypasses_heartbeat_but_respects_benched_seats(self):
+        self.comments[6] = [comment(10, task("ANY-DIRECT").replace(
             "Target Chair: [WORK]", "Target Chair: [ANY]"))]
         reporters = {"CODEX": 101}
-        self.add_seat_reports(reporters, "unavailable")
         policy = {"seat_reporters": reporters, "verifier_user_id": None, "approved_pilots": {}}
         with (patch.object(pilot_state, "load_policy", return_value=(policy, "digest")),
               patch.object(runner, "load_benched_seats", return_value={"SOL", "CLAUDE"})):
             record = self.run_pulse()
-        self.assertEqual(record["held_specialist_routes"], [{
-            "task_id": "ANY-HOLD", "target_chair": "[ANY]", "availability": "unavailable",
-            "reason": "no available enrolled executor",
-        }])
-        self.assertEqual(self.posts, [])
+        self.assertEqual(record["held_specialist_routes"], [])
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CODEX]")
+        self.assertIn("Target Chair: [CODEX]", self.posts[0])
 
     def add_seat_reports(self, reporters, state, at="2026-11-08T14:02:00Z"):
         for i, (seat, uid) in enumerate(reporters.items()):
@@ -631,62 +626,53 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CODEX]")
         self.assertEqual(self.posts[0].splitlines()[2], "Target Chair: [CODEX]")
 
-    def test_explicitly_unavailable_specialist_still_holds_without_alternative(self):
-        self.comments[6] = [comment(10, task("HOLD").replace("[WORK]", "[CODEX]"))]
+    def test_explicitly_unavailable_specialist_dispatches_without_heartbeat(self):
+        self.comments[6] = [comment(10, task("DIRECT-CODEX").replace("[WORK]", "[CODEX]"))]
         reporters = {"CODEX": 101}
         self.add_seat_reports(reporters, "unavailable")
         policy = {"seat_reporters": reporters, "verifier_user_id": None, "approved_pilots": {}}
         with patch.object(pilot_state, "load_policy", return_value=(policy, "digest")):
             record = self.run_pulse()
-        self.assertEqual(record["held_specialist_routes"][0]["availability"], "unavailable")
-        self.assertEqual(self.posts, [])
+        self.assertEqual(record["held_specialist_routes"], [])
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CODEX]")
 
-    def test_unknown_specialist_falls_back_to_an_available_enrolled_chair(self):
-        self.comments[6] = [comment(10, task("FALLBACK").replace("[WORK]", "[CODEX]"))]
+    def test_unknown_specialist_keeps_named_assignment_without_heartbeat(self):
+        self.comments[6] = [comment(10, task("KEEP-CODEX").replace("[WORK]", "[CODEX]"))]
         reporters = {"CODEX": 101, "SOL": 102}
-        self.add_seat_reports({"SOL": 102}, "available")
         policy = {"seat_reporters": reporters, "verifier_user_id": None, "approved_pilots": {}}
         with patch.object(pilot_state, "load_policy", return_value=(policy, "digest")):
             record = self.run_pulse()
-        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[SOL]")
-        self.assertEqual(record["chair_fallbacks"], [{
-            "task_id": "FALLBACK", "requested_chair": "[CODEX]", "selected_chair": "[SOL]"}])
-        self.assertEqual(self.posts[0].splitlines()[2], "Target Chair: [SOL]")
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CODEX]")
+        self.assertEqual(record["chair_fallbacks"], [])
+        self.assertEqual(self.posts[0].splitlines()[2], "Target Chair: [CODEX]")
 
-    def test_scheduled_backlog_falls_back_to_an_available_enrolled_chair(self):
-        self.issues.append({
-            **issue(7, title="[READY] Fallback backlog", body="[TO] [CODEX]"),
-            "state": "open",
-        })
+    def test_scheduled_backlog_keeps_named_assignment_without_heartbeat(self):
+        self.issues.append({**issue(7, title="[READY] Named backlog", body="[TO] [CODEX]"),
+                            "state": "open"})
         reporters = {"CODEX": 101, "SOL": 102}
-        self.add_seat_reports({"SOL": 102}, "available")
         policy = {"seat_reporters": reporters, "verifier_user_id": None, "approved_pilots": {}}
-        with (
-            patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}),
-            patch.object(pilot_state, "load_policy", return_value=(policy, "digest")),
-        ):
+        with (patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}),
+              patch.object(pilot_state, "load_policy", return_value=(policy, "digest"))):
             record = self.run_pulse()
         self.assertEqual(record["dispatch_receipts"][0]["task_id"], "BACKLOG-7")
-        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[SOL]")
-        self.assertEqual(record["chair_fallbacks"], [{
-            "task_id": "BACKLOG-7", "requested_chair": "[CODEX]", "selected_chair": "[SOL]"}])
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CODEX]")
+        self.assertEqual(record["chair_fallbacks"], [])
 
-    def test_held_backlog_task_is_skipped_and_next_task_dispatches(self):
+    def test_unavailable_backlog_task_dispatches_and_next_task_is_not_held(self):
         self.issues += [
-            {**issue(7, title="[P0] [READY] Held Codex backlog", body="[TO] [CODEX]"), "state": "open"},
-            {**issue(18, title="[READY] Workable Claude backlog", body="[TO] [CLAUDE]"), "state": "open"},
+            {**issue(7, title="[P0] [READY] Codex backlog", body="[TO] [CODEX]"), "state": "open"},
+            {**issue(18, title="[READY] Claude backlog", body="[TO] [CLAUDE]"), "state": "open"},
         ]
         reporters = {"CODEX": 101}
         self.add_seat_reports(reporters, "unavailable")
         policy = {"seat_reporters": reporters, "verifier_user_id": None, "approved_pilots": {}}
-        with (
-            patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}),
-            patch.object(pilot_state, "load_policy", return_value=(policy, "digest")),
-        ):
+        with (patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}),
+              patch.object(pilot_state, "load_policy", return_value=(policy, "digest"))):
             record = self.run_pulse()
-        self.assertEqual(record["held_specialist_routes"][0]["task_id"], "BACKLOG-7")
-        self.assertEqual(record["dispatch_receipts"][0]["task_id"], "BACKLOG-18")
-        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CLAUDE]")
+        self.assertEqual(record["held_specialist_routes"], [])
+        self.assertEqual([row["task_id"] for row in record["dispatch_receipts"]], ["BACKLOG-7", "BACKLOG-18"])
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CODEX]")
+        self.assertEqual(record["dispatch_receipts"][1]["delegated_to"], "[CLAUDE]")
         self.assertEqual(record["loop_state"], "DISPATCHED")
 
     def test_duty_run_dispatches_at_most_three_backlog_tasks(self):
@@ -707,19 +693,17 @@ class DutyRunnerTests(unittest.TestCase):
             encoding="utf-8")
         self.assertEqual(workflow.count("github.event.issue.number == 99"), 2)
 
-    def test_empty_registry_keeps_legacy_backlog_route(self):
+    def test_empty_registry_does_not_block_named_backlog_dispatch(self):
         self.issues += [
             {**issue(7, title="[P0] [READY] Unenrolled", body="[TO] [CODEX]"), "state": "open"},
             {**issue(18, title="[READY] Existing Sol route", body="[TO] [SOL]"), "state": "open"},
         ]
         policy = {"seat_reporters": {}, "verifier_user_id": None, "approved_pilots": {}}
-        with (
-            patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}),
-            patch.object(pilot_state, "load_policy", return_value=(policy, "digest")),
-        ):
+        with (patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}),
+              patch.object(pilot_state, "load_policy", return_value=(policy, "digest"))):
             record = self.run_pulse()
-        self.assertEqual(record["dispatch_receipts"][0]["task_id"], "BACKLOG-18")
-        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[SOL]")
+        self.assertEqual(record["dispatch_receipts"][0]["task_id"], "BACKLOG-7")
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CODEX]")
 
     def test_enrolled_codex_can_dispatch_without_unrelated_seats(self):
         self.issues.append({
@@ -737,29 +721,22 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertEqual(record["dispatch_receipts"][0]["task_id"], "BACKLOG-7")
         self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CODEX]")
 
-    def test_live_codex_wake_uses_fresh_report_from_enrolled_actor(self):
+    def test_live_codex_wake_is_not_required_for_direct_dispatch(self):
         self.issues.append({
             **issue(7, title="[READY] Codex evidence readback", body="[TO] [CODEX]"),
             "state": "open",
         })
         reporters = {"CODEX": 101}
-        self.add_seat_reports(reporters, "available")
-        self.codex_wake_reports = [(999, "available"), (101, "available")]
+        self.add_seat_reports(reporters, "unavailable")
         policy = {"seat_reporters": reporters, "verifier_user_id": None, "approved_pilots": {}}
-        with (
-            patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule", "GITHUB_RUN_ID": "1234"}),
-            patch.object(pilot_state, "on_live_schedule", return_value=True),
-            patch.object(pilot_state, "load_policy", return_value=(policy, "digest")),
-        ):
+        with (patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule", "GITHUB_RUN_ID": "1234"}),
+              patch.object(pilot_state, "on_live_schedule", return_value=True),
+              patch.object(pilot_state, "load_policy", return_value=(policy, "digest"))):
             record = self.run_pulse()
-        self.assertEqual(self.wake_posts[0], f"{runner.CODEX_WAKE_HEADER}\nPulse Run ID: 1234")
-        self.assertEqual(self.relay_dispatches, [{
-            "ref": "main", "inputs": {"pulse_run_id": "1234", "request_comment_id": "10001"},
-        }])
-        self.assertEqual(record["codex_wake"], {
-            "request_comment_id": 10001, "availability": "available", "response_comment_id": 10003,
-        })
+        self.assertEqual(self.wake_posts, [])
+        self.assertEqual(self.relay_dispatches, [])
         self.assertEqual(record["dispatch_receipts"][0]["task_id"], "BACKLOG-7")
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CODEX]")
 
     def test_codex_wake_timeout_ignores_reports_before_request(self):
         self.add_seat_reports({"CODEX": 101}, "available", at="2026-11-08T14:07:00Z")
@@ -787,12 +764,9 @@ class DutyRunnerTests(unittest.TestCase):
         )
         self.assertIn("HTTP 503", record["codex_wake"]["dispatch_error"])
 
-    def test_scheduled_pilot_consumes_one_attempt_across_wakes(self):
+    def test_scheduled_pilot_canary_does_not_gate_direct_dispatch(self):
         number = 88
         task_id = f"BACKLOG-{number}"
-        source = "harness-runner.py"
-        source_bytes = (Path(__file__).resolve().parents[1] / source).read_bytes()
-        expected = hashlib.sha256(source_bytes).hexdigest()
         reporters = {seat: 101 + i for i, seat in enumerate(sorted(pilot_state.SEATS))}
         at = datetime.now(timezone.utc).replace(microsecond=0)
         reported_at = (at - timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
@@ -802,7 +776,7 @@ class DutyRunnerTests(unittest.TestCase):
         approval.update(created_at=reported_at, updated_at=reported_at)
         self.comments[141] = [approval]
         policy = {"seat_reporters": reporters, "verifier_user_id": 999,
-                  "approved_pilots": {task_id: {"path": source, "sha256": expected}}}
+                  "approved_pilots": {task_id: {"path": "harness-runner.py", "sha256": "a" * 64}}}
         with (patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule", "GITHUB_ACTIONS": "true",
                                       "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "a" * 40,
                                       "GITHUB_RUN_ID": "unit-test",
@@ -810,12 +784,13 @@ class DutyRunnerTests(unittest.TestCase):
               patch.object(pilot_state, "load_policy", return_value=(policy, "digest"))):
             first = self.run_pulse(at=at)
             second = self.run_pulse(at=at)
-        self.assertEqual(first["loop_state"], "WAITING_FOR_INDEPENDENT_VERIFIER")
-        self.assertEqual(first["pilot_attempt"]["process_exit_code"], 0)
-        self.assertEqual(first["pilot_attempt"]["sha256"], expected)
-        self.assertEqual((self.ledger.parent / "proof.bin").read_bytes(), source_bytes)
+        self.assertEqual(first["loop_state"], "DISPATCHED")
+        self.assertEqual(first["dispatch_receipts"][0]["task_id"], task_id)
+        self.assertEqual(first["dispatch_receipts"][0]["delegated_to"], "[CODEX]")
+        self.assertIsNone(first["pilot_attempt"])
         self.assertIsNone(second["pilot_attempt"])
-        self.assertEqual(self.wake_posts, [f"{pilot_state.PILOT_RESERVATION}\nTask ID: {task_id}"])
+        self.assertEqual(second["dispatch_receipts"], [])
+        self.assertEqual(self.wake_posts, [])
 
     def test_other_issue_titles_bodies_and_comments_are_inspected(self):
         self.issues += [
@@ -1123,6 +1098,35 @@ class DutyRunnerTests(unittest.TestCase):
         )
         self.assertEqual(runner.available_dispatch_chair("[CLAUDE]", {}, reporters, {"SOL"}), "[CLAUDE]")
         self.assertIsNone(runner.available_dispatch_chair("[CLAUDE]", {}, reporters, {"SOL", "CLAUDE"}))
+
+    def test_generic_triage_wrapper_is_admitted_and_dispatched_without_heartbeat(self):
+        wrapper = issue(
+            43,
+            title="[ANY AGENT][REQUESTED] Resolve Teamchat issue #42: [T1] [PARTIAL] Source task",
+            body=(
+                "<!-- triage-agent-task:v2 source=42 -->\n"
+                "[TASK_ID] TEAMCHAT-TRIAGE-42\n"
+                "[FROM] [TEAMCHAT TRIAGE]\n"
+                "[TO] [ANY AVAILABLE EXECUTOR]\n"
+                "[STATUS] REQUESTED\n"
+                "[ACTIVE_OWNER] NONE\n"
+                "SOURCE ISSUE: https://github.com/example/Teamchat/issues/42\n"
+                "SOURCE TITLE: [T1] [PARTIAL] Source task\n"
+                "SOURCE REQUEST:\n[TO] [SOL]\n[STATUS] PARTIAL\n"
+            ),
+            association="NONE",
+        )
+        wrapper.update(
+            user={"login": "github-actions[bot]"}, state="open", assignees=[],
+            labels=[{"name": "task"}, {"name": "agent-any"}, {"name": "triage-agent-task"}],
+        )
+        self.issues.append(wrapper)
+        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}):
+            record = self.run_pulse()
+        self.assertEqual(record["backlog_claim"]["issue_number"], 43)
+        self.assertEqual(record["dispatch_receipts"][0]["task_id"], "BACKLOG-43")
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CLAUDE]")
+        self.assertIn("Target Chair: [CLAUDE]", self.comments[43][-1]["body"])
 
     def test_claude_backlog_task_is_admitted_as_scheduled_pickup_chair(self):
         candidate = runner.backlog_candidate({**issue(42, title="[T1] [REQUESTED] Claude code task",

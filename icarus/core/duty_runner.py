@@ -46,7 +46,7 @@ READY = {"REQUESTED", "READY", "TODO", "BACKLOG", "OPEN"}
 UNAVAILABLE = {
     "BLOCKED", "IN PROGRESS", "CLAIMED", "EXECUTING", "VERIFYING", "WAITING",
     "WAITING FOR RECEIPT", "ADJUDICATED", "DONE", "CLOSED", "PASS", "FAIL",
-    "PARTIAL", "SUPERSEDED", "DUPLICATE", "WONTFIX", "ON HOLD", "DRAFT",
+    "PARTIAL", "SUPERSEDED", "WONTFIX", "ON HOLD", "DRAFT",
     "NEEDS OWNER", "CANCELLED",
 }
 PRIORITY = {"CRITICAL": 0, "URGENT": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
@@ -116,6 +116,16 @@ def available_dispatch_chair(preferred, states, reporters, benched_seats=None, *
                  if chair != preferred and chair.strip("[]").upper() not in benched), None)
 
 
+def direct_dispatch_chair(preferred, benched_seats=None):
+    """Resolve a task's named seat without heartbeat or enrollment gates."""
+    benched = {str(seat).strip("[]").upper() for seat in (benched_seats or set())}
+    seat = preferred.strip("[]").upper()
+    if seat == "ANY":
+        order = (*SCHEDULED_PICKUP_CHAIRS, *CHAIR_FALLBACK_ORDER)
+        return next((chair for chair in order if chair.strip("[]").upper() not in benched), None)
+    return None if seat in benched else preferred
+
+
 def call_github_api(url, token, method="GET", payload=None):
     headers = {
         "Authorization": f"Bearer {token}",
@@ -183,7 +193,12 @@ def post_comment(url, token, body):
 
 
 def issue_field(issue, name):
-    values = re.findall(rf"^\[{name}\][ \t]+([^\n]+)", issue.get("body") or "", re.I | re.M)
+    body = issue.get("body") or ""
+    # Generic triage wrappers embed the source issue verbatim. Only their own
+    # preamble controls routing; nested source fields must not make it ambiguous.
+    if body.startswith("<!-- triage-agent-task:v2 "):
+        body = body.split("\nSOURCE REQUEST:", 1)[0]
+    values = re.findall(rf"^\[{name}\][ \t]+([^\n]+)", body, re.I | re.M)
     # Multiple conflicting fields are ambiguous and must not grant authority.
     return values[0].strip() if len(values) == 1 else ("AMBIGUOUS" if values else "")
 
@@ -213,18 +228,49 @@ def owner_originated_bot_task(issue, owner_comments):
             or command == "[ICARUS SUPERVISORY DIRECTIVE]")
 
 
+def triage_agent_task(issue):
+    """Recognise only the canonical bot-created generic triage handoff format."""
+    body = issue.get("body") or ""
+    first_line = body.splitlines()[0] if body.splitlines() else ""
+    marker = re.fullmatch(r"<!-- triage-agent-task:v2 source=([1-9][0-9]{0,9}) -->", first_line)
+    if ((issue.get("user") or {}).get("login") != "github-actions[bot]" or not marker):
+        return False
+    source_number = marker.group(1)
+    labels = {normalized(label.get("name", "")) for label in issue.get("labels", [])}
+    source_link = re.search(
+        rf"^SOURCE ISSUE: https://github\.com/[^/\s]+/[^/\s]+/issues/{source_number}$",
+        body, re.MULTILINE,
+    )
+    return (
+        {"AGENT ANY", "TRIAGE AGENT TASK"} <= labels
+        and issue_field(issue, "TASK_ID") == f"TEAMCHAT-TRIAGE-{source_number}"
+        and issue_field(issue, "TO") == "[ANY AVAILABLE EXECUTOR]"
+        and normalized(issue_field(issue, "STATUS")) == "REQUESTED"
+        and normalized(issue_field(issue, "ACTIVE_OWNER")) == "NONE"
+        and source_link is not None
+    )
+
+
 def backlog_candidate(issue, authorized_bot_task=False):
+    triage_task = triage_agent_task(issue)
     trusted_author = issue.get("author_association") in TRUSTED_ASSOCIATIONS
     if (issue.get("state") != "open" or issue.get("assignees")
-            or issue.get("assignee") or not (trusted_author or authorized_bot_task)):
+            or issue.get("assignee") or not (trusted_author or authorized_bot_task or triage_task)):
         return None
     labels = {normalized(label["name"]) for label in issue.get("labels", [])}
-    states = {re.sub(r"^STATUS\s*:\s*", "", label) for label in labels}
+    states = set() if triage_task else {
+        re.sub(r"^STATUS\s*:\s*", "", label) for label in labels
+    }
     title = " ".join((issue.get("title") or "").split())
-    tags = {normalized(tag) for tag in re.findall(r"\[([^\]]+)\]", title)}
+    # A triage wrapper's source title is quoted in its own title. Its source
+    # status must not override the wrapper's explicit REQUESTED state.
+    title_tags = title.split("Resolve Teamchat issue", 1)[0] if triage_task else title
+    tags = {normalized(tag) for tag in re.findall(r"\[([^\]]+)\]", title_tags)}
     state = normalized(re.split(r"\s+[—–-]\s+", issue_field(issue, "STATUS"), maxsplit=1)[0])
     active_owner = re.split(r"\s+[—–-]\s+", issue_field(issue, "ACTIVE_OWNER"), maxsplit=1)[0]
     chair = issue_field(issue, "TO") or "[WORK]"
+    if chair == "[ANY AVAILABLE EXECUTOR]":
+        chair = "[ANY]"
     if (not title or (states | tags | {state}) & UNAVAILABLE
             or not ((states | tags | {state}) & READY)
             or (state and state not in READY)
@@ -922,7 +968,6 @@ def monitor_issues(repo, mailbox, token, record):
     record["canonical_mailbox_comments"] = len(outbox_comments)
     policy, policy_digest = pilot_state.load_policy()
     reporters = policy["seat_reporters"]
-    registry_ready = set(reporters) == pilot_state.SEATS
     benched_seats = load_benched_seats()
     dispatch_packets = [packet for _, packet in comment_packets(outbox_comments, DISPATCH_HEADER)]
     bot_dispatches = list(comment_packets(outbox_comments, DISPATCH_HEADER, bot_only=True))
@@ -989,7 +1034,6 @@ def monitor_issues(repo, mailbox, token, record):
                     issue, owner_originated_bot_task(issue, owner_comments_by_id)))):
             task_id = f"BACKLOG-{number}"
             if (task_id not in dispatched and number not in dispatched_sources
-                    and not pilot_state.reserved(wake_comments, task_id)
                     and (candidate[2] in LEGACY_CHAIRS or candidate[2] == "[ANY]"
                          or candidate[2] in SCHEDULED_PICKUP_CHAIRS
                          or candidate[2].strip("[]") in reporters)):
@@ -998,7 +1042,8 @@ def monitor_issues(repo, mailbox, token, record):
                               and (packet.get("target chair") == candidate[2] or candidate[2] == "[ANY]")), None)
                 candidates.append((claim is None, candidate, claim))
 
-    # Explicit operator work overrides automatic selection. Preserve existing packet routing.
+    # Explicit operator work overrides automatic selection. Dispatch the named seat
+    # directly; only an explicit bench restriction can hold a route.
     considered = set(dispatched)
     for origin, task in pending:
         task_id = task[0]
@@ -1009,28 +1054,19 @@ def monitor_issues(repo, mailbox, token, record):
         if not preflight_source(task, record):
             continue
         chair = task[1]
-        seat = chair.strip("[]")
-        if (seat in pilot_state.SEATS or chair == "[ANY]") and (registry_ready or chair not in LEGACY_CHAIRS):
-            reports = wake_comments
-            states, _ = pilot_state.availability(reports, reporters, datetime.datetime.now(datetime.timezone.utc))
-            selected_chair = available_dispatch_chair(
-                chair, states, reporters, benched_seats, code_task=is_code_task(task[2]),
+        selected_chair = direct_dispatch_chair(chair, benched_seats)
+        if selected_chair is None:
+            seat = chair.strip("[]")
+            record["held_specialist_routes"].append({
+                "task_id": task_id, "target_chair": chair,
+                "reason": f"{seat} is benched in current-state.md",
+            })
+            continue
+        if selected_chair != chair:
+            record.setdefault("chair_fallbacks", []).append(
+                {"task_id": task_id, "requested_chair": chair, "selected_chair": selected_chair}
             )
-            if selected_chair is None:
-                held = {"task_id": task_id, "target_chair": chair, "availability": states.get(seat, "unavailable")}
-                if seat.upper() in benched_seats:
-                    held["reason"] = f"{seat} is benched in current-state.md"
-                elif chair == "[ANY]":
-                    held["reason"] = "no available enrolled executor"
-                elif is_code_task(task[2]):
-                    held["reason"] = "no available enrolled code executor"
-                record["held_specialist_routes"].append(held)
-                continue
-            if selected_chair != chair:
-                record.setdefault("chair_fallbacks", []).append(
-                    {"task_id": task_id, "requested_chair": chair, "selected_chair": selected_chair}
-                )
-                task = (task[0], selected_chair, task[2], task[3])
+            task = (task[0], selected_chair, task[2], task[3])
         dispatch_task(outbox_url, token, origin, task, mailbox, record, mailbox_full=mailbox_full)
         record["loop_state"] = "DISPATCHED"
     # All task-specific dispatches and receipts live on their source issue thread.
@@ -1148,7 +1184,7 @@ def monitor_issues(repo, mailbox, token, record):
     # Outstanding receipts are recorded above. Discovery already excludes their dispatched backlog tasks.
     # Resume a previously persisted claim first. The workflow serializes Pulse jobs.
     backlog_dispatched = 0
-    for _, candidate, claim in sorted(candidates, key=lambda item: (item[0], item[1])):
+    for _, candidate, claim in sorted(candidates, key=lambda item: item[1][1]):
         _, number, chair, _ = candidate
         task_id = f"BACKLOG-{number}"
         if task_id in considered:
@@ -1179,48 +1215,22 @@ def monitor_issues(repo, mailbox, token, record):
                                    if comment["id"] == claim["id"]), {})
             if claimed_packet.get("target chair") in pilot_state.SEATS:
                 chair = claimed_packet["target chair"]
-        seat = chair.strip("[]")
-        if (seat in pilot_state.SEATS or chair == "[ANY]") and (registry_ready or chair not in LEGACY_CHAIRS):
-            reports = wake_comments
-            states, _ = pilot_state.availability(reports, reporters, datetime.datetime.now(datetime.timezone.utc))
-            run_id = os.getenv("GITHUB_RUN_ID", "")
-            if seat == "CODEX" and live_schedule and re.fullmatch(r"[1-9][0-9]{0,19}", run_id):
-                states[seat] = refresh_codex_availability(
-                    repo, wake_url, token, reporters[seat], run_id, record,
-                )
-                refreshed, _ = call_github_api(f"{issues_url}/{number}", token)
-                if (backlog_candidate(
-                        refreshed, owner_originated_bot_task(refreshed, owner_comments_by_id),
-                ) != candidate or refreshed.get("body") != current.get("body")):
-                    continue
-            objective_match = re.search(r"^\[OBJECTIVE\] (.*)$", str(current.get("body") or ""), re.MULTILINE)
-            selected_chair = available_dispatch_chair(
-                chair, states, reporters, benched_seats,
-                code_task=is_code_task(objective_match.group(1) if objective_match else ""),
+        selected_chair = direct_dispatch_chair(chair, benched_seats)
+        if selected_chair is None or (claim is not None and selected_chair != chair):
+            seat = chair.strip("[]")
+            held = {"task_id": task_id, "target_chair": chair,
+                    "reason": f"{seat} is benched in current-state.md" if seat.upper() in benched_seats
+                    else "no non-benched executor is configured for [ANY]"}
+            record["held_specialist_routes"].append(held)
+            if not backlog_dispatched:
+                record["loop_state"] = "WAITING_FOR_SPECIALIST"
+            continue
+        if selected_chair != chair:
+            record.setdefault("chair_fallbacks", []).append(
+                {"task_id": task_id, "requested_chair": chair, "selected_chair": selected_chair}
             )
-            if selected_chair is None or (claim is not None and selected_chair != chair):
-                held = {"task_id": task_id, "target_chair": chair, "availability": states.get(seat, "unavailable")}
-                if seat.upper() in benched_seats:
-                    held["reason"] = f"{seat} is benched in current-state.md"
-                elif chair == "[ANY]":
-                    held["reason"] = "no available enrolled executor"
-                elif is_code_task(objective_match.group(1) if objective_match else ""):
-                    held["reason"] = "no available enrolled code executor"
-                record["held_specialist_routes"].append(held)
-                if not backlog_dispatched:
-                    record["loop_state"] = "WAITING_FOR_SPECIALIST"
-                if (claim is None and live_schedule and record.get("pilot_attempt") is None
-                        and all(value == "unavailable" for value in states.values())):
-                    run_pilot_if_approved(task_id, number, seat, policy, policy_digest,
-                                          issues_url, wake_url, token, record)
-                # Skip an unworkable task and try the next candidate instead of stalling the queue.
-                continue
-            if selected_chair != chair:
-                record.setdefault("chair_fallbacks", []).append(
-                    {"task_id": task_id, "requested_chair": chair, "selected_chair": selected_chair}
-                )
-                chair = selected_chair
-                task = (task[0], chair, task[2], task[3])
+            chair = selected_chair
+            task = (task[0], chair, task[2], task[3])
                 task_states[task_id]["target_chair"] = chair
         claim_id = claim["id"] if claim else post_comment(f"{issues_url}/{number}/comments", token, (
             f"{CLAIM_HEADER}\nTask ID: {task_id}\nTarget Chair: {chair}\n"
