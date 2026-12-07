@@ -181,6 +181,7 @@ class DutyRunnerTests(unittest.TestCase):
             clock.datetime.fromisoformat = datetime.fromisoformat
             clock.datetime.now.return_value = at or datetime(2026, 11, 8, 14, 7, tzinfo=timezone.utc)
             result = runner.main()
+            # Keep the captured runner receipt visible when an integration test fails.
             self.assertEqual(result, expected_exit, f"stdout={stdout.getvalue()}\\nstderr={stderr.getvalue()}")
         record = json.loads(self.ledger.read_text().splitlines()[-1])
         self.assertEqual(json.loads(self.status.read_text())[-1], record)
