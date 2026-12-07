@@ -1124,15 +1124,19 @@ class DutyRunnerTests(unittest.TestCase):
                     {"name": "status: duplicate"}],
         )
         self.issues.append(wrapper)
+        reservation = comment(
+            56, f"{pilot_state.PILOT_RESERVATION}\\nTask ID: BACKLOG-43",
+            association="NONE", author="github-actions[bot]",
+        )
+        reservation["user"]["id"] = pilot_state.PULSE_ACTOR_ID
+        self.comments[141] = [reservation]
         with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}):
             record = self.run_pulse()
         self.assertEqual(record["backlog_claim"]["issue_number"], 43)
         self.assertEqual(record["dispatch_receipts"][0]["task_id"], "BACKLOG-43")
         self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CLAUDE]")
         self.assertIn("Target Chair: [CLAUDE]", self.comments[43][-1]["body"])
-        self.assertTrue(any(row["marker"] == "ICARUS_RUN" for row in record["monitor_only_events"]))
-        self.assertTrue(any(row["marker"] == "[ICARUS SUPERVISORY DIRECTIVE]"
-                            for row in record["monitor_only_events"]))
+        self.assertEqual(record["monitor_only_events"], [])
 
     def test_claude_backlog_task_is_admitted_as_scheduled_pickup_chair(self):
         candidate = runner.backlog_candidate({**issue(42, title="[T1] [REQUESTED] Claude code task",
