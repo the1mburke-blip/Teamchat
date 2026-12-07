@@ -268,6 +268,17 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertEqual(len(self.posts), count)
         self.assertEqual(sum(method == "PATCH" for method, _ in self.requests), 1)
 
+    def test_terminal_reissue_does_not_block_next_backlog_dispatch(self):
+        dispatch = self.start_backlog()
+        self.issues.append({**issue(11, title="[READY] Next independent task"), "state": "open"})
+        self.terminal_proof(9, dispatch, observed="b" * 64)
+
+        row = self.run_pulse()
+
+        self.assertEqual(row["terminal_receipts"][0]["status"], "WAITING_FOR_RECEIPT")
+        self.assertIn("BACKLOG-11", [entry["task_id"] for entry in row["dispatch_receipts"]])
+        self.assertEqual(row["task_states"]["BACKLOG-11"]["status"], "WAITING_FOR_RECEIPT")
+
     def test_terminal_verifier_cannot_be_the_executor(self):
         dispatch = self.start_backlog()
         self.terminal_proof(9, dispatch, worker_id=102)
