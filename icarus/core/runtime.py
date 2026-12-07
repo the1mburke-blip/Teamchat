@@ -1146,6 +1146,16 @@ def pulse_infer():
     return main(pulse_issue=reservation["issue"], self_task=reservation.get("mode") == "self")
 
 
+def pulse_infer_manual():
+    """Run the selected issue directly on manual dispatch, without reservation artifacts."""
+    global PULSE_DAY
+    issue = os.environ.get("ICARUS_TASK_ISSUE", "").strip()
+    if not issue.isdigit() or int(issue) <= 0:
+        raise RuntimeError("Manual Pulse inference requires a valid task_issue workflow input")
+    PULSE_DAY = NOW.date()
+    return main(pulse_issue=int(issue))
+
+
 def self_takeover_gate(number):
     ok = any(n == number and body.startswith("TAKEOVER RESULT:") for n, body in COMMENTS_POSTED)
     return ok, f"SELF_TAKEOVER #{number}: read-back 'TAKEOVER RESULT:' comment posted={ok}"
@@ -1439,5 +1449,7 @@ if __name__ == "__main__":
         pulse_reserve()
     elif sys.argv[1:] == ["--pulse-infer"]:
         sys.exit(pulse_infer())
+    elif sys.argv[1:] == ["--pulse-infer-manual"]:
+        sys.exit(pulse_infer_manual())
     else:
         sys.exit(main())
