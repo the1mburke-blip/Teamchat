@@ -57,3 +57,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-07 15:42 UTC** (): fix(workflow): allow pulse reasoning step to execute on workflow_dispatch
 - **2026-12-07 15:42 UTC** (): fix(workflow): preserve unrelated workflow content
 - **2026-12-07 15:56 UTC** (): fix(runtime): allow workflow_dispatch to pass pulse-reserve
+- **2026-12-07 16:04 UTC** (): fix(runtime): run manual pulse inference without reservation artifacts
