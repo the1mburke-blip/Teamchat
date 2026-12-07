@@ -1088,7 +1088,7 @@ def pulse_artifacts(path, name=None):
 
 
 def pulse_reservation_path():
-    if os.environ.get("GITHUB_EVENT_NAME") != "schedule" or os.environ.get("GITHUB_REF") != "refs/heads/main":
+    if os.environ.get("GITHUB_EVENT_NAME") not in ("schedule", "workflow_dispatch") or os.environ.get("GITHUB_REF") != "refs/heads/main":
         raise RuntimeError("Pulse inference is restricted to scheduled main wakes")
     if not GH_TOKEN or not REPO:
         raise RuntimeError("Pulse quota receipt read requires a GitHub token and repository")
