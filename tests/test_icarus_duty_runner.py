@@ -180,7 +180,8 @@ class DutyRunnerTests(unittest.TestCase):
             clock.timedelta = timedelta
             clock.datetime.fromisoformat = datetime.fromisoformat
             clock.datetime.now.return_value = at or datetime(2026, 11, 8, 14, 7, tzinfo=timezone.utc)
-            self.assertEqual(runner.main(), expected_exit)
+            result = runner.main()
+            self.assertEqual(result, expected_exit, f"stdout={stdout.getvalue()}\\nstderr={stderr.getvalue()}")
         record = json.loads(self.ledger.read_text().splitlines()[-1])
         self.assertEqual(json.loads(self.status.read_text())[-1], record)
         self.assertEqual(json.loads((stderr if expected_exit else stdout).getvalue()), record)
