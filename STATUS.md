@@ -81,3 +81,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-07 20:30 UTC** (): test(icarus): cover timeout release after source changes
 - **2026-12-07 20:30 UTC** (): test(icarus): correct source-change fixture newline
 - **2026-12-07 20:32 UTC** (): test(icarus): assert invalidated claim alone releases assignment
+- **2026-12-07 20:32 UTC** (): test(icarus): mutate pinned source in timeout regression
