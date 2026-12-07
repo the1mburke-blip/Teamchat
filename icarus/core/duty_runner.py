@@ -727,7 +727,7 @@ def inspect_directives(issue, comments, record):
     return pending
 
 
-def dispatch_task(outbox_url, token, origin, task, mailbox, record, mailbox_full=False):
+def dispatch_task(outbox_url, token, origin, task, mailbox, record, mailbox_full=False, reassigned_from=None):
     task_id, chair, scope, _ = task
     state = record["task_states"][task_id]
     issue_number = origin["issue_number"]
@@ -743,6 +743,10 @@ def dispatch_task(outbox_url, token, origin, task, mailbox, record, mailbox_full
     )
     if "source_blob" in state:
         body += f"\nSource File: {state['source_file']}\nSource Blob: {state['source_blob']}"
+    if reassigned_from:
+        body += (f"\nReissue Of: {reassigned_from['dispatch_comment_id']}"
+                 f"\nPrevious Chair: {reassigned_from['chair']}"
+                 "\nPrevious Chair Status: NON_RESPONSIVE\nAssignment Lock: RELEASED")
     if issue_number != mailbox:
         body += f"\nSource Issue: #{issue_number}"
         if origin["source_comment_id"] is not None:
@@ -831,11 +835,12 @@ def refresh_codex_availability(repo, wake_url, token, actor, run_id, record):
 def ensure_task_wake(repo, issue_number, packet, wake_url, wake_comments, issues_url, token):
     task_id = packet["task id"]
     marker = f"TASK_ID: {task_id}"
+    target = str(packet.get("target chair", "")).strip("[]")
     for comment in wake_comments:
         body = comment.get("body") or ""
-        if body.startswith(TEAMCHAT_WAKE_HEADER) and marker in body:
+        if (body.startswith(TEAMCHAT_WAKE_HEADER) and marker in body
+                and re.search(rf"^TARGET: {re.escape(target)}$", body, re.MULTILINE)):
             return comment["id"]
-    target = str(packet.get("target chair", "")).strip("[]")
     title = " ".join(str(packet.get("directive", task_id)).split())[:120]
     url = f"https://github.com/{repo}/issues/{issue_number}"
     body = (
@@ -951,6 +956,155 @@ def migrate_legacy_backlog_dispatches(repo, issues_url, mailbox, legacy_dispatch
             source_blob=source_blob, source_preflight=source_status,
         )
     return migrated
+
+
+
+RECEIPT_TTL_HOURS = 6
+
+
+def receipt_ttl():
+    """Read the per-task WAITING_FOR_RECEIPT expiry threshold."""
+    raw = os.getenv("ICARUS_DUTY_RECEIPT_TTL_HOURS", str(RECEIPT_TTL_HOURS))
+    try:
+        hours = float(raw)
+    except (TypeError, ValueError) as error:
+        raise ValueError("ICARUS_DUTY_RECEIPT_TTL_HOURS must be a positive number") from error
+    if not 0 < hours <= 720:
+        raise ValueError("ICARUS_DUTY_RECEIPT_TTL_HOURS must be > 0 and <= 720")
+    return datetime.timedelta(hours=hours)
+
+
+def reissue_timed_out_backlog(repo, issues_url, outbox_url, mailbox, issue_number,
+                              comments, dispatches, token, record, wake_url,
+                              wake_comments, reporters, benched_seats, now=None):
+    """Expire an unreceipted chair assignment and issue a fresh task packet to another chair."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    ttl = receipt_ttl()
+    latest = {}
+    for dispatch, packet in sorted(dispatches, key=lambda item: item[0]["id"]):
+        task_id = packet.get("task id", "")
+        if task_id == f"BACKLOG-{issue_number}":
+            latest[task_id] = (dispatch, packet)
+
+    for task_id, (dispatch, packet) in latest.items():
+        state = record["task_states"].get(task_id, {})
+        if state.get("status") != "WAITING_FOR_RECEIPT":
+            continue
+        created_at = dispatch.get("created_at")
+        if not created_at:
+            continue
+        dispatched_at = _utc(created_at)
+        if now - dispatched_at < ttl:
+            continue
+
+        activity = [
+            row for row in comments
+            if row.get("id", 0) > dispatch["id"]
+            and (row.get("user") or {}).get("login") != "github-actions[bot]"
+            and WORKER_ACTIVITY.search(row.get("body") or "")
+            and row.get("created_at")
+        ]
+        if activity:
+            latest_activity = max(_utc(row["created_at"]) for row in activity)
+            if now - latest_activity < ttl:
+                record.setdefault("overdue_active_tasks", []).append({
+                    "task_id": task_id, "dispatch_comment_id": dispatch["id"],
+                    "last_worker_activity": latest_activity.isoformat(),
+                })
+                continue
+
+        current, _ = call_github_api(f"{issues_url}/{issue_number}", token)
+        if current.get("state") != "open" or not reissue_source_matches(packet, current):
+            record.setdefault("timeout_reissue_blocked", []).append({
+                "task_id": task_id, "dispatch_comment_id": dispatch["id"],
+                "blocker": "SOURCE_CHANGED_OR_ISSUE_NOT_OPEN",
+            })
+            continue
+
+        previous_chair = packet.get("target chair", "")
+        used_chairs = {
+            prior.get("target chair", "")
+            for _, prior in dispatches if prior.get("task id") == task_id
+        }
+        states, _ = pilot_state.availability(wake_comments, reporters, now)
+        candidates = (*CHAIR_FALLBACK_ORDER, *SCHEDULED_PICKUP_CHAIRS)
+        next_chair = next((
+            chair for chair in candidates
+            if chair not in used_chairs
+            and chair.strip("[]").upper() not in benched_seats
+            and states.get(chair.strip("[]"), "unknown") != "unavailable"
+        ), None)
+
+        release_marker = (
+            f"[ICARUS ASSIGNMENT RELEASED]\nTask ID: {task_id}\n"
+            f"Previous Chair: {previous_chair}\nDispatch Comment ID: {dispatch['id']}\n"
+            "Previous Chair Status: NON_RESPONSIVE\nReason: RECEIPT_TTL_EXPIRED"
+        )
+        release_comment = next((
+            row for row in comments
+            if (row.get("body") or "").startswith("[ICARUS ASSIGNMENT RELEASED]")
+            and f"Dispatch Comment ID: {dispatch['id']}" in (row.get("body") or "")
+        ), None)
+        if release_comment is None:
+            release_id = post_and_read_comment(
+                issues_url, f"{issues_url}/{issue_number}/comments", token, release_marker,
+            )
+            comments.append({"id": release_id, "body": release_marker,
+                             "user": {"login": "github-actions[bot]"}})
+        else:
+            release_id = release_comment["id"]
+
+        nonresponsive = {
+            "task_id": task_id, "issue_number": issue_number,
+            "chair": previous_chair, "status": "NON_RESPONSIVE",
+            "dispatch_comment_id": dispatch["id"],
+            "timeout_hours": ttl.total_seconds() / 3600,
+            "assignment_release_comment_id": release_id,
+        }
+        record.setdefault("non_responsive_chairs", []).append(nonresponsive)
+        record.setdefault("assignment_releases", []).append({
+            "task_id": task_id, "issue_number": issue_number,
+            "previous_chair": previous_chair, "dispatch_comment_id": dispatch["id"],
+            "release_comment_id": release_id,
+        })
+
+        if next_chair is None:
+            state.update(status="READY_FOR_REISSUE", assignment_released=True)
+            record.setdefault("timeout_reissue_blocked", []).append({
+                "task_id": task_id, "dispatch_comment_id": dispatch["id"],
+                "blocker": "NO_ELIGIBLE_ALTERNATE_CHAIR",
+            })
+            continue
+
+        claim_body = (
+            f"{CLAIM_HEADER}\nTask ID: {task_id}\nTarget Chair: {next_chair}\n"
+            f"Reassigned From: {previous_chair}\nPrevious Dispatch Comment ID: {dispatch['id']}\n"
+            "Budget: €0.00 | Repair Leash: 1 attempt"
+        )
+        claim_id = post_and_read_comment(
+            issues_url, f"{issues_url}/{issue_number}/comments", token, claim_body,
+        )
+        state.update(status="CLAIMED", target_chair=next_chair,
+                     previous_chair=previous_chair, previous_dispatch_comment_id=dispatch["id"],
+                     assignment_released=True, assignment_release_comment_id=release_id)
+        task = (task_id, next_chair, packet.get("directive", ""), [packet.get("source file", "")])
+        dispatch_task(
+            outbox_url, token, {"issue_number": issue_number, "source_comment_id": claim_id},
+            task, mailbox, record,
+            reassigned_from={"dispatch_comment_id": dispatch["id"], "chair": previous_chair},
+        )
+        new_packet = {"task id": task_id, "target chair": next_chair,
+                      "directive": packet.get("directive", "")}
+        state["wake_comment_id"] = ensure_task_wake(
+            repo, issue_number, new_packet, wake_url, wake_comments, issues_url, token,
+        )
+        record.setdefault("timeout_reissues", []).append({
+            "task_id": task_id, "issue_number": issue_number,
+            "previous_chair": previous_chair, "new_chair": next_chair,
+            "previous_dispatch_comment_id": dispatch["id"],
+            "new_dispatch_comment_id": state["dispatch_comment_id"],
+            "claim_comment_id": claim_id, "wake_comment_id": state["wake_comment_id"],
+        })
 
 
 def monitor_issues(repo, mailbox, token, record):
@@ -1143,6 +1297,11 @@ def monitor_issues(repo, mailbox, token, record):
             adjudicate_backlog(
                 issues_url, mailbox, local_comments, local_dispatches, token, record,
                 outbox_issue=number,
+            )
+            reissue_timed_out_backlog(
+                repo, issues_url, outbox_url, mailbox, number, local_comments,
+                local_dispatches, token, record, wake_url, wake_comments,
+                reporters, benched_seats,
             )
     # Legacy dispatches remain adjudicable only when they have not been migrated.
     legacy_remaining = [entry for entry in bot_dispatches if entry[1]["task id"] not in migrated_task_ids]
@@ -1434,6 +1593,11 @@ def main():
         "claim_review_error": None,
         "self_task": None,
         "self_task_error": None,
+        "non_responsive_chairs": [],
+        "assignment_releases": [],
+        "timeout_reissues": [],
+        "timeout_reissue_blocked": [],
+        "overdue_active_tasks": [],
     }
     # GitHub drops and delays many scheduled slots, so every scheduled run,
     # heartbeat included, does intake. Only a run whose trigger cron is unknown
