@@ -282,7 +282,7 @@ jobs:
               p = pathlib.Path(name)
               return p.read_text(errors="replace") if p.exists() else ""
           log = read("harness.log")
-          match = re.search(r"HARNESS (PASS|FAIL): exit code (-?\\d+)", log)
+          match = re.search(r"HARNESS (PASS|FAIL): exit code (-?\d+)", log)
           summary = re.findall(r"=+ (.*(?:passed|failed|error).*) =+", log)
           record = {
               "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -299,7 +299,7 @@ jobs:
               "build_log_tail": read("build.log").splitlines()[-40:],
               "harness_log_tail": log.splitlines()[-80:],
           }
-          pathlib.Path("RUN_LOG.jsonl").write_text(json.dumps(record) + "\\n")
+          pathlib.Path("RUN_LOG.jsonl").write_text(json.dumps(record) + "\n")
           print(json.dumps({key: record[key] for key in
               ("build_outcome", "harness_outcome", "harness_exit_code", "pytest_summary")}))
           PY
