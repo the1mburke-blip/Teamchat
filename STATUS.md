@@ -72,3 +72,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-07 18:02 UTC** (): docs(runtime): align enforcement config with autonomous writes
 - **2026-12-07 18:05 UTC** (): fix(workflow): remove legacy ICARUS_RUN event gate
 - **2026-12-07 18:07 UTC** (): test(runtime): align pulse tests with autonomous execution and retries
+- **2026-12-07 19:51 UTC** (): test(icarus): use real timedelta parsing in duty clock fixture
