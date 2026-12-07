@@ -292,7 +292,7 @@ class DutyRunnerTests(unittest.TestCase):
         )
         codex_report.update(
             user={"id": policy["seat_reporters"]["CODEX"], "login": "codex[bot]"},
-            created_at="2026-11-08T20:00:00Z", updated_at="2026-11-08T20:00:00Z",
+            created_at="2026-11-08T21:05:00Z", updated_at="2026-11-08T21:05:00Z",
         )
         self.comments.setdefault(8, []).append(codex_report)
 
