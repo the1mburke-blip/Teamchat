@@ -1033,10 +1033,7 @@ def monitor_issues(repo, mailbox, token, record):
                 and (candidate := backlog_candidate(
                     issue, owner_originated_bot_task(issue, owner_comments_by_id)))):
             task_id = f"BACKLOG-{number}"
-            if (task_id not in dispatched and number not in dispatched_sources
-                    and (candidate[2] in LEGACY_CHAIRS or candidate[2] == "[ANY]"
-                         or candidate[2] in SCHEDULED_PICKUP_CHAIRS
-                         or candidate[2].strip("[]") in reporters)):
+            if task_id not in dispatched and number not in dispatched_sources:
                 claim = next((comment for comment, packet in comment_packets(comments, CLAIM_HEADER, bot_only=True)
                               if packet["task id"] == task_id
                               and (packet.get("target chair") == candidate[2] or candidate[2] == "[ANY]")), None)
