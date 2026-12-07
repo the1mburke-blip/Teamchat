@@ -337,6 +337,34 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertFalse(pilot_state.assignment_is_active([old_claim], "BACKLOG-9", dispatch))
         self.assertEqual(row["task_states"]["BACKLOG-9"]["target_chair"], "[CODEX]")
 
+    def test_release_records_invalidate_non_backlog_task_ids(self):
+        task_id = "TEAMCHAT-TRIAGE-42"
+        dispatch_id = 731
+        invalidated_claim = comment(
+            901,
+            f"{pilot_state.CLAIM_INVALIDATED}\\nTask ID: {task_id}\\n"
+            f"Dispatch Comment ID: {dispatch_id}\\nPrevious Chair: [CODEX]\\n"
+            "Reason: RECEIPT_TTL_EXPIRED",
+            association="NONE", author="github-actions[bot]",
+        )
+        invalidated_claim["user"]["id"] = pilot_state.PULSE_ACTOR_ID
+        release_marker = comment(
+            902,
+            f"{pilot_state.ASSIGNMENT_RELEASED}\\nTask ID: {task_id}\\n"
+            f"Dispatch Comment ID: {dispatch_id}\\nPrevious Chair: [CODEX]\\n"
+            "Previous Chair Status: NON_RESPONSIVE\\nReason: RECEIPT_TTL_EXPIRED",
+            association="NONE", author="github-actions[bot]",
+        )
+        release_marker["user"]["id"] = pilot_state.PULSE_ACTOR_ID
+
+        self.assertIn((task_id, str(dispatch_id)),
+                      pilot_state.released_dispatches([invalidated_claim]))
+        self.assertIn((task_id, str(dispatch_id)),
+                      pilot_state.released_dispatches([release_marker]))
+        self.assertFalse(pilot_state.assignment_is_active(
+            [invalidated_claim], task_id, dispatch_id,
+        ))
+
     def test_timeout_releases_claim_and_wake_even_when_source_changed(self):
         dispatch = self.start_backlog()
         source = self.repo / "harness-runner.py"
