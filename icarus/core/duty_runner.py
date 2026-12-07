@@ -1415,6 +1415,10 @@ def monitor_issues(repo, mailbox, token, record):
         if record["terminal_receipts"]:
             record["loop_state"] = "ADJUDICATED"
 
+    # Explicit operator directives take priority over automatic backlog pickup.
+    if pending and record["dispatch_receipts"]:
+        return
+
     # Outstanding receipts are recorded above. Discovery already excludes their dispatched backlog tasks.
     # Resume a previously persisted claim first. The workflow serializes Pulse jobs.
     backlog_dispatched = 0

@@ -72,6 +72,7 @@ class DutyRunnerTests(unittest.TestCase):
 
     def setUp(self):
         self.issues = [issue(6)]
+        self.current_at = datetime(2026, 11, 8, 14, 7, tzinfo=timezone.utc)
         self.comments = {}
         self.requests = []
         self.posts = []
@@ -154,7 +155,7 @@ class DutyRunnerTests(unittest.TestCase):
             )
             receipt["user"]["id"] = pilot_state.PULSE_ACTOR_ID
             receipt["issue_url"] = f"https://api.github.com{path.removesuffix('/comments')}"
-            receipt["created_at"] = "2026-11-08T14:07:00Z"
+            receipt["created_at"] = self.current_at.isoformat().replace("+00:00", "Z")
             receipt["updated_at"] = receipt["created_at"]
             rows.append(receipt)
             if number != 8:
@@ -170,6 +171,7 @@ class DutyRunnerTests(unittest.TestCase):
         return rows[(page - 1) * size:page * size], link
 
     def run_pulse(self, expected_exit=0, *, at=None):
+        self.current_at = at or datetime(2026, 11, 8, 14, 7, tzinfo=timezone.utc)
         stdout, stderr = io.StringIO(), io.StringIO()
         with (
             patch.object(runner, "datetime") as clock,
