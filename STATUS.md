@@ -54,3 +54,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-06 20:37 UTC** (): retire Codex wake job without deleting workflow history
 - **2026-12-06 20:37 UTC** (): disable Icarus runtime jobs while retaining workflow history and CI
 - **2026-12-07 12:51 UTC** (): reactivate Icarus operational workflow
+- **2026-12-07 15:42 UTC** (): fix(workflow): allow pulse reasoning step to execute on workflow_dispatch
