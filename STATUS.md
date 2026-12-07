@@ -61,3 +61,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-07 16:05 UTC** (): fix(runtime): use duty runner selection for manual pulse
 - **2026-12-07 16:16 UTC** (): Pass explicit issue into manual Pulse inference
 - **2026-12-07 16:58 UTC** (): fix(triage): bypass intake filters and enable direct task delegation
+- **2026-12-07 17:00 UTC** (): fix(triage): remove residual executor registry gate
