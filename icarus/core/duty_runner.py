@@ -477,7 +477,6 @@ def update_and_read_comment(issues_url, comment, token, body, expected_issue_url
             or updated.get("issue_url") != expected_issue_url
             or (updated.get("user") or {}).get("login") != "github-actions[bot]"):
         raise RuntimeError(f"Comment {comment_id} invalidation failed readback")
-    comment.clear()
     comment.update(updated)
     return comment_id
 
