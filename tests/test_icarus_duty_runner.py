@@ -335,7 +335,7 @@ class DutyRunnerTests(unittest.TestCase):
 
     def test_timeout_releases_claim_and_wake_even_when_source_changed(self):
         dispatch = self.start_backlog()
-        self.issues[-1]["body"] += "\\nScope changed after dispatch."
+        self.issues[-1]["body"] += "\nScope changed after dispatch."
         expired_at = datetime(2026, 11, 8, 21, 7, tzinfo=timezone.utc)
 
         row = self.run_pulse(at=expired_at)
