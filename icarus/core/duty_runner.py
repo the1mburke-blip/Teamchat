@@ -1307,11 +1307,11 @@ def monitor_issues(repo, mailbox, token, record):
                 issues_url, mailbox, local_comments, local_dispatches, token, record,
                 outbox_issue=number,
             )
-            reissue_timed_out_tasks(
-                repo, issues_url, outbox_url, mailbox, number, local_comments,
-                local_dispatches, token, record, wake_url, wake_comments,
-                reporters, benched_seats,
-            )
+        reissue_timed_out_tasks(
+            repo, issues_url, outbox_url, mailbox, number, local_comments,
+            local_dispatches, token, record, wake_url, wake_comments,
+            reporters, benched_seats,
+        )
     # Legacy dispatches remain adjudicable only when they have not been migrated.
     legacy_remaining = [entry for entry in bot_dispatches if entry[1]["task id"] not in migrated_task_ids]
     for receipt in record["adjudication_receipts"]:
