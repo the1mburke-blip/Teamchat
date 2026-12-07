@@ -22,6 +22,9 @@ POLICY_PATH = Path(__file__).resolve().parents[1] / "runtime" / "live-pilot.json
 MAX_REPORT_AGE = datetime.timedelta(minutes=15)
 APPROVAL_AGE = datetime.timedelta(days=1)
 PROOF_PATH = "icarus-pilot-proof.bin"
+ASSIGNMENT_RELEASED = "[ICARUS ASSIGNMENT RELEASED]"
+CLAIM_INVALIDATED = "[ICARUS CLAIM INVALIDATED]"
+TEAMCHAT_WAKE_REVOKED = "[TEAMCHAT_WAKE REVOKED]"
 
 
 def actor_id(comment):
@@ -96,6 +99,29 @@ def availability(comments, reporters, now):
             states[seat] = packet["Availability"]
             expiries[seat] = timestamp + MAX_REPORT_AGE
     return states, expiries
+
+
+def released_dispatches(comments):
+    """Return dispatches whose chair assignment was authoritatively released by Pulse."""
+    released = set()
+    for comment in comments:
+        if actor_id(comment) != PULSE_ACTOR_ID:
+            continue
+        packet = fields(comment, ASSIGNMENT_RELEASED)
+        task_id = packet.get("Task ID", "")
+        dispatch_id = packet.get("Dispatch Comment ID", "")
+        if (re.fullmatch(r"BACKLOG-[1-9][0-9]*", task_id)
+                and dispatch_id.isascii() and dispatch_id.isdecimal()
+                and int(dispatch_id) > 0
+                and packet.get("Previous Chair", "").startswith("[")
+                and packet.get("Previous Chair Status") == "NON_RESPONSIVE"
+                and packet.get("Reason") == "RECEIPT_TTL_EXPIRED"):
+            released.add((task_id, dispatch_id))
+    return released
+
+
+def assignment_is_active(comments, task_id, dispatch_comment_id):
+    return (task_id, str(dispatch_comment_id)) not in released_dispatches(comments)
 
 
 def reserved(comments, task_id):

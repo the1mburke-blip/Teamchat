@@ -465,6 +465,67 @@ def post_and_read_comment(issues_url, outbox_url, token, body):
     return comment_id
 
 
+def update_and_read_comment(issues_url, comment, token, body, expected_issue_url):
+    """Invalidate a live GitHub comment and verify the persisted replacement body."""
+    comment_id = comment.get("id")
+    if type(comment_id) is not int or comment_id <= 0:
+        raise ValueError("Cannot invalidate a comment without its numeric ID")
+    url = f"{issues_url}/comments/{comment_id}"
+    call_github_api(url, token, "PATCH", {"body": body})
+    updated, _ = call_github_api(url, token)
+    if (updated.get("id") != comment_id or updated.get("body") != body
+            or updated.get("issue_url") != expected_issue_url
+            or (updated.get("user") or {}).get("login") != "github-actions[bot]"):
+        raise RuntimeError(f"Comment {comment_id} invalidation failed readback")
+    comment.clear()
+    comment.update(updated)
+    return comment_id
+
+
+def invalidate_assignment_lock(issues_url, issue_number, comments, wake_comments,
+                               task_id, dispatch, packet, token):
+    """Revoke the old claim and wake before recording the durable release marker."""
+    previous_chair = packet.get("target chair", "")
+    source = re.fullmatch(r"#([1-9][0-9]*) \(comment ([1-9][0-9]*)\)",
+                          packet.get("source issue", ""))
+    if not source or int(source[1]) != issue_number:
+        raise RuntimeError(f"{task_id}: dispatch has no verifiable source claim reference")
+    claim_id = int(source[2])
+    claim = next((row for row in comments if row.get("id") == claim_id), None)
+    if claim is None:
+        raise RuntimeError(f"{task_id}: previous chair claim {claim_id} is missing")
+    claim_body = claim.get("body") or ""
+    if not claim_body.startswith(pilot_state.CLAIM_INVALIDATED):
+        claim_packets = list(comment_packets([claim], CLAIM_HEADER, bot_only=True))
+        if (len(claim_packets) != 1 or claim_packets[0][1].get("task id") != task_id
+                or claim_packets[0][1].get("target chair") != previous_chair):
+            raise RuntimeError(f"{task_id}: previous chair claim failed identity check")
+        invalidated = (
+            f"{pilot_state.CLAIM_INVALIDATED}\nTask ID: {task_id}\n"
+            f"Dispatch Comment ID: {dispatch['id']}\nPrevious Chair: {previous_chair}\n"
+            "Reason: RECEIPT_TTL_EXPIRED\nOriginal Claim:\n" + claim_body
+        )
+        update_and_read_comment(issues_url, claim, token, invalidated,
+                                f"{issues_url}/{issue_number}")
+    elif (f"Task ID: {task_id}" not in claim_body
+          or f"Dispatch Comment ID: {dispatch['id']}" not in claim_body):
+        raise RuntimeError(f"{task_id}: existing claim invalidation belongs to another dispatch")
+
+    task_marker = f"TASK_ID: {task_id}"
+    target_marker = re.compile(rf"^TARGET: {re.escape(previous_chair.strip('[]'))}$", re.MULTILINE)
+    for wake in wake_comments:
+        wake_body = wake.get("body") or ""
+        if (wake_body.startswith(TEAMCHAT_WAKE_HEADER) and task_marker in wake_body
+                and target_marker.search(wake_body)):
+            revoked = (
+                f"{pilot_state.TEAMCHAT_WAKE_REVOKED}\nTask ID: {task_id}\n"
+                f"Previous Chair: {previous_chair}\nReason: RECEIPT_TTL_EXPIRED\n"
+                "Original Wake:\n" + wake_body
+            )
+            update_and_read_comment(issues_url, wake, token, revoked,
+                                    f"{issues_url}/{WAKE_ISSUE}")
+
+
 def adjudicate_backlog(issues_url, mailbox, comments, dispatches, token, record, outbox_issue=None):
     """Consume separate automated execution and verification receipts.
 
@@ -483,10 +544,12 @@ def adjudicate_backlog(issues_url, mailbox, comments, dispatches, token, record,
         raise ValueError("Invalid ICARUS_DUTY_VERIFIER_USER_ID")
 
     active = {}
+    released = pilot_state.released_dispatches(comments)
     for dispatch, packet in sorted(dispatches, key=lambda entry: entry[0]["id"]):
         task_id = packet["task id"]
         match = re.fullmatch(r"BACKLOG-([1-9][0-9]{0,9})", task_id)
-        if (match and int(match[1]) != mailbox and packet.get("target chair") in CHAIRS
+        if ((task_id, str(dispatch["id"])) not in released
+                and match and int(match[1]) != mailbox and packet.get("target chair") in CHAIRS
                 and packet.get("directive") and packet.get("source file")
                 and re.fullmatch(r"[0-9a-f]{40}", packet.get("source blob", ""))
                 and re.fullmatch(rf"#{match[1]} \(comment [1-9][0-9]{{0,19}}\)",
@@ -524,6 +587,7 @@ def adjudicate_backlog(issues_url, mailbox, comments, dispatches, token, record,
         claim, _ = call_github_api(f"{issues_url}/comments/{claim_id}", token)
         claim_body = next(comment_packets([claim], CLAIM_HEADER, bot_only=True), (None, {}))[1]
         if (claim_id >= dispatch_id or claim.get("id") != claim_id or claim.get("issue_url") != source_url
+                or (claim.get("body") or "").startswith(pilot_state.CLAIM_INVALIDATED)
                 or claim_body.get("task id") != task_id
                 or claim_body.get("target chair") != packet["target chair"]):
             continue
@@ -988,34 +1052,37 @@ def reissue_timed_out_tasks(repo, issues_url, outbox_url, mailbox, issue_number,
                 and packet.get("source file") and packet.get("source blob")):
             latest[task_id] = (dispatch, packet)
 
+    released = pilot_state.released_dispatches(comments)
     for task_id, (dispatch, packet) in latest.items():
         state = record["task_states"].get(task_id, {})
-        if (state.get("status") != "WAITING_FOR_RECEIPT"
+        dispatch_released = (task_id, str(dispatch["id"])) in released
+        if (state.get("status") not in {"WAITING_FOR_RECEIPT", "READY_FOR_REISSUE"}
                 or state.get("dispatch_comment_id") != dispatch["id"]):
             # Receipt adjudication may have just emitted a newer retry dispatch.
             continue
-        created_at = dispatch.get("created_at")
-        if not created_at:
-            continue
-        dispatched_at = _utc(created_at)
-        if now - dispatched_at < ttl:
-            continue
-
-        activity = [
-            row for row in comments
-            if row.get("id", 0) > dispatch["id"]
-            and (row.get("user") or {}).get("login") != "github-actions[bot]"
-            and WORKER_ACTIVITY.search(row.get("body") or "")
-            and row.get("created_at")
-        ]
-        if activity:
-            latest_activity = max(_utc(row["created_at"]) for row in activity)
-            if now - latest_activity < ttl:
-                record.setdefault("overdue_active_tasks", []).append({
-                    "task_id": task_id, "dispatch_comment_id": dispatch["id"],
-                    "last_worker_activity": latest_activity.isoformat(),
-                })
+        if not dispatch_released:
+            created_at = dispatch.get("created_at")
+            if not created_at:
                 continue
+            dispatched_at = _utc(created_at)
+            if now - dispatched_at < ttl:
+                continue
+
+            activity = [
+                row for row in comments
+                if row.get("id", 0) > dispatch["id"]
+                and (row.get("user") or {}).get("login") != "github-actions[bot]"
+                and WORKER_ACTIVITY.search(row.get("body") or "")
+                and row.get("created_at")
+            ]
+            if activity:
+                latest_activity = max(_utc(row["created_at"]) for row in activity)
+                if now - latest_activity < ttl:
+                    record.setdefault("overdue_active_tasks", []).append({
+                        "task_id": task_id, "dispatch_comment_id": dispatch["id"],
+                        "last_worker_activity": latest_activity.isoformat(),
+                    })
+                    continue
 
         current, _ = call_github_api(f"{issues_url}/{issue_number}", token)
         if current.get("state") != "open" or not reissue_source_matches(packet, current):
@@ -1044,8 +1111,11 @@ def reissue_timed_out_tasks(repo, issues_url, outbox_url, mailbox, issue_number,
         if next_chair is None:
             next_chair = next((chair for chair in SCHEDULED_PICKUP_CHAIRS if eligible(chair)), None)
 
+        invalidate_assignment_lock(
+            issues_url, issue_number, comments, wake_comments, task_id, dispatch, packet, token,
+        )
         release_marker = (
-            f"[ICARUS ASSIGNMENT RELEASED]\nTask ID: {task_id}\n"
+            f"{pilot_state.ASSIGNMENT_RELEASED}\nTask ID: {task_id}\n"
             f"Previous Chair: {previous_chair}\nDispatch Comment ID: {dispatch['id']}\n"
             "Previous Chair Status: NON_RESPONSIVE\nReason: RECEIPT_TTL_EXPIRED"
         )
@@ -1059,7 +1129,7 @@ def reissue_timed_out_tasks(repo, issues_url, outbox_url, mailbox, issue_number,
                 issues_url, f"{issues_url}/{issue_number}/comments", token, release_marker,
             )
             comments.append({"id": release_id, "body": release_marker,
-                             "user": {"login": "github-actions[bot]"}})
+                             "user": {"id": pilot_state.PULSE_ACTOR_ID, "login": "github-actions[bot]"}})
         else:
             release_id = release_comment["id"]
 
@@ -1262,11 +1332,14 @@ def monitor_issues(repo, mailbox, token, record):
             for header in (ADJUDICATION_HEADER, TERMINAL_CLOSED_HEADER)
             for _, packet in comment_packets(local_comments, header, bot_only=True)
         }
+        released_local = pilot_state.released_dispatches(local_comments)
         for dispatch, packet in local_dispatches:
             task_id = packet["task id"]
             task_state = task_states.setdefault(task_id, {})
+            released_dispatch = (task_id, str(dispatch["id"])) in released_local
             task_state.update(
-                status="ADJUDICATED" if task_id in finished else "WAITING_FOR_RECEIPT",
+                status=("ADJUDICATED" if task_id in finished else
+                        "READY_FOR_REISSUE" if released_dispatch else "WAITING_FOR_RECEIPT"),
                 dispatch_comment_id=dispatch["id"], target_chair=packet.get("target chair"),
                 outbox_issue_number=number,
             )

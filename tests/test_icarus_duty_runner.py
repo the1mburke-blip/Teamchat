@@ -124,7 +124,11 @@ class DutyRunnerTests(unittest.TestCase):
             rows = [row for row in self.issues if row.get("state") != "closed"]
         elif path.startswith("/repos/example/Teamchat/issues/comments/"):
             comment_id = int(path.rsplit("/", 1)[-1])
-            return next(row for rows in self.comments.values() for row in rows if row["id"] == comment_id), ""
+            row = next(row for rows in self.comments.values() for row in rows if row["id"] == comment_id)
+            if method == "PATCH":
+                row.update(payload)
+                row["updated_at"] = "2026-11-08T21:07:00Z"
+            return row, ""
         elif not path.endswith("/comments"):
             row = next(row for row in self.issues if row["number"] == int(path.split("/")[-1]))
             if method == "PATCH":
@@ -314,7 +318,44 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertIn("Reissue Of: " + str(dispatch), new_dispatch["body"])
         self.assertIn("BACKLOG-11", [entry["task_id"] for entry in row["dispatch_receipts"]])
         self.assertTrue(any("TARGET: CODEX" in body for body in self.wake_posts))
+        old_dispatch_row = next(c for c in self.comments[9] if c["id"] == dispatch)
+        old_packet = next(packet for _, packet in runner.comment_packets(
+            [old_dispatch_row], runner.DISPATCH_HEADER, bot_only=True))
+        old_claim_id = int(old_packet["source issue"].split("comment ")[1][:-1])
+        old_claim = next(c for c in self.comments[9] if c["id"] == old_claim_id)
+        self.assertTrue(old_claim["body"].startswith(pilot_state.CLAIM_INVALIDATED))
+        self.assertTrue(any(c["body"].startswith(pilot_state.TEAMCHAT_WAKE_REVOKED)
+                            and "TASK_ID: BACKLOG-9" in c["body"] for c in self.comments[8]))
+        self.assertIn(("BACKLOG-9", str(dispatch)), pilot_state.released_dispatches(self.comments[9]))
         self.assertEqual(row["task_states"]["BACKLOG-9"]["target_chair"], "[CODEX]")
+
+    def test_timed_out_dispatch_rejects_late_receipt_after_claim_invalidation(self):
+        dispatch = self.start_backlog()
+        expired_at = datetime(2026, 11, 8, 21, 7, tzinfo=timezone.utc)
+        policy, _ = pilot_state.load_policy()
+        codex_report = comment(
+            20000, f"{pilot_state.SEAT_REPORT}\\nSeat: CODEX\\nAvailability: available",
+            association="NONE", author="codex[bot]",
+        )
+        codex_report.update(
+            user={"id": policy["seat_reporters"]["CODEX"], "login": "codex[bot]"},
+            created_at="2026-11-08T21:05:00Z", updated_at="2026-11-08T21:05:00Z",
+        )
+        self.comments.setdefault(8, []).append(codex_report)
+        self.run_pulse(at=expired_at)
+        old_dispatch = next(c for c in self.comments[9] if c["id"] == dispatch)
+        old_packet = next(packet for _, packet in runner.comment_packets(
+            [old_dispatch], runner.DISPATCH_HEADER, bot_only=True))
+        self.terminal_proof(9, dispatch)
+        row = self.run_pulse(at=expired_at)
+        runner.adjudicate_backlog(
+            "https://api.github.com/repos/example/Teamchat/issues", 6,
+            self.comments[9], [(old_dispatch, old_packet)], "test-token", row, outbox_issue=9,
+        )
+        self.assertFalse(row["terminal_receipts"])
+        claim_id = int(old_packet["source issue"].split("comment ")[1][:-1])
+        old_claim = next(c for c in self.comments[9] if c["id"] == claim_id)
+        self.assertTrue(old_claim["body"].startswith(pilot_state.CLAIM_INVALIDATED))
 
     def test_terminal_verifier_cannot_be_the_executor(self):
         dispatch = self.start_backlog()
