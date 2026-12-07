@@ -1083,14 +1083,6 @@ def reissue_timed_out_tasks(repo, issues_url, outbox_url, mailbox, issue_number,
                     })
                     continue
 
-        current, _ = call_github_api(f"{issues_url}/{issue_number}", token)
-        if current.get("state") != "open" or not reissue_source_matches(packet, current):
-            record.setdefault("timeout_reissue_blocked", []).append({
-                "task_id": task_id, "dispatch_comment_id": dispatch["id"],
-                "blocker": "SOURCE_CHANGED_OR_ISSUE_NOT_OPEN",
-            })
-            continue
-
         previous_chair = packet.get("target chair", "")
         used_chairs = {
             prior.get("target chair", "")
@@ -1131,6 +1123,19 @@ def reissue_timed_out_tasks(repo, issues_url, outbox_url, mailbox, issue_number,
                              "user": {"id": pilot_state.PULSE_ACTOR_ID, "login": "github-actions[bot]"}})
         else:
             release_id = release_comment["id"]
+
+        # Expiry revokes the old assignment even if its source issue has since
+        # changed or closed. Source validity gates reassignment, never lock release.
+        current, _ = call_github_api(f"{issues_url}/{issue_number}", token)
+        if current.get("state") != "open" or not reissue_source_matches(packet, current):
+            state.update(status="BLOCKED", assignment_released=True,
+                         assignment_release_comment_id=release_id)
+            record.setdefault("timeout_reissue_blocked", []).append({
+                "task_id": task_id, "dispatch_comment_id": dispatch["id"],
+                "blocker": "SOURCE_CHANGED_OR_ISSUE_NOT_OPEN",
+                "assignment_release_comment_id": release_id,
+            })
+            continue
 
         nonresponsive = {
             "task_id": task_id, "issue_number": issue_number,
