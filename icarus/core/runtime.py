@@ -1146,23 +1146,14 @@ def pulse_infer():
     return main(pulse_issue=reservation["issue"], self_task=reservation.get("mode") == "self")
 
 
-def pulse_infer_manual():
-    """Run the duty runner's selected task directly, without reservation artifacts."""
+def pulse_infer_manual(issue_arg=None):
+    """Run the explicitly requested issue directly, bypassing duty-runner task selection."""
     global PULSE_DAY
-    target = os.environ.get("ICARUS_TASK_ISSUE", "").strip()
+    target = str(issue_arg or os.environ.get("ICARUS_TASK_ISSUE", "")).strip()
     if not target.isdigit() or int(target) <= 0:
-        raise RuntimeError("Manual Pulse inference requires a valid task_issue workflow input")
-    with open("RUN_LOG.jsonl", encoding="utf-8") as ledger:
-        duty = json.loads(ledger.readlines()[-1])
-    claim = duty.get("backlog_claim")
-    self_task = duty.get("self_task")
-    if duty.get("monitoring_result") != "SUCCESS" or not (claim or self_task):
-        raise RuntimeError("Manual Pulse inference found no eligible task in the duty-runner ledger")
-    issue = self_task["issue_number"] if self_task else claim["issue_number"]
-    if int(issue) != int(target):
-        raise RuntimeError("Manual Pulse inference task does not match the requested task_issue")
+        raise RuntimeError("Manual Pulse inference requires a valid --issue number or task_issue workflow input")
     PULSE_DAY = NOW.date()
-    return main(pulse_issue=int(issue), self_task=bool(self_task))
+    return main(pulse_issue=int(target), self_task=False)
 
 
 def self_takeover_gate(number):
@@ -1458,7 +1449,16 @@ if __name__ == "__main__":
         pulse_reserve()
     elif sys.argv[1:] == ["--pulse-infer"]:
         sys.exit(pulse_infer())
-    elif sys.argv[1:] == ["--pulse-infer-manual"]:
-        sys.exit(pulse_infer_manual())
+    elif sys.argv[1:2] == ["--pulse-infer-manual"]:
+        args = sys.argv[2:]
+        issue = None
+        if args:
+            if len(args) == 2 and args[0] == "--issue":
+                issue = args[1]
+            elif len(args) == 1 and args[0].startswith("--issue="):
+                issue = args[0].split("=", 1)[1]
+            else:
+                raise RuntimeError("Usage: --pulse-infer-manual [--issue NUMBER]")
+        sys.exit(pulse_infer_manual(issue))
     else:
         sys.exit(main())
