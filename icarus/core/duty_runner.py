@@ -1172,9 +1172,6 @@ def monitor_issues(repo, mailbox, token, record):
                     status="ADJUDICATED", adjudication_comment_id=receipt["adjudication_comment_id"],
                 )
             record["loop_state"] = "ADJUDICATED"
-            return
-        if record["dispatch_receipts"]:
-            return
         if record["terminal_receipts"]:
             record["loop_state"] = "ADJUDICATED"
 
