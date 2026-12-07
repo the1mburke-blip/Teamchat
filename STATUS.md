@@ -68,3 +68,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-07 17:10 UTC** (): fix(runtime): make manual pulse inference single-attempt
 - **2026-12-07 17:29 UTC** (): fix(runtime): add default fallback for missing evidence gate
 - **2026-12-07 17:36 UTC** (): fix(runtime): add exponential backoff retry loop for transient 503/429 API errors
+- **2026-12-07 18:02 UTC** (): fix(runtime): remove ICARUS_RUN gate and enforce autonomous comment posting
