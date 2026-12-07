@@ -974,7 +974,7 @@ def receipt_ttl():
     return datetime.timedelta(hours=hours)
 
 
-def reissue_timed_out_backlog(repo, issues_url, outbox_url, mailbox, issue_number,
+def reissue_timed_out_tasks(repo, issues_url, outbox_url, mailbox, issue_number,
                               comments, dispatches, token, record, wake_url,
                               wake_comments, reporters, benched_seats, now=None):
     """Expire an unreceipted chair assignment and issue a fresh task packet to another chair."""
@@ -983,7 +983,9 @@ def reissue_timed_out_backlog(repo, issues_url, outbox_url, mailbox, issue_numbe
     latest = {}
     for dispatch, packet in sorted(dispatches, key=lambda item: item[0]["id"]):
         task_id = packet.get("task id", "")
-        if task_id == f"BACKLOG-{issue_number}":
+        if (task_id and not task_id.startswith("CANARY-INTAKE-")
+                and packet.get("target chair") in CHAIRS
+                and packet.get("source file") and packet.get("source blob")):
             latest[task_id] = (dispatch, packet)
 
     for task_id, (dispatch, packet) in latest.items():
@@ -1300,7 +1302,7 @@ def monitor_issues(repo, mailbox, token, record):
                 issues_url, mailbox, local_comments, local_dispatches, token, record,
                 outbox_issue=number,
             )
-            reissue_timed_out_backlog(
+            reissue_timed_out_tasks(
                 repo, issues_url, outbox_url, mailbox, number, local_comments,
                 local_dispatches, token, record, wake_url, wake_comments,
                 reporters, benched_seats,
