@@ -53,3 +53,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-05 19:02 UTC** (): learning: record Prime snapshot ingress verification and access-claim correction
 - **2026-12-06 20:37 UTC** (): retire Codex wake job without deleting workflow history
 - **2026-12-06 20:37 UTC** (): disable Icarus runtime jobs while retaining workflow history and CI
+- **2026-12-07 12:51 UTC** (): reactivate Icarus operational workflow
