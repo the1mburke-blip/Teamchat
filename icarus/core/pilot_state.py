@@ -107,6 +107,20 @@ def released_dispatches(comments):
     for comment in comments:
         if actor_id(comment) != PULSE_ACTOR_ID:
             continue
+        # The claim itself is the authoritative lock record. Its invalidation
+        # must release the dispatch even if writing the separate ledger marker
+        # fails or the runner stops between the two writes.
+        invalidated = fields(comment, CLAIM_INVALIDATED)
+        task_id = invalidated.get("Task ID", "")
+        dispatch_id = invalidated.get("Dispatch Comment ID", "")
+        if (re.fullmatch(r"BACKLOG-[1-9][0-9]*", task_id)
+                and dispatch_id.isascii() and dispatch_id.isdecimal()
+                and int(dispatch_id) > 0
+                and invalidated.get("Previous Chair", "").startswith("[")
+                and invalidated.get("Reason") == "RECEIPT_TTL_EXPIRED"):
+            released.add((task_id, dispatch_id))
+            continue
+
         packet = fields(comment, ASSIGNMENT_RELEASED)
         task_id = packet.get("Task ID", "")
         dispatch_id = packet.get("Dispatch Comment ID", "")
