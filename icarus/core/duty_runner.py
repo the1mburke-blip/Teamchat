@@ -988,7 +988,9 @@ def reissue_timed_out_backlog(repo, issues_url, outbox_url, mailbox, issue_numbe
 
     for task_id, (dispatch, packet) in latest.items():
         state = record["task_states"].get(task_id, {})
-        if state.get("status") != "WAITING_FOR_RECEIPT":
+        if (state.get("status") != "WAITING_FOR_RECEIPT"
+                or state.get("dispatch_comment_id") != dispatch["id"]):
+            # Receipt adjudication may have just emitted a newer retry dispatch.
             continue
         created_at = dispatch.get("created_at")
         if not created_at:
