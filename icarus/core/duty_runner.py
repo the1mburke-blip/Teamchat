@@ -1124,19 +1124,8 @@ def reissue_timed_out_tasks(repo, issues_url, outbox_url, mailbox, issue_number,
         else:
             release_id = release_comment["id"]
 
-        # Expiry revokes the old assignment even if its source issue has since
-        # changed or closed. Source validity gates reassignment, never lock release.
-        current, _ = call_github_api(f"{issues_url}/{issue_number}", token)
-        if current.get("state") != "open" or not reissue_source_matches(packet, current):
-            state.update(status="BLOCKED", assignment_released=True,
-                         assignment_release_comment_id=release_id)
-            record.setdefault("timeout_reissue_blocked", []).append({
-                "task_id": task_id, "dispatch_comment_id": dispatch["id"],
-                "blocker": "SOURCE_CHANGED_OR_ISSUE_NOT_OPEN",
-                "assignment_release_comment_id": release_id,
-            })
-            continue
-
+        # Record the timeout and durable release before source validation:
+        # a changed/closed source blocks reassignment, not lock invalidation.
         nonresponsive = {
             "task_id": task_id, "issue_number": issue_number,
             "chair": previous_chair, "status": "NON_RESPONSIVE",
@@ -1150,6 +1139,19 @@ def reissue_timed_out_tasks(repo, issues_url, outbox_url, mailbox, issue_number,
             "previous_chair": previous_chair, "dispatch_comment_id": dispatch["id"],
             "release_comment_id": release_id,
         })
+
+        # Expiry revokes the old assignment even if its source issue has since
+        # changed or closed. Source validity gates reassignment, never lock release.
+        current, _ = call_github_api(f"{issues_url}/{issue_number}", token)
+        if current.get("state") != "open" or not reissue_source_matches(packet, current):
+            state.update(status="BLOCKED", assignment_released=True,
+                         assignment_release_comment_id=release_id)
+            record.setdefault("timeout_reissue_blocked", []).append({
+                "task_id": task_id, "dispatch_comment_id": dispatch["id"],
+                "blocker": "SOURCE_CHANGED_OR_ISSUE_NOT_OPEN",
+                "assignment_release_comment_id": release_id,
+            })
+            continue
 
         if next_chair is None:
             state.update(status="READY_FOR_REISSUE", assignment_released=True)
