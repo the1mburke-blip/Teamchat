@@ -150,6 +150,8 @@ class DutyRunnerTests(unittest.TestCase):
             )
             receipt["user"]["id"] = pilot_state.PULSE_ACTOR_ID
             receipt["issue_url"] = f"https://api.github.com{path.removesuffix('/comments')}"
+            receipt["created_at"] = "2026-11-08T14:07:00Z"
+            receipt["updated_at"] = receipt["created_at"]
             rows.append(receipt)
             if number != 8:
                 for issue_row in self.issues:
@@ -278,6 +280,29 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertEqual(row["terminal_receipts"][0]["status"], "WAITING_FOR_RECEIPT")
         self.assertIn("BACKLOG-11", [entry["task_id"] for entry in row["dispatch_receipts"]])
         self.assertEqual(row["task_states"]["BACKLOG-11"]["status"], "WAITING_FOR_RECEIPT")
+
+    def test_receipt_ttl_marks_chair_nonresponsive_and_reissues_without_blocking_backlog(self):
+        dispatch = self.start_backlog()
+        self.issues.append({**issue(11, title="[READY] Next independent task"), "state": "open"})
+        expired_at = datetime(2026, 11, 8, 21, 7, tzinfo=timezone.utc)
+
+        row = self.run_pulse(at=expired_at)
+
+        self.assertEqual(row["non_responsive_chairs"][0]["chair"], "[WORK]")
+        self.assertEqual(row["non_responsive_chairs"][0]["status"], "NON_RESPONSIVE")
+        self.assertEqual(row["assignment_releases"][0]["dispatch_comment_id"], dispatch)
+        reassignment = row["timeout_reissues"][0]
+        self.assertEqual(reassignment["new_chair"], "[CODEX]")
+        self.assertNotEqual(reassignment["previous_dispatch_comment_id"],
+                            reassignment["new_dispatch_comment_id"])
+        new_dispatch = next(c for c in self.comments[9]
+                            if c["id"] == reassignment["new_dispatch_comment_id"])
+        self.assertIn("Previous Chair Status: NON_RESPONSIVE", new_dispatch["body"])
+        self.assertIn("Assignment Lock: RELEASED", new_dispatch["body"])
+        self.assertIn("Reissue Of: " + str(dispatch), new_dispatch["body"])
+        self.assertIn("BACKLOG-11", [entry["task_id"] for entry in row["dispatch_receipts"]])
+        self.assertTrue(any("TARGET: CODEX" in body for body in self.wake_posts))
+        self.assertEqual(row["task_states"]["BACKLOG-9"]["target_chair"], "[CODEX]")
 
     def test_terminal_verifier_cannot_be_the_executor(self):
         dispatch = self.start_backlog()
