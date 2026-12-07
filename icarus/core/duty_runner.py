@@ -1031,13 +1031,18 @@ def reissue_timed_out_tasks(repo, issues_url, outbox_url, mailbox, issue_number,
             for _, prior in dispatches if prior.get("task id") == task_id
         }
         states, _ = pilot_state.availability(wake_comments, reporters, now)
-        candidates = (*CHAIR_FALLBACK_ORDER, *SCHEDULED_PICKUP_CHAIRS)
-        next_chair = next((
-            chair for chair in candidates
-            if chair not in used_chairs
+        eligible = lambda chair: (
+            chair not in used_chairs
             and chair.strip("[]").upper() not in benched_seats
             and states.get(chair.strip("[]"), "unknown") != "unavailable"
+        )
+        # Prefer a positively available live seat; scheduled pickup is the fallback.
+        next_chair = next((
+            chair for chair in CHAIR_FALLBACK_ORDER
+            if eligible(chair) and states.get(chair.strip("[]")) == "available"
         ), None)
+        if next_chair is None:
+            next_chair = next((chair for chair in SCHEDULED_PICKUP_CHAIRS if eligible(chair)), None)
 
         release_marker = (
             f"[ICARUS ASSIGNMENT RELEASED]\nTask ID: {task_id}\n"
