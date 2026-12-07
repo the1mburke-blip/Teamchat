@@ -1228,7 +1228,7 @@ def monitor_issues(repo, mailbox, token, record):
             )
             chair = selected_chair
             task = (task[0], chair, task[2], task[3])
-                task_states[task_id]["target_chair"] = chair
+        task_states[task_id]["target_chair"] = chair
         claim_id = claim["id"] if claim else post_comment(f"{issues_url}/{number}/comments", token, (
             f"{CLAIM_HEADER}\nTask ID: {task_id}\nTarget Chair: {chair}\n"
             "Budget: €0.00 | Repair Leash: 1 attempt"
