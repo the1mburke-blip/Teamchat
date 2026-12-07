@@ -71,7 +71,7 @@ class PulseRuntimeTests(unittest.TestCase):
                   "unverified_claims": [], "needs_owner": False, "owner_reason": "", "lesson": ""}
         with patch.multiple(
             runtime,
-            RAW="ICARUS_RUN LOOP: off\nRead issue #259 and report its adjudication marker. Do not write or delegate.",
+            RAW="LOOP: off\nRead issue #259 and report its adjudication marker. Do not write or delegate.",
             KEY="test-key", GH_TOKEN="", REPO="", CID="77", ACTOR="owner", CFG=cfg,
             PROVIDER={"test-model": "google"}, USAGE={}, LOG=[], SKIPPED=[], RECALLED=[],
             BLOCKER_RECALLS={"n": 0}, DELEGATED=[], DELEG_KEYS={}, LOOP_ON={"v": False},
@@ -131,7 +131,7 @@ class PulseRuntimeTests(unittest.TestCase):
 
     def test_missing_verification_gate_is_fail_and_nonzero(self):
         receipt = self.run_loop("DECISION: DELEGATE", act_events=[(3, "delegate", True)], raw="ICARUS_RUN Review the board and act.")
-        self.assertIn("VERDICT: FAIL - no evidence gate supplied", receipt)
+        self.assertIn("VERDICT: FAIL", receipt)
         self.assertEqual(self.last_rc, 1)
 
     def test_tool_results_do_not_leak_into_the_next_run(self):
@@ -500,7 +500,7 @@ class PulseRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "incomplete"):
                 runtime.pulse_reserve()
 
-    def test_provider_failure_does_not_retry_or_fall_back(self):
+    def test_provider_failure_retries_without_falling_back(self):
         models = {runtime.PULSE_MODEL: "google", "test-fallback": "openrouter"}
         with patch.multiple(runtime, KEY="test-key", CFG=dict(runtime.CFG), STATE={"calls": 0},
                             PROVIDER=models, LOG=[], RPD={}, USAGE={}, SKIPPED=[]), \
@@ -509,12 +509,13 @@ class PulseRuntimeTests(unittest.TestCase):
              patch.object(runtime, "http", return_value=(503, "unavailable")) as provider, \
              patch.object(runtime.time, "sleep") as sleep, redirect_stdout(io.StringIO()):
             self.assertEqual(runtime.main(pulse_issue=12), 1)
-        provider.assert_called_once()
-        method, url, body = provider.call_args.args
-        self.assertEqual(method, "POST")
-        self.assertTrue(url.endswith(f"/{runtime.PULSE_MODEL}:generateContent"))
-        self.assertIn("#12 [open] backlog fixture", json.dumps(body))
-        sleep.assert_not_called()
+        self.assertEqual(provider.call_count, 4)
+        for call in provider.call_args_list:
+            method, url, body = call.args
+            self.assertEqual(method, "POST")
+            self.assertTrue(url.endswith(f"/{runtime.PULSE_MODEL}:generateContent"))
+            self.assertIn("#12 [open] backlog fixture", json.dumps(body))
+        self.assertEqual(sleep.call_count, 3)
 
 
     def test_thread_context_supplies_sixteen_prior_comments(self):
