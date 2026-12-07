@@ -173,6 +173,8 @@ class DutyRunnerTests(unittest.TestCase):
             redirect_stderr(stderr),
         ):
             clock.timezone = timezone
+            clock.timedelta = timedelta
+            clock.datetime.fromisoformat = datetime.fromisoformat
             clock.datetime.now.return_value = at or datetime(2026, 11, 8, 14, 7, tzinfo=timezone.utc)
             self.assertEqual(runner.main(), expected_exit)
         record = json.loads(self.ledger.read_text().splitlines()[-1])
