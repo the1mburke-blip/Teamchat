@@ -7,8 +7,12 @@ on:
     - cron: '7 * 31 * *'         # Heartbeat on day 31
   workflow_dispatch:
     inputs:
+      issue_number:
+        description: "Issue number to run directly in manual inference"
+        required: false
+        type: string
       task_issue:
-        description: "Exact owner-originated Icarus task issue for the repo runner"
+        description: "Legacy alias for issue_number"
         required: false
         type: string
   push:
@@ -21,7 +25,7 @@ on:
     types: [created]
 
 concurrency:
-  group: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && format('harness-gate-{0}', github.ref) || (github.event_name == 'workflow_dispatch' && inputs.task_issue != '' && format('icarus-task-{0}', inputs.task_issue)) || 'icarus-issue-6-intake' }}
+  group: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && format('harness-gate-{0}', github.ref) || (github.event_name == 'workflow_dispatch' && (inputs.issue_number != '' || inputs.task_issue != '') && format('icarus-task-{0}', inputs.issue_number || inputs.task_issue)) || 'icarus-issue-6-intake' }}
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
@@ -56,7 +60,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ICARUS_ISSUE_NUMBER: "6"
-          ICARUS_TASK_ISSUE: ${{ inputs.task_issue }}
+          ICARUS_TASK_ISSUE: ${{ inputs.issue_number || inputs.task_issue }}
           ICARUS_PULSE_TRIGGER_SCHEDULE: ${{ github.event.schedule }}
           # Public Ed25519 keys only. The executor and verifier keep separate private keys.
           ICARUS_DUTY_AGENT_SIGNERS: ${{ vars.ICARUS_DUTY_AGENT_SIGNERS }}
@@ -88,11 +92,11 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           COMMENT_ID: pulse-${{ github.run_id }}
           COMMENT_ACTOR: schedule
-          ICARUS_TASK_ISSUE: ${{ inputs.task_issue }}
+          ICARUS_TASK_ISSUE: ${{ inputs.issue_number || inputs.task_issue }}
           PULSE_RESERVATION_ID: ${{ steps.pulse_reservation.outputs.artifact-id }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            python3 -m icarus.core.runtime --pulse-infer-manual
+            python3 -m icarus.core.runtime --pulse-infer-manual --issue "$ICARUS_TASK_ISSUE"
           else
             python3 -m icarus.core.runtime --pulse-infer
           fi
