@@ -64,3 +64,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-07 17:00 UTC** (): fix(triage): remove residual executor registry gate
 - **2026-12-07 17:01 UTC** (): fix(triage): correct direct dispatch indentation
 - **2026-12-07 17:06 UTC** (): test(triage): cover intake bypass and wake behavior
+- **2026-12-07 17:08 UTC** (): test(triage): prove canary and monitor markers do not block intake
