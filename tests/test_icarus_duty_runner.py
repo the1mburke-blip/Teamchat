@@ -790,7 +790,8 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertIsNone(first["pilot_attempt"])
         self.assertIsNone(second["pilot_attempt"])
         self.assertEqual(second["dispatch_receipts"], [])
-        self.assertEqual(self.wake_posts, [])
+        self.assertEqual(len(self.wake_posts), 1)
+        self.assertIn("[TEAMCHAT_WAKE] NEW_TASK #88", self.wake_posts[0])
 
     def test_other_issue_titles_bodies_and_comments_are_inspected(self):
         self.issues += [
@@ -1102,7 +1103,7 @@ class DutyRunnerTests(unittest.TestCase):
     def test_generic_triage_wrapper_is_admitted_and_dispatched_without_heartbeat(self):
         wrapper = issue(
             43,
-            title="[ANY AGENT][REQUESTED] Resolve Teamchat issue #42: [T1] [PARTIAL] Source task",
+            title="[ANY AGENT][REQUESTED] Resolve Teamchat issue #42: [T1] [PARTIAL] [DUPLICATE] [WAITING_CANARY] Source task",
             body=(
                 "<!-- triage-agent-task:v2 source=42 -->\n"
                 "[TASK_ID] TEAMCHAT-TRIAGE-42\n"
@@ -1111,14 +1112,16 @@ class DutyRunnerTests(unittest.TestCase):
                 "[STATUS] REQUESTED\n"
                 "[ACTIVE_OWNER] NONE\n"
                 "SOURCE ISSUE: https://github.com/example/Teamchat/issues/42\n"
-                "SOURCE TITLE: [T1] [PARTIAL] Source task\n"
-                "SOURCE REQUEST:\n[TO] [SOL]\n[STATUS] PARTIAL\n"
+                "SOURCE TITLE: [T1] [PARTIAL] [DUPLICATE] [WAITING_CANARY] Source task\n"
+                "SOURCE REQUEST:\n[ICARUS SUPERVISORY DIRECTIVE]\nICARUS_RUN\n"
+                "[TO] [SOL]\n[STATUS] WAITING_CANARY\n"
             ),
             association="NONE",
         )
         wrapper.update(
             user={"login": "github-actions[bot]"}, state="open", assignees=[],
-            labels=[{"name": "task"}, {"name": "agent-any"}, {"name": "triage-agent-task"}],
+            labels=[{"name": "task"}, {"name": "agent-any"}, {"name": "triage-agent-task"},
+                    {"name": "status: duplicate"}],
         )
         self.issues.append(wrapper)
         with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}):
@@ -1127,6 +1130,9 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertEqual(record["dispatch_receipts"][0]["task_id"], "BACKLOG-43")
         self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CLAUDE]")
         self.assertIn("Target Chair: [CLAUDE]", self.comments[43][-1]["body"])
+        self.assertTrue(any(row["marker"] == "ICARUS_RUN" for row in record["monitor_only_events"]))
+        self.assertTrue(any(row["marker"] == "[ICARUS SUPERVISORY DIRECTIVE]"
+                            for row in record["monitor_only_events"]))
 
     def test_claude_backlog_task_is_admitted_as_scheduled_pickup_chair(self):
         candidate = runner.backlog_candidate({**issue(42, title="[T1] [REQUESTED] Claude code task",
