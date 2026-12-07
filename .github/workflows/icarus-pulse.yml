@@ -1,12 +1,24 @@
 name: ICARUS Pulse & Operational Duty
 
-# Icarus runtime retired: only repository CI validation remains enabled.
-# Scheduled, manual, issue, and issue-comment runtime entry points are intentionally removed.
 on:
+  schedule:
+    - cron: '7 0-22/2 1-30 * *'  # Operational duty
+    - cron: '7 1-23/2 1-30 * *'  # Heartbeat
+    - cron: '7 * 31 * *'         # Heartbeat on day 31
+  workflow_dispatch:
+    inputs:
+      task_issue:
+        description: "Exact owner-originated Icarus task issue for the repo runner"
+        required: false
+        type: string
   push:
     branches: [main, staging]
   pull_request:
     branches: [main, staging]
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
 
 concurrency:
   group: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && format('harness-gate-{0}', github.ref) || (github.event_name == 'workflow_dispatch' && inputs.task_issue != '' && format('icarus-task-{0}', inputs.task_issue)) || 'icarus-issue-6-intake' }}
@@ -16,7 +28,6 @@ jobs:
   icarus-pulse:
     needs: icarus-owner-command
     if: >-
-      false &&
       always() &&
       (
         github.event_name == 'schedule' ||
@@ -94,7 +105,6 @@ jobs:
 
   icarus-owner-command:
     if: >-
-      false &&
       (
         github.event_name == 'issues' &&
         github.event.action == 'opened' &&
@@ -207,7 +217,7 @@ jobs:
             }
 
   sidecar-verifier:
-    if: false && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.ICARUS_SIDECAR_ENABLED == 'true'
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && vars.ICARUS_SIDECAR_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: icarus-sidecar
