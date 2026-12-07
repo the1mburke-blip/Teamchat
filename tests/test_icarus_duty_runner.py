@@ -287,7 +287,7 @@ class DutyRunnerTests(unittest.TestCase):
         expired_at = datetime(2026, 11, 8, 21, 7, tzinfo=timezone.utc)
         policy, _ = pilot_state.load_policy()
         codex_report = comment(
-            20000, f"{pilot_state.SEAT_REPORT}\\nSeat: CODEX\\nAvailability: available",
+            20000, f"{pilot_state.SEAT_REPORT}\nSeat: CODEX\nAvailability: available",
             association="NONE", author="codex[bot]",
         )
         codex_report.update(
