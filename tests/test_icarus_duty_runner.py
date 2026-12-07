@@ -331,6 +331,10 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertTrue(any(c["body"].startswith(pilot_state.TEAMCHAT_WAKE_REVOKED)
                             and "TASK_ID: BACKLOG-9" in c["body"] for c in self.comments[8]))
         self.assertIn(("BACKLOG-9", str(dispatch)), pilot_state.released_dispatches(self.comments[9]))
+        # The invalidated claim alone is sufficient to revoke the lock; the
+        # separate assignment-release ledger is not required for late rejection.
+        self.assertIn(("BACKLOG-9", str(dispatch)), pilot_state.released_dispatches([old_claim]))
+        self.assertFalse(pilot_state.assignment_is_active([old_claim], "BACKLOG-9", dispatch))
         self.assertEqual(row["task_states"]["BACKLOG-9"]["target_chair"], "[CODEX]")
 
     def test_timeout_releases_claim_and_wake_even_when_source_changed(self):
