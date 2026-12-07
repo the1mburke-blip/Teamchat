@@ -1147,13 +1147,22 @@ def pulse_infer():
 
 
 def pulse_infer_manual():
-    """Run the selected issue directly on manual dispatch, without reservation artifacts."""
+    """Run the duty runner's selected task directly, without reservation artifacts."""
     global PULSE_DAY
-    issue = os.environ.get("ICARUS_TASK_ISSUE", "").strip()
-    if not issue.isdigit() or int(issue) <= 0:
+    target = os.environ.get("ICARUS_TASK_ISSUE", "").strip()
+    if not target.isdigit() or int(target) <= 0:
         raise RuntimeError("Manual Pulse inference requires a valid task_issue workflow input")
+    with open("RUN_LOG.jsonl", encoding="utf-8") as ledger:
+        duty = json.loads(ledger.readlines()[-1])
+    claim = duty.get("backlog_claim")
+    self_task = duty.get("self_task")
+    if duty.get("monitoring_result") != "SUCCESS" or not (claim or self_task):
+        raise RuntimeError("Manual Pulse inference found no eligible task in the duty-runner ledger")
+    issue = self_task["issue_number"] if self_task else claim["issue_number"]
+    if int(issue) != int(target):
+        raise RuntimeError("Manual Pulse inference task does not match the requested task_issue")
     PULSE_DAY = NOW.date()
-    return main(pulse_issue=int(issue))
+    return main(pulse_issue=int(issue), self_task=bool(self_task))
 
 
 def self_takeover_gate(number):
