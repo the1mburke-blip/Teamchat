@@ -836,6 +836,8 @@ def tool_comment_issue(args):
         return "DENIED: need number and body"
     if not REPO or not GH_TOKEN:
         return "DENIED: no GitHub token/repo in this run"
+    if body.startswith("TAKEOVER") and any(pn == n and pb.startswith("TAKEOVER") for pn, pb in COMMENTS_POSTED):
+        return f"DENIED: a TAKEOVER comment was already posted on #{n} in this run; one per task"
     c, t = _api("POST", f"issues/{n}/comments", {"body": "[ICARUS via runtime] " + body})
     if c != 201:
         return f"COMMENT FAILED: HTTP {c} {redact(t)[:200]}"

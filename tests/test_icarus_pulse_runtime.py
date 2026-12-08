@@ -489,6 +489,30 @@ class PulseRuntimeTests(unittest.TestCase):
         with patch.object(runtime, "COMMENTS_POSTED", [(44, "TAKEOVER RESULT: findings with evidence")]):
             self.assertTrue(runtime.self_takeover_gate(44)[0])
 
+    def test_second_takeover_comment_on_same_issue_in_one_run_is_denied(self):
+        # #28 received four TAKEOVER RESULT comments within 6 s from one run: one per run per issue.
+        posted = []
+        calls = []
+
+        def api(method, path, body=None):
+            calls.append(path)
+            return 201, json.dumps({"url": "https://api.github.com/c/1", "html_url": "https://github.com/c/1"})
+
+        def get(method, url, *a, **k):
+            return 200, json.dumps({"body": "[ICARUS via runtime] TAKEOVER RESULT: other issue"})
+
+        def post_one(body):
+            return runtime.tool_comment_issue({"number": 44, "body": body})
+
+        with patch.multiple(runtime, REPO="o/r", GH_TOKEN="t", COMMENTS_POSTED=posted), \
+             patch.object(runtime, "_api", side_effect=api), patch.object(runtime, "http", side_effect=get):
+            posted.append((44, "TAKEOVER RESULT: first"))  # stands in for the verified first comment
+            out = post_one("TAKEOVER RESULT: second, same issue")
+            self.assertTrue(out.startswith("DENIED"), out)
+            self.assertEqual(calls, [])  # nothing was posted to GitHub
+            other = runtime.tool_comment_issue({"number": 45, "body": "TAKEOVER RESULT: other issue"})
+            self.assertTrue(other.startswith("COMMENTED"), other)
+
     def test_missing_or_incomplete_receipt_blocks_inference(self):
         with patch.object(runtime, "pulse_artifacts", side_effect=[[], []]):
             runtime.pulse_reserve()
