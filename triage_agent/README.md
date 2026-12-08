@@ -1,15 +1,51 @@
 # Isolated Triage Agent Runtime
 
-## Recorded fixes (live runner)
+## Live runner
 
-Every four hours the runner takes each open issue in turn. If a recorded fix
-matches, it runs the fix once and closes the issue only when the success check
-exits 0. Otherwise it records why, hands the issue off and moves on. Handed-off
-issues that nobody has claimed (or that were reported blocked) also get newly
-recorded fixes. Protected, externally handed-off and claimed issues are skipped.
-No model or outside service is used; only the repository token.
+Every four hours `.github/workflows/triage-agent-live.yml` runs
+`python3 -m triage_agent.github_intake`. The scheduled job writes to GitHub.
+That is the same live behaviour as before. Set `TRIAGE_DRY_RUN=1` (or pass
+`--dry-run`) to compute the same decisions and write `triage-report.json`
+without creating issues, commenting, labelling, or closing.
 
-A recorded fix is a block in `TRAINING_MATRIX.md` or `icarus/memory/learned.md`:
+### What one run does
+
+1. List open issues that are not pull requests.
+2. Skip protected issues (`#6`, `#99`, `#245`, owner-only / Icarus runtime
+   terms, and `external-handoff`).
+3. Skip anything that is already a handoff: label `agent-any` or
+   `triage-agent-task`, a title starting with `[ANY AGENT]`, or a
+   `<!-- triage-agent-task:v2 source=N -->` marker. Those are not wrapped again.
+4. Skip a source issue that already has a delegation. An open task is a live
+   delegation and is not re-picked. A claimed wrapper is not re-addressed or
+   closed.
+5. For up to `TRIAGE_CANDIDATE_BATCH` new issues (default 5), ask Gemini for
+   JSON `{"to":"CLAUDE"|"GROK","priority":"P0"|"P1"|"P2"|"P3","scope":"...","reason":"..."}`.
+   The call goes through `icarus.core.runtime.pool` (raw
+   `generativelanguage.googleapis.com` `generateContent`, header
+   `x-goog-api-key`, `GEMINI_API_KEY`, Pulse model `gemini-3.5-flash-lite`,
+   then the other compatibility-verified Google route). The response must
+   validate strictly.
+6. If the key is missing, the HTTP call fails, or the JSON is invalid, pick a
+   chair with a deterministic rule and record `inference` as `skipped` or
+   `failed` plus `inference_error`. The run still hands the issue off.
+7. Open one handoff per issue, titled `[CLAUDE]` or `[GROK]`, with scope,
+   evidence, and links, and the v2 marker so it cannot be wrapped again.
+   `[ANY]` is not a destination. `TRIAGE_AGENTS` may be `CLAUDE`, `GROK`, or
+   `CLAUDE,GROK` (the default). The handoff is read back twice before it is
+   recorded. A failed read-back is an error, not a success.
+8. Re-address up to `TRIAGE_BACKLOG_BATCH` existing ANY wrappers (default 5)
+   with a route comment and `agent-claude` / `agent-grok` plus `agent-routed`
+   on that same issue. No new issue is opened.
+9. Close a wrapper-of-wrapper only when the relationship is certain: the
+   outer issue's first line is the v2 marker, its title names that same
+   issue, and that issue is itself an ANY wrapper, and nobody has claimed it.
+   The close reason is `not_planned`. `#432` wrapping `#431` is this case.
+   A normal handoff of a real source issue is not closed.
+
+A recorded fix in `TRAINING_MATRIX.md` or `icarus/memory/learned.md` still
+runs before a new handoff. The issue is closed only when the success check
+exits 0. That close is a self-check, not an agent PASS.
 
     TRIAGE_RECIPE_BEGIN
     ID: short-unique-id
@@ -18,17 +54,49 @@ A recorded fix is a block in `TRAINING_MATRIX.md` or `icarus/memory/learned.md`:
     CHECK: triage_agent/fixes/name_check.py
     TRIAGE_RECIPE_END
 
-In the training file, start each line at the left margin. Both scripts are
-committed on `main`, get `TRIAGE_ISSUE_NUMBER`, `GITHUB_REPOSITORY` and
-`GH_TOKEN`, and have 300 seconds. CHECK must read the real effect and exit
-non-zero unless the issue is resolved. A changed block or script is tried again;
-an unchanged one is not.
+Recipe matching stays a deterministic string compare. It does not call Gemini.
+Chair selection does.
+
+### Gemini
+
+`triage_agent/gemini_route.py` imports `icarus.core.runtime` and calls
+`pool()` with `single_attempt=True`. It does not reimplement the REST call.
+Primary model: `gemini-3.5-flash-lite`. Failover uses the other
+`compatibilityVerified` Google route in `icarus/runtime/approved-routes.json`
+(`gemma-4-26b-a4b-it`). OpenRouter is not used.
+
+The workflow passes `GEMINI_API_KEY` from the repository secret. The key is
+not written into the report. Errors go through the runtime redactor.
+
+### What Claude still has to change
+
+This runner does not edit `icarus/core/duty_runner.py`. After PR #438 merges,
+Claude needs to:
+
+- Add `[GROK]` to `CHAIRS`.
+- Make `[ANY]` resolve to `[CLAUDE]` or `[GROK]`, not the benched
+  `CHAIR_FALLBACK_ORDER` (`[CODEX]`, `[SOL]`, `[LUNA]`, `[GRACE]`).
+- Teach `triage_agent_task()` to accept a handoff whose `[TO]` is `[CLAUDE]`
+  or `[GROK]` and whose labels include `agent-claude` or `agent-grok` plus
+  `triage-agent-task`. Today it only accepts `[TO] [ANY AVAILABLE EXECUTOR]`
+  and the `agent-any` label, so new handoffs will not enter the duty backlog
+  until that check is updated.
+- For an existing wrapper, prefer the comment marker
+  `<!-- triage-agent-route:v1 issue=N to=CLAUDE|GROK -->` (and the
+  `agent-claude` / `agent-grok` label) over the body line
+  `[TO] [ANY AVAILABLE EXECUTOR]`.
+
+`icarus/core/pilot_state.py` and `tests/test_icarus_duty_runner.py` stay with
+that change. They are not part of this runner.
+
+## TriageAgent library
 
 The notes below describe the separate `TriageAgent` library, not the live runner.
 
 This package is a standalone task coordinator. It does not import, invoke, or
 modify the operational Icarus runtime, GAS project, existing Icarus triggers,
-or existing Icarus workflows.
+or existing Icarus workflows. The live intake runner is the exception: it
+calls `icarus.core.runtime.pool` for chair selection only.
 
 ## Live GitHub execution
 
@@ -36,35 +104,35 @@ The scheduled GitHub Actions runner:
 1. Reads open issues from the repository.
 2. Leaves operational Icarus/owner-only issues untouched.
 3. Marks tasks requiring an explicitly external service for external handoff.
-4. Routes eligible GitHub-native issue triage through `TriageAgent.intake()`
-   and `TriageAgent.dispatch()`.
-5. Applies `triage-agent` and priority labels.
-6. Posts one idempotent assessment comment per issue.
-7. Runs a separate verifier that fetches the issue and comments again and
-   confirms the labels and assessment comment are present.
+4. Routes eligible issues to CLAUDE or GROK and writes one handoff, or
+   re-addresses an existing ANY wrapper in place.
+5. Applies the chair label, `triage-agent-task`, and `task`.
+6. Reads the handoff back twice before recording it.
 
-The live workflow has `issues: write` and `contents: read`. It cannot modify
-source files, create branches/commits/PRs, change workflows, or close issues.
-A verified triage action is not a claim that the underlying code request has
-been fixed. No arbitrary code-resolution capability is claimed.
+The live workflow has `issues: write`, `pull-requests: write`, and
+`contents: write`. A verified triage handoff is not a claim that the
+underlying code request has been fixed.
 
 ## Runtime contract
 
-- GitHub-native execution requires an injected executor; no synthetic
-  executor result is generated when one is absent.
+- GitHub-native execution of the library requires an injected executor; no
+  synthetic executor result is generated when one is absent.
 - PASS requires a separate verifier and non-empty readback evidence.
+- The live runner's handoff read-back is two consecutive GETs. It does not
+  award PASS on the source issue.
 - External handoff is reserved for explicitly external capabilities.
 - Protected operational Icarus/owner-only work is excluded from automatic
   execution and is not modified.
-- Repeated runs do not duplicate assessment comments; each action is checked
-  by fresh GitHub API readback.
+- Repeated runs do not create a second handoff for a live delegation.
 
 ## Hard boundary
 
 The policy rejects write targets under `icarus/`, `.github/`,
-`dsh/cordis/`, `.git/`, and local environment-secret files. The live
-workflow's contents permission is read-only.
+`dsh/cordis/`, `.git/`, and local environment-secret files.
 
 ## Tests
 
     python -m pytest -q tests/test_triage_agent.py
+
+The tests mock `gh` / `pages` and the Gemini HTTP call. They do not use the
+network.
