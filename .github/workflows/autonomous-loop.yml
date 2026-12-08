@@ -31,10 +31,11 @@ jobs:
           if [ -f "package.json" ]; then
             npm ci && npm test --if-present
           elif [ -f "requirements.txt" ] || [ -f "pyproject.toml" ]; then
-            pip install pytest -q && pytest || true
+            pip install pytest -q && pytest
           fi
 
       - name: Enable Auto-Merge on Passing PR
+        if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
