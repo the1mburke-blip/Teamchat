@@ -1209,6 +1209,25 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertIsNotNone(candidate)
         self.assertEqual(candidate[2], "[ANY]")
 
+    def test_named_claude_or_grok_triage_handoff_enters_the_backlog(self):
+        for chair in ("CLAUDE", "GROK"):
+            wrapper = {
+                **issue(50, title=f"[{chair}][REQUESTED] Resolve Teamchat issue #7: Fix it", body=(
+                    "<!-- triage-agent-task:v2 source=7 -->\n[TASK_ID] TEAMCHAT-TRIAGE-7\n"
+                    f"[FROM] [TEAMCHAT TRIAGE]\n[TO] [{chair}]\n[STATUS] REQUESTED\n"
+                    "[ACTIVE_OWNER] NONE\n[COST] €0\n\n"
+                    "SOURCE ISSUE: https://github.com/example/Teamchat/issues/7\n"
+                ), association="NONE"),
+                "state": "open", "user": {"login": "github-actions[bot]"},
+                "labels": [{"name": f"agent-{chair.lower()}"}, {"name": "triage-agent-task"}],
+            }
+            self.assertTrue(runner.triage_agent_task(wrapper), chair)
+            self.assertEqual(runner.backlog_candidate(wrapper)[2], f"[{chair}]")
+            other = "agent-claude" if chair == "GROK" else "agent-grok"
+            wrong = {**wrapper, "labels": [{"name": other}, {"name": "triage-agent-task"}]}
+            self.assertFalse(runner.triage_agent_task(wrong), chair)
+            self.assertEqual(runner.direct_dispatch_chair(f"[{chair}]", {"WORK"}), f"[{chair}]")
+
 def test_legacy_module_reexports_packaged_implementation():
     assert legacy_runner.main is runner.main
 

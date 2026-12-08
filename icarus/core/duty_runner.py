@@ -266,10 +266,17 @@ def triage_agent_task(issue):
         rf"^SOURCE ISSUE: https://github\.com/[^/\s]+/[^/\s]+/issues/{source_number}$",
         body, re.MULTILINE,
     )
+    # Wrappers triage creates are addressed to one chair ([CLAUDE] or [GROK]) and carry
+    # that chair's agent label; older wrappers stay [ANY AVAILABLE EXECUTOR] + agent-any.
+    to_field = issue_field(issue, "TO")
+    addressed = (
+        ({"AGENT ANY"} <= labels and to_field == "[ANY AVAILABLE EXECUTOR]")
+        or (to_field in {"[CLAUDE]", "[GROK]"} and f"AGENT {to_field.strip('[]')}" in labels)
+    )
     return (
-        {"AGENT ANY", "TRIAGE AGENT TASK"} <= labels
+        {"TRIAGE AGENT TASK"} <= labels
+        and addressed
         and issue_field(issue, "TASK_ID") == f"TEAMCHAT-TRIAGE-{source_number}"
-        and issue_field(issue, "TO") == "[ANY AVAILABLE EXECUTOR]"
         and normalized(issue_field(issue, "STATUS")) == "REQUESTED"
         and normalized(issue_field(issue, "ACTIVE_OWNER")) == "NONE"
         and source_link is not None
