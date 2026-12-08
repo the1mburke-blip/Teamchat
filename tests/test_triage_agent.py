@@ -806,6 +806,22 @@ def test_missing_gemini_key_is_skipped_and_still_routes(monkeypatch):
     assert route["reason"]
 
 
+def test_an_issue_that_bars_its_author_from_grading_never_routes_to_that_author(monkeypatch):
+    # #325, #326 and #328 say "Author (Claude) cannot grade it" but were routed to CLAUDE.
+    from triage_agent import gemini_route
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    body = "[EVIDENCE_REQUIRED] Per-rule verdicts. Author (Claude) cannot grade it; Michael may verify instead."
+    for number in (325, 326, 327, 328):  # rotation alone would give CLAUDE for even numbers
+        route = gemini_route.decide({"number": number, "title": "Audit", "body": body, "labels": []})
+        assert route["to"] == "GROK", number
+    assert gemini_route.independent_agents({"title": "x", "body": "author (GROK) cannot grade"}, ("CLAUDE", "GROK")) == ("CLAUDE",)
+    # no marker: unchanged; every agent barred: the list is kept rather than emptied
+    assert gemini_route.independent_agents({"title": "x", "body": ""}, ("CLAUDE", "GROK")) == ("CLAUDE", "GROK")
+    both = {"title": "x", "body": "Author (Claude) cannot grade. Author (Grok) cannot grade."}
+    assert gemini_route.independent_agents(both, ("CLAUDE", "GROK")) == ("CLAUDE", "GROK")
+
+
 def test_gemini_http_error_and_invalid_json_fall_back(monkeypatch):
     from icarus.core import runtime
     from triage_agent import gemini_route

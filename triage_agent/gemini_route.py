@@ -7,6 +7,7 @@ validates the JSON, and falls back when the key, the call, or the JSON fails.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 ALLOWED_AGENTS = ("CLAUDE", "GROK")
@@ -199,9 +200,23 @@ def infer(issue: dict[str, Any], agents: tuple[str, ...]) -> tuple[dict[str, str
     return route, "gemini", ""
 
 
+_AUTHOR_CANNOT_GRADE = re.compile(r"\bauthor\s*\(\s*(claude|grok)\s*\)\s+cannot\s+grade\b", re.IGNORECASE)
+
+
+def independent_agents(issue: dict[str, Any], agents: tuple[str, ...]) -> tuple[str, ...]:
+    """Drop an agent the issue says may not grade it ("Author (Claude) cannot grade").
+
+    Never returns an empty list: if every agent is excluded the original list is kept.
+    """
+    text = f"{issue.get('title') or ''}\n{issue.get('body') or ''}"
+    barred = {name.upper() for name in _AUTHOR_CANNOT_GRADE.findall(text)}
+    rest = tuple(agent for agent in agents if agent not in barred)
+    return rest or agents
+
+
 def decide(issue: dict[str, Any], agents: tuple[str, ...] | None = None) -> dict[str, Any]:
     """Always return a usable route. Failures are recorded, never dropped."""
-    chosen = agents or allowed_agents()
+    chosen = independent_agents(issue, agents or allowed_agents())
     try:
         route, inference, error = infer(issue, chosen)
     except Exception as exc:
