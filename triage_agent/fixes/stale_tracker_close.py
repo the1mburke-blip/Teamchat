@@ -5,8 +5,10 @@ when task issue #N is already closed as completed. The action posts one
 idempotent evidence comment on the tracker; the triage runner closes the
 tracker only if the separate CHECK script then exits 0.
 
-Exits non-zero, changing nothing, when the issue is not such a tracker or the
-tracked task is still open, is a pull request, or was not closed as completed.
+The matching PRECONDITION script decides "task still open" before the runner
+writes an attempt marker. This action still exits non-zero, changing nothing,
+when the issue is not such a tracker or the tracked task is still open, is a
+pull request, or was not closed as completed.
 Uses only GitHub reads and one issue comment; never edits, labels or closes.
 """
 from __future__ import annotations
@@ -42,27 +44,42 @@ def gh_post(endpoint: str, payload: dict[str, Any]) -> Any:
     return json.loads(out) if out.strip() else {}
 
 
-def evaluate(source: dict[str, Any], tracked_lookup: Callable[[int], dict[str, Any]]) -> tuple[int | None, str]:
-    """Return (tracked_number, "") when the tracker is provably stale, else (None, reason)."""
+def classify(source: dict[str, Any], tracked_lookup: Callable[[int], dict[str, Any]]) -> tuple[str, int | None, str]:
+    """Return (verdict, tracked_number, reason).
+
+    verdict is ``applicable`` when the tracker is provably stale,
+    ``not_yet`` when it matches but the tracked task is still open,
+    and ``reject`` for every other mismatch.
+    """
     if source.get("pull_request"):
-        return None, "source is a pull request, not an issue"
+        return "reject", None, "source is a pull request, not an issue"
     if source.get("state") != "open":
-        return None, f"source issue is {source.get('state')}, not open"
+        return "reject", None, f"source issue is {source.get('state')}, not open"
     match = TITLE.search(str(source.get("title") or ""))
     if not match:
-        return None, "title does not name 'Compliance tracker for task #N'"
+        return "reject", None, "title does not name 'Compliance tracker for task #N'"
     tracked_number = int(match.group(1))
     if tracked_number == int(source["number"]):
-        return None, "tracker names itself"
+        return "reject", None, "tracker names itself"
     tracked = tracked_lookup(tracked_number)
     if tracked.get("pull_request"):
-        return None, f"#{tracked_number} is a pull request, not a task issue"
+        return "reject", None, f"#{tracked_number} is a pull request, not a task issue"
+    if tracked.get("state") == "open":
+        return "not_yet", None, f"tracked task #{tracked_number} is still open"
     if tracked.get("state") != "closed":
-        return None, f"tracked task #{tracked_number} is still {tracked.get('state')}"
+        return "reject", None, f"tracked task #{tracked_number} is still {tracked.get('state')}"
     if tracked.get("state_reason") != "completed":
-        return None, (f"tracked task #{tracked_number} was closed as "
-                      f"{tracked.get('state_reason')}, not completed")
-    return tracked_number, ""
+        return "reject", None, (f"tracked task #{tracked_number} was closed as "
+                                 f"{tracked.get('state_reason')}, not completed")
+    return "applicable", tracked_number, ""
+
+
+def evaluate(source: dict[str, Any], tracked_lookup: Callable[[int], dict[str, Any]]) -> tuple[int | None, str]:
+    """Return (tracked_number, "") when the tracker is provably stale, else (None, reason)."""
+    verdict, tracked_number, reason = classify(source, tracked_lookup)
+    if verdict == "applicable":
+        return tracked_number, ""
+    return None, reason
 
 
 def main(get=gh_get, get_pages=gh_get_pages, post=gh_post, env=os.environ) -> int:

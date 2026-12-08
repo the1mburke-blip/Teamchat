@@ -37,6 +37,10 @@ ROUTED_LABELS = {"agent-routed", "agent-claude", "agent-grok"}
 ATTEMPT_MARKER = "<!-- triage-agent-attempt:v1 source={number} recipe={digest} -->"
 FIX_PATH = re.compile(r"triage_agent/fixes/[A-Za-z0-9_]+\.py")
 FIX_TIMEOUT = 300
+# Precondition exit: the recipe changed nothing and is not applicable yet.
+# The runner writes no attempt marker and no FAILED comment, so a later run retries.
+# Any other non-zero exit is a recorded failure for that recipe version.
+NOT_APPLICABLE_EXIT = 75
 BOT_LOGIN = "github-actions[bot]"
 ATTEMPTABLE_STATES = {"AWAITING_AGENT_CLAIM", "AGENT_REPORTED_BLOCKED"}
 # Claimed or already reporting success: do not re-pick or auto-close.
@@ -190,18 +194,27 @@ def parse_recipe(block: str, root: Path = Path(".")) -> dict[str, str]:
         if not match:
             raise ValueError(f"recipe is missing {key}")
         fields[key] = match.group(1)
+    pre = re.search(r"(?m)^PRECONDITION:[ \t]*(\S.*?)[ \t]*$", block)
+    if pre:
+        fields["PRECONDITION"] = pre.group(1)
     digest = hashlib.sha256(block.strip().encode("utf-8"))
     fix_root = (root / "triage_agent" / "fixes").resolve()
-    for key in ("ACTION", "CHECK"):
+    # Digest covers the block and every script's bytes, so editing a script
+    # (including an optional precondition) is a new recipe version. An attempt
+    # marker for an older digest does not block the new one.
+    script_keys = ("PRECONDITION", "ACTION", "CHECK") if "PRECONDITION" in fields else ("ACTION", "CHECK")
+    seen: set[str] = set()
+    for key in script_keys:
         path = fields[key]
+        if path in seen:
+            raise ValueError(f"{key} must be a different file from the other recipe scripts")
+        seen.add(path)
         if not FIX_PATH.fullmatch(path):
             raise ValueError(f"{key} must be a .py file directly inside triage_agent/fixes/")
         target = (root / path).resolve()
         if target.parent != fix_root or not target.is_file():
             raise ValueError(f"{key} file not found: {path}")
         digest.update(target.read_bytes())
-    if fields["ACTION"] == fields["CHECK"]:
-        raise ValueError("CHECK must be a different file from ACTION")
     fields["digest"] = digest.hexdigest()[:16]
     return fields
 
@@ -228,8 +241,28 @@ def post_comment(number: int, body: str) -> None:
         raise RuntimeError(f"Issue #{number} comment readback failed")
 
 
+def _post_fix_result(number: int, recipe: dict[str, str], headline: str, code: int, output: str) -> None:
+    pre_line = ""
+    if recipe.get("PRECONDITION"):
+        pre_line = f"Precondition: `{recipe['PRECONDITION']}`.\n"
+    post_comment(number, (
+        f"**Recorded fix {recipe['ID']}: {headline}** (exit code {code}).\n"
+        f"{pre_line}"
+        f"Action: `{recipe['ACTION']}`. Check: `{recipe['CHECK']}`.\n"
+        "Self-checked by the triage runner; not independently verified.\n"
+        f"```\n{output or '(no output)'}\n```"
+    ))
+
+
 def attempt_fix(number: int, block: str) -> dict[str, Any]:
-    """Run one recorded fix at most once per issue and recipe version."""
+    """Run one recorded fix at most once per issue and recipe version.
+
+    An optional PRECONDITION runs before the attempt marker. Exit
+    ``NOT_APPLICABLE_EXIT`` means the recipe changed nothing and is not
+    applicable yet: no marker and no FAILED comment are written, so a later
+    run retries. Every other result is an attempt. The marker is written
+    before ACTION so an interrupted mutation is not blindly repeated.
+    """
     if dry_run():
         return {"outcome": "DRY_RUN", "reason": "dry-run; recorded fix was not executed"}
     try:
@@ -243,7 +276,17 @@ def attempt_fix(number: int, block: str) -> dict[str, Any]:
                 and marker in str(comment.get("body") or "")):
             return {**base, "outcome": "ALREADY_ATTEMPTED",
                     "reason": "this recipe version was already tried on this issue; not retried"}
-    # Checkpoint before running, so an interrupted attempt is never blindly repeated.
+    if recipe.get("PRECONDITION"):
+        code, output = run_fix_script(recipe["PRECONDITION"], number)
+        if code == NOT_APPLICABLE_EXIT:
+            detail = output.strip() or "precondition reported not applicable yet"
+            return {**base, "outcome": "NOT_APPLICABLE",
+                    "reason": f"not applicable yet; nothing recorded, will retry. {detail}"}
+        if code != 0:
+            post_comment(number, f"{marker}\n**Recorded fix {recipe['ID']}: attempt started.**")
+            _post_fix_result(number, recipe, "FAILED at precondition", code, output)
+            return {**base, "outcome": "FAILED", "reason": f"precondition exited {code}"}
+    # Checkpoint before the mutating action, so an interrupted attempt is never blindly repeated.
     post_comment(number, f"{marker}\n**Recorded fix {recipe['ID']}: attempt started.**")
     code, output = run_fix_script(recipe["ACTION"], number)
     stage = "action"
@@ -252,12 +295,7 @@ def attempt_fix(number: int, block: str) -> dict[str, Any]:
         stage = "success check"
     passed = code == 0 and stage == "success check"
     result = "success check passed" if passed else f"FAILED at {stage}"
-    post_comment(number, (
-        f"**Recorded fix {recipe['ID']}: {result}** (exit code {code}).\n"
-        f"Action: `{recipe['ACTION']}`. Check: `{recipe['CHECK']}`.\n"
-        "Self-checked by the triage runner; not independently verified.\n"
-        f"```\n{output or '(no output)'}\n```"
-    ))
+    _post_fix_result(number, recipe, result, code, output)
     if not passed:
         return {**base, "outcome": "FAILED", "reason": f"{stage} exited {code}"}
     endpoint = f"repos/{OWNER}/{REPO}/issues/{number}"
@@ -440,7 +478,12 @@ def render_handoff(source: dict[str, Any], route: dict[str, Any],
         recipe_context = (
             "\nTRAINING REVIEW: canonical training sources were read; no matching executable recipe was found.\n"
         )
-    if attempt:
+    if attempt and attempt.get("outcome") == "NOT_APPLICABLE":
+        recipe_context += (
+            f"\nRECORDED FIX: not applicable yet - {attempt['reason']}. "
+            "No attempt marker was written; a later triage run may retry it.\n"
+        )
+    elif attempt:
         recipe_context += (
             f"\nRECORDED FIX ATTEMPT: {attempt['outcome']} - {attempt['reason']}. "
             "See the source issue comments. Do not repeat it unchanged.\n"
@@ -909,6 +952,9 @@ def main() -> None:
         "resolution_claimed": cleared > 0,
         "source_issues_closed": cleared,
         "errors": sum(record.get("status") == "ERROR" for record in records),
+        "recipe_failures": sum(
+            (record.get("attempt") or {}).get("outcome") == "FAILED" for record in records
+        ),
         "training_sources_read": list(training.keys()),
         "documented_recipe_blocks_found": sum(
             len(re.findall(r"(?m)^TRIAGE_RECIPE_BEGIN\s*$", value)) for value in training.values()
@@ -930,6 +976,7 @@ def main() -> None:
             out.write(f"- Gemini routes: **{inference_counts['gemini']}** "
                       f"(skipped {inference_counts['skipped']}, failed {inference_counts['failed']})\n")
             out.write(f"- Issues cleared by recorded fix (self-checked): **{cleared}**\n")
+            out.write(f"- Recorded-fix failures: **{report['recipe_failures']}**\n")
             out.write(f"- Issues that errored: **{report['errors']}**\n\n")
             out.write("| Source | Task | State | Chair | Claimed by | Inference | Blocker |\n"
                       "|---:|---:|---|---|---|---|---|\n")
