@@ -1,0 +1,24 @@
+name: Kick Pulse 322-324 (temporary)
+on:
+  pull_request:
+    types: [opened]
+    branches: [main]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  kick:
+    if: github.head_ref == 'grok/kick-pulse-322-324-20261208T2057Z'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch Pulse for 322, 323, and 324
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set +e
+          fail=0
+          gh workflow run icarus-pulse.yml --ref main -f task_issue=322 || fail=1
+          gh workflow run icarus-pulse.yml --ref main -f task_issue=323 || fail=1
+          gh workflow run icarus-pulse.yml --ref main -f task_issue=324 || fail=1
+          exit "$fail"
