@@ -240,7 +240,7 @@ class DutyRunnerTests(unittest.TestCase):
     def start_backlog(self):
         os.environ["GITHUB_EVENT_NAME"] = "schedule"
         os.environ["ICARUS_DUTY_VERIFIER_USER_ID"] = "102"
-        self.issues.append({**issue(9, title="[READY] Verify artifact"), "state": "open"})
+        self.issues.append({**issue(9, title="[READY] Verify artifact", body="[TO] [WORK]"), "state": "open"})
         row = self.run_pulse()
         return row["dispatch_receipts"][0]["dispatch_comment_id"]
 
@@ -595,7 +595,7 @@ class DutyRunnerTests(unittest.TestCase):
               patch.object(pilot_state, "load_policy", return_value=(policy, "digest"))):
             record = self.run_pulse()
         self.assertEqual(record["dispatch_receipts"][0]["task_id"], "BACKLOG-7")
-        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CLAUDE]")
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[GROK]")
 
     def test_any_executor_falls_back_to_claude_when_no_enrolled_worker_is_available(self):
         self.comments[6] = [comment(10, task("ANY-CLAUDE").replace(
@@ -608,7 +608,7 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CLAUDE]")
         self.assertEqual(self.posts[0].splitlines()[2], "Target Chair: [CLAUDE]")
 
-    def test_any_executor_bypasses_heartbeat_but_respects_benched_seats(self):
+    def test_any_executor_uses_grok_when_claude_is_benched(self):
         self.comments[6] = [comment(10, task("ANY-DIRECT").replace(
             "Target Chair: [WORK]", "Target Chair: [ANY]"))]
         reporters = {"CODEX": 101}
@@ -617,8 +617,8 @@ class DutyRunnerTests(unittest.TestCase):
               patch.object(runner, "load_benched_seats", return_value={"SOL", "CLAUDE"})):
             record = self.run_pulse()
         self.assertEqual(record["held_specialist_routes"], [])
-        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CODEX]")
-        self.assertIn("Target Chair: [CODEX]", self.posts[0])
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[GROK]")
+        self.assertIn("Target Chair: [GROK]", self.posts[0])
 
     def add_seat_reports(self, reporters, state, at="2026-11-08T14:02:00Z"):
         for i, (seat, uid) in enumerate(reporters.items()):
@@ -897,7 +897,7 @@ class DutyRunnerTests(unittest.TestCase):
         self.comments[6] = canary_comments("CANARY-INTAKE-001")
         self.issues += [
             {**issue(7, title="[P0] [READY] Untrusted", association="CONTRIBUTOR"), "state": "open"},
-            {**issue(18, title="[READY] Authorized"), "state": "open"},
+            {**issue(18, title="[READY] Authorized", body="[TO] [WORK]"), "state": "open"},
         ]
         waiting = [{"task_id": "CANARY-INTAKE-001", "dispatch_comment_id": 11}]
 
@@ -1085,9 +1085,9 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertEqual(candidate[2], "[ANY]")
         reporters = {"CODEX": 10, "SOL": 11, "LUNA": 12, "GRACE": 13}
         states = {seat: "available" for seat in reporters}
-        self.assertEqual(runner.available_dispatch_chair("[ANY]", states, reporters, {"CODEX"}, code_task=True), "[SOL]")
-        self.assertIsNone(runner.available_dispatch_chair(
-            "[ANY]", states, reporters, set(reporters) | {"CLAUDE"}, code_task=True))
+        self.assertEqual(runner.available_dispatch_chair("[ANY]", states, reporters, {"CODEX"}, code_task=True), "[CLAUDE]")
+        self.assertEqual(runner.available_dispatch_chair(
+            "[ANY]", states, reporters, set(reporters) | {"CLAUDE"}, code_task=True), "[GROK]")
         self.assertEqual(runner.available_dispatch_chair("[ANY]", states, reporters, set(reporters), code_task=True),
                          "[CLAUDE]")
 
@@ -1145,8 +1145,8 @@ class DutyRunnerTests(unittest.TestCase):
             record = self.run_pulse()
         self.assertEqual(record["backlog_claim"]["issue_number"], 43)
         self.assertEqual(record["dispatch_receipts"][0]["task_id"], "BACKLOG-43")
-        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CLAUDE]")
-        self.assertIn("Target Chair: [CLAUDE]", self.comments[43][-1]["body"])
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[GROK]")
+        self.assertIn("Target Chair: [GROK]", self.comments[43][-1]["body"])
         self.assertEqual(record["monitor_only_events"], [])
 
     def test_claude_backlog_task_is_admitted_as_scheduled_pickup_chair(self):
@@ -1166,8 +1166,48 @@ class DutyRunnerTests(unittest.TestCase):
             self.assertIn(seat, benched)
             self.assertIsNone(runner.direct_dispatch_chair(f"[{seat}]", benched))
         self.assertNotIn("CLAUDE", benched)
+        self.assertNotIn("GROK", benched)
         self.assertEqual(runner.direct_dispatch_chair("[CLAUDE]", benched), "[CLAUDE]")
+        self.assertEqual(runner.direct_dispatch_chair("[GROK]", benched), "[GROK]")
         self.assertEqual(runner.direct_dispatch_chair("[ANY]", benched), "[CLAUDE]")
+
+    def test_grok_is_a_chair_and_a_named_backlog_is_admitted(self):
+        self.assertIn("[GROK]", runner.CHAIRS)
+        candidate = runner.backlog_candidate({**issue(44, title="[T1] [REQUESTED] Grok task",
+            body="[TO] [GROK]\n[STATUS] REQUESTED\n[ACTIVE_OWNER] NONE\n[COST] €0"), "state": "open"})
+        self.assertIsNotNone(candidate)
+        self.assertEqual(candidate[2], "[GROK]")
+        self.assertEqual(runner.direct_dispatch_chair("[GROK]", {"CODEX", "SOL", "LUNA", "GRACE", "WORK"}), "[GROK]")
+
+    def test_any_resolves_to_claude_or_grok_and_not_the_benched_fallback_order(self):
+        even = {"number": 42, "title": "untargeted", "body": "[TO] [ANY]"}
+        odd = {"number": 43, "title": "untargeted", "body": "[TO] [ANY]"}
+        self.assertEqual(runner.any_agent_for(even), "CLAUDE")
+        self.assertEqual(runner.any_agent_for(odd), "GROK")
+        self.assertEqual(runner.direct_dispatch_chair("[ANY]", set(), issue=even), "[CLAUDE]")
+        self.assertEqual(runner.direct_dispatch_chair("[ANY]", set(), issue=odd), "[GROK]")
+        named = {"number": 43, "title": "send this to [CLAUDE]", "body": ""}
+        self.assertEqual(runner.any_agent_for(named), "CLAUDE")
+        both = {"number": 42, "title": "[CLAUDE] or [GROK]", "body": ""}
+        self.assertEqual(runner.any_agent_for(both), "CLAUDE")
+        reporters = {"CODEX": 10, "SOL": 11}
+        states = {seat: "available" for seat in reporters}
+        self.assertEqual(
+            runner.available_dispatch_chair("[ANY]", states, reporters, set(), code_task=True, issue=odd),
+            "[GROK]",
+        )
+        self.assertNotIn(
+            runner.direct_dispatch_chair("[ANY]", {"CODEX"}, issue=odd),
+            {"[CODEX]", "[SOL]", "[LUNA]", "[GRACE]", "[WORK]"},
+        )
+        self.assertEqual(runner.direct_dispatch_chair("[ANY]", {"CLAUDE"}, issue=even), "[GROK]")
+        self.assertIsNone(runner.direct_dispatch_chair("[ANY]", {"CLAUDE", "GROK"}, issue=even))
+
+    def test_missing_to_field_defaults_to_any(self):
+        candidate = runner.backlog_candidate({**issue(45, title="[T1] [REQUESTED] Unaddressed task",
+            body="[STATUS] REQUESTED\n[ACTIVE_OWNER] NONE\n[COST] €0"), "state": "open"})
+        self.assertIsNotNone(candidate)
+        self.assertEqual(candidate[2], "[ANY]")
 
 def test_legacy_module_reexports_packaged_implementation():
     assert legacy_runner.main is runner.main
