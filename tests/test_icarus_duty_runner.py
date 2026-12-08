@@ -367,6 +367,18 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertEqual(record["loop_state"], "DISPATCHED")
         self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CLAUDE]")
 
+    def test_wake_without_a_live_dispatch_does_not_block_a_backlog_claim(self):
+        os.environ["GITHUB_EVENT_NAME"] = "schedule"
+        os.environ["ICARUS_DUTY_VERIFIER_USER_ID"] = "102"
+        body = "[TO] [CLAUDE]\nScope: reconcile the open items."
+        self.issues.append({**issue(9, title="[P0] [REQUESTED] Woken", body=body), "state": "open"})
+        self.comments[runner.WAKE_ISSUE] = [comment(
+            31, f"{runner.TEAMCHAT_WAKE_HEADER} NEW_TASK #9\nTARGET: CLAUDE\nTASK_ID: BACKLOG-9",
+            association="NONE", author="github-actions[bot]")]
+        record = self.run_pulse()
+        self.assertEqual(record["backlog_claim"]["issue_number"], 9)
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CLAUDE]")
+
     def test_unreleased_dispatch_still_blocks_a_second_claim(self):
         os.environ["GITHUB_EVENT_NAME"] = "schedule"
         os.environ["ICARUS_DUTY_VERIFIER_USER_ID"] = "102"

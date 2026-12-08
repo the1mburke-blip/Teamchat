@@ -1075,7 +1075,9 @@ def monitor_issues(repo, mailbox, token, record):
         wake_body = wake_comment.get("body") or ""
         if wake_body.startswith(TEAMCHAT_WAKE_HEADER):
             task_marker = re.search(r"^TASK_ID: ([^\r\n]+)$", wake_body, re.MULTILINE)
-            if task_marker:
+            # A backlog task's live dispatch is read from its own open issue thread. A wake
+            # alone must not hold it: after its dispatch is released, no dispatch remains.
+            if task_marker and not re.fullmatch(r"BACKLOG-[0-9]+", task_marker[1].strip()):
                 dispatched.add(task_marker[1].strip())
     dispatched_sources = {
         int(source[1]) for packet in dispatch_packets
