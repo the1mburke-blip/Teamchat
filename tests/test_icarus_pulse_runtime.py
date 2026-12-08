@@ -513,6 +513,29 @@ class PulseRuntimeTests(unittest.TestCase):
             other = runtime.tool_comment_issue({"number": 45, "body": "TAKEOVER RESULT: other issue"})
             self.assertTrue(other.startswith("COMMENTED"), other)
 
+    def test_takeover_limit_survives_failed_readback_and_markdown_and_ignores_blocked(self):
+        calls = []
+
+        def api(method, path, body=None):
+            calls.append(path)
+            return 201, json.dumps({"url": "https://api.github.com/c/1", "html_url": "https://github.com/c/1"})
+
+        def get(method, url, *a, **k):
+            return 200, json.dumps({"body": "unrelated"})  # readback never matches
+
+        with patch.multiple(runtime, REPO="o/r", GH_TOKEN="ghs_fixture_token_value", COMMENTS_POSTED=[], TAKEOVER_ATTEMPTS=set()), \
+             patch.object(runtime, "_api", side_effect=api), patch.object(runtime, "http", side_effect=get):
+            first = runtime.tool_comment_issue({"number": 50, "body": "TAKEOVER RESULT: one"})
+            self.assertIn("readback FAILED", first)
+            n_calls = len(calls)
+            second = runtime.tool_comment_issue({"number": 50, "body": "**takeover result:** two"})
+            self.assertTrue(second.startswith("DENIED"), second)
+            self.assertEqual(len(calls), n_calls)
+            blocked = runtime.tool_comment_issue({"number": 51, "body": "TAKEOVER BLOCKED: no access"})
+            self.assertTrue(blocked.startswith("COMMENTED"), blocked)
+            result = runtime.tool_comment_issue({"number": 51, "body": "TAKEOVER RESULT: later"})
+            self.assertTrue(result.startswith("COMMENTED"), result)
+
     def test_missing_or_incomplete_receipt_blocks_inference(self):
         with patch.object(runtime, "pulse_artifacts", side_effect=[[], []]):
             runtime.pulse_reserve()

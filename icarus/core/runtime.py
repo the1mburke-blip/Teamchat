@@ -829,6 +829,15 @@ def _api(method, path, body=None):
     return http(method, f"https://api.github.com/repos/{REPO}/{path}", body, timeout=30)
 
 
+TAKEOVER_ATTEMPTS = set()
+
+
+def _is_takeover_result(body):
+    """True for a TAKEOVER comment that is not a BLOCKED notice, ignoring case and markdown decoration."""
+    head = str(body).lstrip(" \t*_`#>").upper()
+    return head.startswith("TAKEOVER") and not head.startswith("TAKEOVER BLOCKED")
+
+
 def tool_comment_issue(args):
     n = _pnum(args)
     body = redact(str(args.get("body", "")).strip())[:6000]
@@ -836,11 +845,13 @@ def tool_comment_issue(args):
         return "DENIED: need number and body"
     if not REPO or not GH_TOKEN:
         return "DENIED: no GitHub token/repo in this run"
-    if body.startswith("TAKEOVER") and any(pn == n and pb.startswith("TAKEOVER") for pn, pb in COMMENTS_POSTED):
+    if _is_takeover_result(body) and (n in TAKEOVER_ATTEMPTS or any(pn == n and _is_takeover_result(pb) for pn, pb in COMMENTS_POSTED)):
         return f"DENIED: a TAKEOVER comment was already posted on #{n} in this run; one per task"
     c, t = _api("POST", f"issues/{n}/comments", {"body": "[ICARUS via runtime] " + body})
     if c != 201:
         return f"COMMENT FAILED: HTTP {c} {redact(t)[:200]}"
+    if _is_takeover_result(body):
+        TAKEOVER_ATTEMPTS.add(n)  # counts once the POST succeeded, even if the readback below fails
     try:
         j = json.loads(t)
         c2, t2 = http("GET", j["url"], timeout=20)
@@ -1230,6 +1241,7 @@ def main(pulse_issue=None, self_task=False):
     TOOL_RESULTS.clear()
     EFFECTS.clear()
     COMMENTS_POSTED.clear()
+    TAKEOVER_ATTEMPTS.clear()
     CUR_STEP["n"] = 0
     USAGE.update(usage_today())
     if pulse_issue is None:

@@ -203,20 +203,38 @@ def infer(issue: dict[str, Any], agents: tuple[str, ...]) -> tuple[dict[str, str
 _AUTHOR_CANNOT_GRADE = re.compile(r"\bauthor\s*\(\s*(claude|grok)\s*\)\s+cannot\s+grade\b", re.IGNORECASE)
 
 
+_QUOTED = re.compile(r'"[^"\n]*"|\u201c[^\u201d\n]*\u201d|`[^`\n]*`')
+
+
+def barred_authors(issue: dict[str, Any]) -> set[str]:
+    """Agents the issue bars from grading it. Quoted or code-formatted mentions do not count."""
+    text = f"{issue.get('title') or ''}\n{issue.get('body') or ''}"
+    text = _QUOTED.sub(" ", text)
+    return {name.upper() for name in _AUTHOR_CANNOT_GRADE.findall(text)}
+
+
 def independent_agents(issue: dict[str, Any], agents: tuple[str, ...]) -> tuple[str, ...]:
     """Drop an agent the issue says may not grade it ("Author (Claude) cannot grade").
 
     Never returns an empty list: if every agent is excluded the original list is kept.
     """
-    text = f"{issue.get('title') or ''}\n{issue.get('body') or ''}"
-    barred = {name.upper() for name in _AUTHOR_CANNOT_GRADE.findall(text)}
+    barred = barred_authors(issue)
     rest = tuple(agent for agent in agents if agent not in barred)
     return rest or agents
 
 
+def _note_reason(route: dict[str, Any], note: str | None) -> None:
+    """Put the note where the route comment and triage-report.json actually show it."""
+    if note:
+        suffix = f" [independence: {note}]"
+        route["reason"] = scrub(str(route.get("reason") or ""), max(0, 400 - len(suffix))).rstrip() + suffix
+
+
 def decide(issue: dict[str, Any], agents: tuple[str, ...] | None = None) -> dict[str, Any]:
     """Always return a usable route. Failures are recorded, never dropped."""
-    chosen = independent_agents(issue, agents or allowed_agents())
+    offered = agents or allowed_agents()
+    chosen = independent_agents(issue, offered)
+    note = "every agent is barred by the independence rule; routed anyway" if set(offered) <= barred_authors(issue) else None
     try:
         route, inference, error = infer(issue, chosen)
     except Exception as exc:
@@ -228,7 +246,11 @@ def decide(issue: dict[str, Any], agents: tuple[str, ...] | None = None) -> dict
         route["inference"] = inference
         route["inference_error"] = scrub(error or "gemini returned no route", 300)
         route["model"] = None
+        route["independence_note"] = note
+        _note_reason(route, note)
         return route
+    route["independence_note"] = note
+    _note_reason(route, note)
     route["inference"] = "gemini"
     route["inference_error"] = None
     return route
