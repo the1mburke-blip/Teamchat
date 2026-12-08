@@ -1159,6 +1159,16 @@ class DutyRunnerTests(unittest.TestCase):
             {"SOL"},
         )
 
+    def test_repo_lineup_benches_every_seat_except_claude(self):
+        state = Path(runner.__file__).resolve().parents[2] / "icarus" / "memory" / "current-state.md"
+        benched = runner.benched_seats_from_text(state.read_text(encoding="utf-8"))
+        for seat in ("CODEX", "SOL", "LUNA", "GRACE", "WORK"):
+            self.assertIn(seat, benched)
+            self.assertIsNone(runner.direct_dispatch_chair(f"[{seat}]", benched))
+        self.assertNotIn("CLAUDE", benched)
+        self.assertEqual(runner.direct_dispatch_chair("[CLAUDE]", benched), "[CLAUDE]")
+        self.assertEqual(runner.direct_dispatch_chair("[ANY]", benched), "[CLAUDE]")
+
 def test_legacy_module_reexports_packaged_implementation():
     assert legacy_runner.main is runner.main
 

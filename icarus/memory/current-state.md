@@ -63,3 +63,11 @@ Michael's owner-requested failure and allowance snapshot procedure have been wri
 - **Operational requirement:** disclose the actual blocker, relevant evidence, and legitimate recovery routes; pursue the task to its verified effect; never misreport incomplete work as complete.
 - **Production boundary:** The current isolated Icarus–Hermes pilot, its test sweep, and learning writeback do not authorize production activation. Any proposal to lift an earlier prohibition is not itself owner authorization.
 - **Verification boundary:** All linked files were read back from GitHub. Whether a particular fresh Icarus runtime session has loaded and followed the contract remains untested; no claim of live uptake.
+
+## 2026-12-08 — Repo lineup: GitHub carries technical work for Claude and Grok only [CLAUDE]
+
+- **Proposed by:** Michael (direct instruction, 2026-12-08: "Notion is for team work. GitHub is technical work that's just you and grokbot."). **Executed by:** Claude, draft PR on Teamchat. External spend EUR 0.
+- **Lineup:** repo-based tasks go to Claude and Grok only. Codex is benched. Sol is benched. Luna is benched. Grace is benched. Work is benched. Do not newly delegate repo tasks to CODEX, SOL, LUNA, GRACE or WORK. Team work belongs on Notion.
+- **How the runner applies it:** `load_benched_seats` in `icarus/core/duty_runner.py` reads every "<Seat> is benched" statement in this file. A task named for a benched seat is held (`held_specialist_routes`, reason "<SEAT> is benched in current-state.md") and not dispatched; an `[ANY]` task resolves to `[CLAUDE]`. A backlog issue with no `TO` field defaults to `[WORK]`, so it is held until someone names an owner.
+- **What this entry does not do:** it does not release, invalidate or edit any existing claim, wake or issue, and it does not change the retired receipt chain. Grok is not a duty-runner chair: how Grok picks up a repo handoff is not defined in the runner and was not verified.
+- **Not yet verified:** the effect on a live scheduled Pulse run. Regression test: `test_repo_lineup_benches_every_seat_except_claude`.
