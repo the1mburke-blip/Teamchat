@@ -91,10 +91,17 @@ def is_code_task(value):
 def any_agent_for(issue=None):
     """Pick CLAUDE or GROK the way triage fallback_route does.
 
-    One named chair in the issue text wins. Otherwise the issue number
-    rotates across ANY_AGENTS. Missing number stays on the first agent.
+    A bot-authored triage wrapper that triage routed (agent-routed plus exactly one
+    of agent-claude / agent-grok) keeps the chair triage chose. Otherwise one named
+    chair in the issue text wins, then the issue number rotates across ANY_AGENTS.
+    Missing number stays on the first agent.
     """
     issue = issue or {}
+    if triage_agent_task(issue):
+        labels = {normalized(label.get("name", "")) for label in issue.get("labels", [])}
+        chosen = [agent for agent in ANY_AGENTS if f"AGENT {agent}" in labels]
+        if "AGENT ROUTED" in labels and len(chosen) == 1:
+            return chosen[0]
     text = f"{issue.get('title') or ''}\n{issue.get('body') or ''}".upper()
     named = [agent for agent in ANY_AGENTS if f"[{agent}]" in text]
     if len(named) == 1:

@@ -1228,6 +1228,38 @@ class DutyRunnerTests(unittest.TestCase):
             self.assertFalse(runner.triage_agent_task(wrong), chair)
             self.assertEqual(runner.direct_dispatch_chair(f"[{chair}]", {"WORK"}), f"[{chair}]")
 
+    def test_routed_any_wrapper_keeps_the_chair_triage_chose(self):
+        def wrapper(number, labels):
+            return {
+                **issue(number, title="[ANY AGENT][REQUESTED] Resolve Teamchat issue #8: Fix it", body=(
+                    "<!-- triage-agent-task:v2 source=8 -->\n[TASK_ID] TEAMCHAT-TRIAGE-8\n"
+                    "[FROM] [TEAMCHAT TRIAGE]\n[TO] [ANY AVAILABLE EXECUTOR]\n[STATUS] REQUESTED\n"
+                    "[ACTIVE_OWNER] NONE\n[COST] €0\n\n"
+                    "SOURCE ISSUE: https://github.com/example/Teamchat/issues/8\n"
+                ), association="NONE"),
+                "state": "open", "user": {"login": "github-actions[bot]"},
+                "labels": [{"name": name} for name in ("agent-any", "triage-agent-task", *labels)],
+            }
+        # The label wins over issue-number rotation (even and odd numbers).
+        for number in (50, 51):
+            self.assertEqual(runner.direct_dispatch_chair(
+                "[ANY]", {"WORK"}, issue=wrapper(number, ("agent-routed", "agent-grok"))), "[GROK]")
+            self.assertEqual(runner.direct_dispatch_chair(
+                "[ANY]", {"WORK"}, issue=wrapper(number, ("agent-routed", "agent-claude"))), "[CLAUDE]")
+        # Benched chair falls to the other agent.
+        self.assertEqual(runner.direct_dispatch_chair(
+            "[ANY]", {"WORK", "GROK"}, issue=wrapper(50, ("agent-routed", "agent-grok"))), "[CLAUDE]")
+        # Both labels, neither label, or no agent-routed: rotate as before.
+        for labels in (("agent-routed", "agent-claude", "agent-grok"), ("agent-routed",),
+                       ("agent-grok",)):
+            self.assertEqual(runner.direct_dispatch_chair(
+                "[ANY]", {"WORK"}, issue=wrapper(50, labels)),
+                runner.resolve_any_chair({"number": 50}, {"WORK"}), labels)
+        # A label on an issue the bot did not write is not trusted.
+        forged = {**wrapper(51, ("agent-routed", "agent-grok")), "user": {"login": "someone"}}
+        self.assertEqual(runner.direct_dispatch_chair("[ANY]", {"WORK"}, issue=forged),
+                         runner.resolve_any_chair({"number": 51}, {"WORK"}))
+
 def test_legacy_module_reexports_packaged_implementation():
     assert legacy_runner.main is runner.main
 
