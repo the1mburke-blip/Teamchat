@@ -479,3 +479,101 @@ def test_documented_recipe_for_single_term_recipe_needs_that_one_term():
     training = {"TRAINING_MATRIX.md": _recipe_block("onlyterm")}
     assert github_intake.documented_recipe_for({"title": "nothing relevant", "body": ""}, training) is None
     assert github_intake.documented_recipe_for({"title": "onlyterm present", "body": ""}, training) is not None
+
+
+# --- Recorded fix: stale-compliance-tracker (TRAINING_MATRIX.md HV-EXP-197) ---
+
+def _load_fix(name: str):
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    fixes = Path(__file__).resolve().parents[1] / "triage_agent" / "fixes"
+    if str(fixes) not in sys.path:
+        sys.path.insert(0, str(fixes))
+    spec = importlib.util.spec_from_file_location(name, fixes / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _FakeRepo:
+    def __init__(self, issues):
+        self.issues = issues
+        self.comments: dict[int, list[dict]] = {}
+        self.posts: list[tuple[str, dict]] = []
+
+    def get(self, endpoint):
+        return dict(self.issues[int(endpoint.rsplit("/", 1)[1])])
+
+    def get_pages(self, endpoint):
+        number = int(endpoint.split("/issues/")[1].split("/")[0])
+        return list(self.comments.get(number, []))
+
+    def post(self, endpoint, payload):
+        assert endpoint.endswith("/comments")
+        number = int(endpoint.split("/issues/")[1].split("/")[0])
+        self.posts.append((endpoint, payload))
+        self.comments.setdefault(number, []).append({"body": payload["body"]})
+        return {}
+
+
+_ENV = {"GITHUB_REPOSITORY": "o/r", "TRIAGE_ISSUE_NUMBER": "307"}
+
+
+def _tracker_repo(tracked_state="closed", reason="completed", tracked_pr=False, title=None):
+    tracked = {"number": 146, "state": tracked_state, "state_reason": reason,
+               "closed_at": "2026-12-01T00:00:00Z"}
+    if tracked_pr:
+        tracked["pull_request"] = {"url": "x"}
+    return _FakeRepo({
+        307: {"number": 307, "state": "open",
+              "title": title or "[T1] [REQUESTED] ChatGPT 6: Compliance tracker for task #146 (12-rule audit)"},
+        146: tracked,
+    })
+
+
+def _run(module, repo):
+    if hasattr(module, "TITLE"):
+        return module.main(get=repo.get, get_pages=repo.get_pages, post=repo.post, env=_ENV)
+    return module.main(get=repo.get, get_pages=repo.get_pages, env=_ENV)
+
+
+def test_stale_tracker_action_and_check_pass_when_tracked_task_closed_completed():
+    action, check = _load_fix("stale_tracker_close"), _load_fix("stale_tracker_close_check")
+    repo = _tracker_repo()
+    assert _run(check, repo) == 1  # no evidence comment yet
+    assert _run(action, repo) == 0
+    assert len(repo.posts) == 1 and "tracked task #146 is closed" in repo.posts[0][1]["body"]
+    assert _run(action, repo) == 0 and len(repo.posts) == 1  # idempotent
+    assert _run(check, repo) == 0
+
+
+def test_stale_tracker_changes_nothing_unless_provably_stale():
+    action, check = _load_fix("stale_tracker_close"), _load_fix("stale_tracker_close_check")
+    for repo in (_tracker_repo(tracked_state="open", reason=None),
+                 _tracker_repo(reason="not_planned"),
+                 _tracker_repo(tracked_pr=True),
+                 _tracker_repo(title="[T1] [PARTIAL] Compliance tracker: Claude scheduled run 28 Nov (#308, PR #310)")):
+        assert _run(action, repo) == 1
+        assert repo.posts == []
+        assert _run(check, repo) == 1
+
+
+def test_stale_tracker_recipe_block_in_training_matrix_is_runnable_and_narrow():
+    from pathlib import Path
+    from triage_agent import github_intake
+
+    root = Path(__file__).resolve().parents[1]
+    training = {"TRAINING_MATRIX.md": (root / "TRAINING_MATRIX.md").read_text(encoding="utf-8")}
+    block = github_intake.documented_recipe_for(
+        {"title": "ChatGPT 6: Compliance tracker for task #146 (12-rule audit)", "body": ""}, training)
+    assert block is not None
+    recipe = github_intake.parse_recipe(block, root=root)
+    assert recipe["ID"] == "stale-compliance-tracker"
+    assert recipe["ACTION"] == "triage_agent/fixes/stale_tracker_close.py"
+    assert recipe["CHECK"] == "triage_agent/fixes/stale_tracker_close_check.py"
+    for title in ("[T1] [PARTIAL] Compliance tracker: Claude scheduled run 28 Nov",
+                  "[T1] [PASS] Compliance tracker — Icarus technical build architecture",
+                  "Repo worker Hermes governance/security fit"):
+        assert github_intake.documented_recipe_for({"title": title, "body": ""}, training) is None
