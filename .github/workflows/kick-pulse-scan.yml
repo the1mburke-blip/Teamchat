@@ -1,0 +1,18 @@
+name: Kick Pulse full scan (temporary)
+on:
+  pull_request:
+    types: [opened]
+    branches: [main]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  kick:
+    if: github.head_ref == 'grok/kick-pulse-scan-20261208T2051Z'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch full-scan Pulse on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run icarus-pulse.yml --ref main
