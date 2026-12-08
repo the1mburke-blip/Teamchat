@@ -2,6 +2,7 @@ import base64
 import importlib
 import json
 import re
+from pathlib import Path
 
 from triage_agent import (
     AgentProfile, ExecutionResult, Priority, RiskLevel, Task, TaskStatus,
@@ -20,6 +21,9 @@ def _fake_github(issues=None, break_readback=False):
         "issues": {int(n): dict(i) for n, i in (issues or {}).items()},
         "comments": {int(n): [] for n in (issues or {})},
         "next_number": max([*(int(n) for n in (issues or {})), 100]) + 1,
+        "issue_gets": {},
+        "comment_gets": {},
+        "writes": [],
     }
 
     def fake_gh(method, endpoint, payload=None):
@@ -30,24 +34,39 @@ def _fake_github(issues=None, break_readback=False):
         match = re.search(r"/issues/(\d+)/comments$", endpoint)
         if method == "POST" and match:
             number = int(match.group(1))
+            state["writes"].append(("POST", endpoint))
             comment = {"id": len(state["comments"].setdefault(number, [])) + 1, "body": payload["body"]}
             state["comments"][number].append(comment)
             return comment
         match = re.search(r"/issues/(\d+)/labels$", endpoint)
         if method == "POST" and match:
             number = int(match.group(1))
-            state["issues"][number]["labels"] = [{"name": name} for name in payload["labels"]]
-            return state["issues"][number]["labels"]
+            state["writes"].append(("POST", endpoint))
+            current = state["issues"][number].setdefault("labels", [])
+            names = {str(item.get("name")) for item in current}
+            for name in payload["labels"]:
+                if name not in names:
+                    current.append({"name": name})
+                    names.add(name)
+            return list(current)
         match = re.search(r"/issues/(\d+)$", endpoint)
         if method == "GET" and match:
             number = int(match.group(1))
+            state["issue_gets"][number] = state["issue_gets"].get(number, 0) + 1
             issue = dict(state["issues"][number])
             if break_readback:
                 issue["state"] = "closed"
             return issue
+        if method == "PATCH" and match and payload and payload.get("state") == "closed":
+            number = int(match.group(1))
+            state["writes"].append(("PATCH", endpoint))
+            state["issues"][number]["state"] = "closed"
+            state["issues"][number]["state_reason"] = payload.get("state_reason")
+            return dict(state["issues"][number])
         if method == "POST" and endpoint.endswith("/issues"):
             number = state["next_number"]
             state["next_number"] += 1
+            state["writes"].append(("POST", endpoint))
             state["issues"][number] = {"number": number, "state": "open",
                                         "title": payload["title"], "body": payload["body"], "labels": []}
             state["comments"][number] = []
@@ -64,7 +83,9 @@ def _fake_github(issues=None, break_readback=False):
             return list(state["issues"].values())
         match = re.search(r"/issues/(\d+)/comments\?per_page=100$", endpoint)
         if match:
-            return list(state["comments"].get(int(match.group(1)), []))
+            number = int(match.group(1))
+            state["comment_gets"][number] = state["comment_gets"].get(number, 0) + 1
+            return list(state["comments"].get(number, []))
         raise AssertionError(endpoint)
 
     return fake_gh, fake_pages, state
@@ -262,16 +283,19 @@ def test_pass_without_required_evidence_is_never_returned():
     assert agent.dispatch("TASK-1").status is TaskStatus.PARTIAL
 
 
-def test_main_creates_any_agent_handoff_for_new_eligible_issue(monkeypatch, tmp_path):
+def test_main_creates_named_agent_handoff_for_new_eligible_issue(monkeypatch, tmp_path):
     """main() end-to-end, against current entry points gh()/pages(): one new,
-    unskipped, unrecipe'd issue must get a generic ANY AGENT handoff, with the
-    handoff's own write-then-read checks all actually passing."""
+    unskipped, unrecipe'd issue gets a CLAUDE or GROK handoff. With no Gemini
+    key the deterministic fallback is recorded, and the handoff is read back
+    twice before success is reported."""
     from triage_agent import github_intake
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("TRIAGE_DRY_RUN", raising=False)
     monkeypatch.setattr(github_intake, "OWNER", "owner")
     monkeypatch.setattr(github_intake, "REPO", "repo")
-    fake_gh, fake_pages, _ = _fake_github(issues={
+    fake_gh, fake_pages, state = _fake_github(issues={
         501: {"number": 501, "state": "open", "title": "Investigate a documentation gap",
               "body": "Read-only investigation requested.", "labels": [], "user": {"login": "owner"}},
     })
@@ -283,12 +307,30 @@ def test_main_creates_any_agent_handoff_for_new_eligible_issue(monkeypatch, tmp_
     report = json.loads((tmp_path / "triage-report.json").read_text())
     assert report["new_handoffs_created"] == 1
     assert report["errors"] == 0
+    assert report["inference_skipped"] == 1
     record = report["records"][0]
     assert record["source_issue"] == 501
     assert record["status"] == "AWAITING_AGENT_CLAIM"
     assert record["assigned_to"] is None
+    assert record["delegated_to"] == "GROK"
+    assert record["inference"] == "skipped"
+    assert "GEMINI_API_KEY missing" in record["inference_error"]
     assert record["resolution_claimed"] is False
+    assert record["readbacks"] == 2
+    assert record["readback_pass"] is True
     assert record["task_issue"] == 502
+    task = state["issues"][502]
+    assert task["title"].startswith("[GROK][REQUESTED] Resolve Teamchat issue #501:")
+    assert "<!-- triage-agent-task:v2 source=501 -->" in task["body"]
+    assert "[TO] [GROK]" in task["body"]
+    assert "[SCOPE]" in task["body"]
+    assert "\nEVIDENCE:\n" in task["body"]
+    assert "\nLINKS:\n" in task["body"]
+    assert "https://github.com/owner/repo/issues/501" in task["body"]
+    labels = {item["name"] for item in task["labels"]}
+    assert {"agent-grok", "triage-agent-task", "task"} <= labels
+    assert "agent-any" not in labels
+    assert state["issue_gets"][502] >= 2
 
 
 def test_skip_reason_hands_off_only_protected_and_external_work(monkeypatch):
@@ -577,3 +619,442 @@ def test_stale_tracker_recipe_block_in_training_matrix_is_runnable_and_narrow():
                   "[T1] [PASS] Compliance tracker — Icarus technical build architecture",
                   "Repo worker Hermes governance/security fit"):
         assert github_intake.documented_recipe_for({"title": title, "body": ""}, training) is None
+
+
+def _run_intake(monkeypatch, tmp_path, issues, env=None):
+    from triage_agent import github_intake
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("TRIAGE_DRY_RUN", raising=False)
+    monkeypatch.delenv("TRIAGE_CANDIDATE_BATCH", raising=False)
+    monkeypatch.delenv("TRIAGE_BACKLOG_BATCH", raising=False)
+    monkeypatch.delenv("TRIAGE_AGENTS", raising=False)
+    for key, value in (env or {}).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(github_intake, "OWNER", "owner")
+    monkeypatch.setattr(github_intake, "REPO", "repo")
+    fake_gh, fake_pages, state = _fake_github(issues=issues)
+    monkeypatch.setattr(github_intake, "gh", fake_gh)
+    monkeypatch.setattr(github_intake, "pages", fake_pages)
+    github_intake.main()
+    report = json.loads((tmp_path / "triage-report.json").read_text())
+    return report, state
+
+
+def test_skip_reason_rejects_existing_handoffs_without_reading_comments(monkeypatch):
+    from triage_agent import github_intake
+
+    def fail_pages(endpoint):
+        raise AssertionError(endpoint)
+
+    monkeypatch.setattr(github_intake, "pages", fail_pages)
+    base = {"number": 50, "body": "", "labels": []}
+    assert github_intake.skip_reason({**base, "title": "[ANY AGENT] wrap me"}) == "already a handoff wrapper"
+    assert github_intake.skip_reason({
+        **base, "title": "task", "labels": [{"name": "agent-any"}],
+    }) == "already a handoff wrapper"
+    assert github_intake.skip_reason({
+        **base, "title": "task", "labels": [{"name": "triage-agent-task"}],
+    }) == "already a handoff wrapper"
+    assert github_intake.skip_reason({
+        **base, "title": "task", "body": "<!-- triage-agent-task:v2 source=4 -->\n",
+    }) == "already a handoff wrapper"
+    assert github_intake.skip_reason({
+        **base, "number": 6, "title": "[ANY AGENT] protected",
+    }) == "protected operational/governance issue"
+
+
+def test_certain_duplicate_is_only_a_wrapper_of_a_wrapper():
+    from triage_agent import github_intake
+
+    inner = {"number": 431, "title": "[ANY AGENT] Investigate", "body": "do it",
+             "labels": [{"name": "agent-any"}]}
+    outer = {
+        "number": 432,
+        "title": "[ANY AGENT][REQUESTED] Resolve Teamchat issue #431: Investigate",
+        "body": "<!-- triage-agent-task:v2 source=431 -->\n[TO] [ANY AVAILABLE EXECUTOR]\n",
+        "labels": [{"name": "agent-any"}, {"name": "triage-agent-task"}],
+    }
+    normal = {"number": 400, "title": "Fix docs", "body": "please", "labels": []}
+    legitimate = {
+        "number": 401,
+        "title": "[ANY AGENT][REQUESTED] Resolve Teamchat issue #400: Fix docs",
+        "body": "<!-- triage-agent-task:v2 source=400 -->\n[TO] [ANY AVAILABLE EXECUTOR]\n",
+        "labels": [{"name": "agent-any"}],
+    }
+    mismatched = {
+        "number": 433,
+        "title": "[ANY AGENT][REQUESTED] Resolve Teamchat issue #400: Fix docs",
+        "body": "<!-- triage-agent-task:v2 source=431 -->\n",
+        "labels": [{"name": "agent-any"}],
+    }
+    by_number = {431: inner, 400: normal, 432: outer, 401: legitimate, 433: mismatched}
+    assert github_intake.certain_duplicate_source(outer, by_number) == 431
+    assert github_intake.certain_duplicate_source(legitimate, by_number) is None
+    assert github_intake.certain_duplicate_source(mismatched, by_number) is None
+    assert github_intake.certain_duplicate_source(inner, by_number) is None
+
+
+def test_render_handoff_carries_scope_evidence_and_links(monkeypatch):
+    from triage_agent import github_intake
+
+    monkeypatch.setattr(github_intake, "OWNER", "owner")
+    monkeypatch.setattr(github_intake, "REPO", "repo")
+    title, body = github_intake.render_handoff(
+        {"number": 7, "title": "Fix the gate", "body": "details", "labels": []},
+        {"to": "CLAUDE", "priority": "P2", "scope": "Fix the gate.", "reason": "Code defect.",
+         "inference": "gemini", "inference_error": None, "model": "gemini-3.5-flash-lite"},
+    )
+    assert title.startswith("[CLAUDE][REQUESTED] Resolve Teamchat issue #7:")
+    assert body.startswith("<!-- triage-agent-task:v2 source=7 -->")
+    assert "[TO] [CLAUDE]" in body
+    assert "[SCOPE] Fix the gate." in body
+    assert "\nEVIDENCE:\n" in body
+    assert "\nLINKS:\n" in body
+    assert "https://github.com/owner/repo/issues/7" in body
+    assert "[INFERENCE] gemini" in body
+    assert body.count("[TO] ") == 1
+
+
+def test_validate_route_rejects_anything_except_claude_or_grok():
+    from triage_agent.gemini_route import validate_route
+
+    agents = ("CLAUDE", "GROK")
+    good = {"to": "CLAUDE", "priority": "P2", "scope": "Fix intake.", "reason": "The skip is wrong."}
+    assert validate_route(good, agents)["to"] == "CLAUDE"
+    assert validate_route({**good, "to": "SOL"}, agents) is None
+    assert validate_route({**good, "to": "ANY"}, agents) is None
+    assert validate_route({**good, "to": "claude"}, agents) is None
+    assert validate_route({**good, "priority": "P9"}, agents) is None
+    assert validate_route({**good, "priority": 2}, agents) is None
+    assert validate_route({**good, "scope": "   "}, agents) is None
+    assert validate_route({**good, "reason": ["because"]}, agents) is None
+    assert validate_route(["CLAUDE"], agents) is None
+
+
+def test_fallback_rotates_and_honours_a_single_named_chair():
+    from triage_agent.gemini_route import fallback_route
+
+    agents = ("CLAUDE", "GROK")
+    assert fallback_route({"number": 10, "title": "Work", "body": ""}, agents)["to"] == "CLAUDE"
+    assert fallback_route({"number": 11, "title": "Work", "body": ""}, agents)["to"] == "GROK"
+    named = fallback_route({"number": 11, "title": "Work", "body": "[TO] [CLAUDE]"}, agents)
+    assert named["to"] == "CLAUDE"
+    assert named["priority"] == "P3"
+
+
+def test_gemini_candidates_are_the_verified_pulse_routes():
+    from triage_agent import gemini_route
+
+    gemini_route._CANDIDATES = None
+    models, err = gemini_route.gemini_candidates()
+    assert err == ""
+    assert models[0] == "gemini-3.5-flash-lite"
+    assert "gemma-4-26b-a4b-it" in models
+    assert all(not str(model).endswith(":free") for model in models)
+
+
+def test_gemini_pool_json_is_accepted(monkeypatch):
+    from icarus.core import runtime
+    from triage_agent import gemini_route
+
+    gemini_route._CANDIDATES = None
+    runtime.STATE["calls"] = 0
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    calls = []
+
+    def fake_http(method, url, body=None, timeout=60):
+        calls.append((method, url, body))
+        payload = {"to": "CLAUDE", "priority": "P1", "scope": "Repair the skip rule.",
+                   "reason": "Wrappers are looping."}
+        response = {"candidates": [{"content": {"parts": [{"text": json.dumps(payload)}]}}]}
+        return 200, json.dumps(response)
+
+    monkeypatch.setattr(runtime, "http", fake_http)
+    route = gemini_route.decide({
+        "number": 12, "title": "Skip wrappers", "body": "agent-any wraps again", "labels": [],
+    })
+    assert route["inference"] == "gemini"
+    assert route["inference_error"] is None
+    assert route["to"] == "CLAUDE"
+    assert route["priority"] == "P1"
+    assert route["model"] == "gemini-3.5-flash-lite"
+    assert calls[0][0] == "POST"
+    assert calls[0][1].endswith("/models/gemini-3.5-flash-lite:generateContent")
+    assert calls[0][2]["generationConfig"]["responseMimeType"] == "application/json"
+    assert "test-gemini-key" not in json.dumps(calls[0][2])
+
+
+def test_missing_gemini_key_is_skipped_and_still_routes(monkeypatch):
+    from triage_agent.gemini_route import decide
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    route = decide({"number": 8, "title": "Quiet task", "body": "", "labels": []})
+    assert route["inference"] == "skipped"
+    assert route["inference_error"] == "GEMINI_API_KEY missing"
+    assert route["to"] in {"CLAUDE", "GROK"}
+    assert route["scope"]
+    assert route["reason"]
+
+
+def test_gemini_http_error_and_invalid_json_fall_back(monkeypatch):
+    from icarus.core import runtime
+    from triage_agent import gemini_route
+
+    gemini_route._CANDIDATES = None
+    runtime.STATE["calls"] = 0
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+
+    def deny(method, url, body=None, timeout=60):
+        return 401, "denied"
+
+    monkeypatch.setattr(runtime, "http", deny)
+    failed = gemini_route.decide({"number": 4, "title": "Broken call", "body": "", "labels": []})
+    assert failed["inference"] == "failed"
+    assert "401" in failed["inference_error"]
+    assert failed["to"] == "CLAUDE"
+
+    def garbage(method, url, body=None, timeout=60):
+        response = {"candidates": [{"content": {"parts": [{"text": "not json"}]}}]}
+        return 200, json.dumps(response)
+
+    monkeypatch.setattr(runtime, "http", garbage)
+    invalid = gemini_route.decide({"number": 4, "title": "Broken json", "body": "", "labels": []})
+    assert invalid["inference"] == "failed"
+    assert invalid["inference_error"] == "invalid route JSON"
+    assert invalid["to"] == "CLAUDE"
+
+    def wrong_chair(method, url, body=None, timeout=60):
+        payload = {"to": "SOL", "priority": "P2", "scope": "No.", "reason": "No."}
+        response = {"candidates": [{"content": {"parts": [{"text": json.dumps(payload)}]}}]}
+        return 200, json.dumps(response)
+
+    monkeypatch.setattr(runtime, "http", wrong_chair)
+    rejected = gemini_route.decide({"number": 5, "title": "Wrong chair", "body": "", "labels": []})
+    assert rejected["inference"] == "failed"
+    assert rejected["to"] == "GROK"
+
+
+def test_live_delegation_is_not_repicked(monkeypatch, tmp_path):
+    from triage_agent import github_intake
+
+    calls = []
+    monkeypatch.setattr(github_intake.gemini_route, "decide",
+                        lambda *args, **kwargs: calls.append(args) or (_ for _ in ()).throw(AssertionError("decide")))
+    report, state = _run_intake(monkeypatch, tmp_path, {
+        501: {"number": 501, "state": "open", "title": "Real work", "body": "please fix", "labels": []},
+        600: {"number": 600, "state": "open",
+              "title": "[CLAUDE][REQUESTED] Resolve Teamchat issue #501: Real work",
+              "body": "<!-- triage-agent-task:v2 source=501 -->\n[TO] [CLAUDE]\n[STATUS] REQUESTED\n",
+              "labels": [{"name": "agent-claude"}, {"name": "triage-agent-task"}]},
+    })
+    assert calls == []
+    assert 601 not in state["issues"]
+    record = next(item for item in report["records"] if item["source_issue"] == 501)
+    assert record["task_issue"] == 600
+    assert record["status"] == "AWAITING_AGENT_CLAIM"
+    assert any("re-pick" in action for action in record["actions"])
+    assert report["new_handoffs_created"] == 0
+
+
+def test_backlog_batch_readdresses_wrappers_without_new_issues(monkeypatch, tmp_path):
+    issues = {}
+    for number in range(10, 17):
+        issues[number] = {
+            "number": number, "state": "open",
+            "title": f"[ANY AGENT] waiting {number}",
+            "body": "stuck awaiting a chair",
+            "labels": [{"name": "agent-any"}],
+        }
+    report, state = _run_intake(monkeypatch, tmp_path, issues, env={"TRIAGE_BACKLOG_BATCH": "2"})
+    routed = [item for item in report["records"] if item["status"] == "ROUTED"]
+    deferred = [item for item in report["records"] if item["status"] == "DEFERRED"]
+    assert report["new_handoffs_created"] == 0
+    assert report["errors"] == 0
+    assert [item["task_issue"] for item in routed] == [10, 11]
+    assert len(deferred) == 5
+    assert all(item["readback_pass"] is True and item["readbacks"] == 2 for item in routed)
+    assert state["issue_gets"][10] >= 2
+    assert state["comment_gets"][10] >= 2
+    note = state["comments"][10][0]["body"]
+    assert "<!-- triage-agent-route:v1 issue=10 to=CLAUDE -->" in note
+    assert "[SCOPE]" in note and "\nEVIDENCE:\n" in note and "\nLINKS:\n" in note
+    labels = {item["name"] for item in state["issues"][10]["labels"]}
+    assert {"agent-any", "agent-claude", "agent-routed"} <= labels
+    grok_note = state["comments"][11][0]["body"]
+    assert "to=GROK" in grok_note
+    creates = [item for item in state["writes"] if item[0] == "POST" and item[1].endswith("/issues")]
+    assert creates == []
+
+
+def test_duplicate_wrapper_is_closed_and_inner_wrapper_is_routed(monkeypatch, tmp_path):
+    report, state = _run_intake(monkeypatch, tmp_path, {
+        400: {"number": 400, "state": "open", "title": "Write a changelog", "body": "please", "labels": []},
+        401: {"number": 401, "state": "open",
+              "title": "[ANY AGENT][REQUESTED] Resolve Teamchat issue #400: Write a changelog",
+              "body": "<!-- triage-agent-task:v2 source=400 -->\n[TO] [ANY AVAILABLE EXECUTOR]\n",
+              "labels": [{"name": "agent-any"}, {"name": "triage-agent-task"}]},
+        431: {"number": 431, "state": "open", "title": "[ANY AGENT] Investigate docs",
+              "body": "please do the thing", "labels": [{"name": "agent-any"}]},
+        432: {"number": 432, "state": "open",
+              "title": "[ANY AGENT][REQUESTED] Resolve Teamchat issue #431: Investigate docs",
+              "body": "<!-- triage-agent-task:v2 source=431 -->\n[TO] [ANY AVAILABLE EXECUTOR]\n",
+              "labels": [{"name": "agent-any"}, {"name": "triage-agent-task"}]},
+    })
+    assert report["errors"] == 0
+    assert report["duplicates_closed"] == 1
+    assert report["new_handoffs_created"] == 0
+    assert state["issues"][432]["state"] == "closed"
+    assert state["issues"][432]["state_reason"] == "not_planned"
+    assert state["issues"][431]["state"] == "open"
+    assert state["issues"][401]["state"] == "open"
+    assert state["issues"][400]["state"] == "open"
+    assert any("triage-agent-duplicate:v1 wrapper=432 source=431" in item["body"]
+               for item in state["comments"][432])
+    assert any("triage-agent-route:v1" in item["body"] for item in state["comments"][431])
+    assert any("triage-agent-route:v1" in item["body"] for item in state["comments"][401])
+    assert not any(item[0] == "POST" and item[1].endswith("/issues") for item in state["writes"])
+    closed = next(item for item in report["records"] if item.get("task_issue") == 432
+                  and item["status"] == "DUPLICATE_CLOSED")
+    assert closed["readback_pass"] is True
+    assert closed["readbacks"] == 2
+    source = next(item for item in report["records"] if item["source_issue"] == 400 and item.get("task_issue") == 401
+                  and item["status"] == "AWAITING_AGENT_CLAIM")
+    assert any("re-pick" in action for action in source["actions"])
+
+
+def test_claimed_wrapper_is_not_rerouted(monkeypatch, tmp_path):
+    from triage_agent import github_intake
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(github_intake, "OWNER", "owner")
+    monkeypatch.setattr(github_intake, "REPO", "repo")
+    fake_gh, fake_pages, seeded = _fake_github(issues={
+        450: {"number": 450, "state": "open", "title": "[ANY AGENT] already claimed",
+              "body": "work", "labels": [{"name": "agent-any"}]},
+    })
+    seeded["comments"][450].append({
+        "id": 1, "user": {"login": "claude-user"},
+        "body": "[STATUS] CLAIMED\n[ACTIVE_OWNER] CLAUDE\nACTOR_PRINCIPAL: claude-user\n",
+    })
+    monkeypatch.setattr(github_intake, "gh", fake_gh)
+    monkeypatch.setattr(github_intake, "pages", fake_pages)
+    github_intake.main()
+    report = json.loads((tmp_path / "triage-report.json").read_text())
+    assert report["backlog_routed"] == 0
+    assert report["errors"] == 0
+    record = next(item for item in report["records"] if item["source_issue"] == 450)
+    assert record["status"] == "AGENT_CLAIMED"
+    assert record["assigned_to"] == "claude-user"
+    assert len(seeded["comments"][450]) == 1
+
+
+def test_candidate_batch_defers_the_rest(monkeypatch, tmp_path):
+    report, state = _run_intake(
+        monkeypatch, tmp_path,
+        {number: {"number": number, "state": "open", "title": f"Doc gap {number}",
+                  "body": "read only", "labels": []}
+         for number in (201, 202, 203)},
+        env={"TRIAGE_CANDIDATE_BATCH": "1"},
+    )
+    assert report["new_handoffs_created"] == 1
+    assert report["eligible_issues_without_existing_handoff"] == 3
+    assert report["per_run_handoff_cap"] == 1
+    created = next(item for item in report["records"] if item["status"] == "AWAITING_AGENT_CLAIM")
+    assert created["source_issue"] == 201
+    assert created["readback_pass"] is True
+    deferred = [item["source_issue"] for item in report["records"] if item["status"] == "DEFERRED"]
+    assert deferred == [202, 203]
+    assert set(state["issues"]) == {201, 202, 203, created["task_issue"]}
+
+
+def test_dry_run_plans_a_handoff_without_writes(monkeypatch, tmp_path):
+    report, state = _run_intake(
+        monkeypatch, tmp_path,
+        {501: {"number": 501, "state": "open", "title": "Investigate a documentation gap",
+               "body": "Read-only.", "labels": []}},
+        env={"TRIAGE_DRY_RUN": "1"},
+    )
+    assert report["dry_run"] is True
+    assert report["new_handoffs_created"] == 0
+    assert report["errors"] == 0
+    assert state["writes"] == []
+    assert 502 not in state["issues"]
+    record = report["records"][0]
+    assert record["status"] == "DRY_RUN_PLANNED"
+    assert record["delegated_to"] == "GROK"
+    assert record["inference"] == "skipped"
+    assert record["readback_pass"] is False
+    assert record["planned_title"].startswith("[GROK][REQUESTED]")
+
+
+def test_invalid_gemini_json_still_writes_a_handoff(monkeypatch, tmp_path):
+    from icarus.core import runtime
+    from triage_agent import gemini_route
+
+    def garbage(method, url, body=None, timeout=60):
+        response = {"candidates": [{"content": {"parts": [{"text": "nope"}]}}]}
+        return 200, json.dumps(response)
+
+    monkeypatch.setattr(gemini_route, "gemini_candidates", lambda: (["gemini-3.5-flash-lite"], ""))
+    monkeypatch.setattr(runtime, "http", garbage)
+    runtime.STATE["calls"] = 0
+    report, state = _run_intake(
+        monkeypatch, tmp_path,
+        {15: {"number": 15, "state": "open", "title": "Needs a chair", "body": "work", "labels": []}},
+        env={"GEMINI_API_KEY": "test-gemini-key"},
+    )
+    assert report["new_handoffs_created"] == 1
+    assert report["inference_failed"] == 1
+    record = next(item for item in report["records"] if item["status"] == "AWAITING_AGENT_CLAIM")
+    assert record["inference"] == "failed"
+    assert record["inference_error"] == "invalid route JSON"
+    assert record["delegated_to"] in {"CLAUDE", "GROK"}
+    assert record["readback_pass"] is True
+    assert "<!-- triage-agent-task:v2 source=15 -->" in state["issues"][record["task_issue"]]["body"]
+
+
+def test_active_executor_publishes_named_routes(monkeypatch, tmp_path):
+    from triage_agent import active_executor
+
+    monkeypatch.chdir(tmp_path)
+    payload = {
+        "repository": "owner/repo",
+        "dry_run": False,
+        "open_issues_found": 1,
+        "eligible_issues_without_existing_handoff": 1,
+        "new_handoffs_created": 1,
+        "backlog_routed": 1,
+        "duplicates_closed": 1,
+        "deferred_to_next_run": 4,
+        "source_issues_closed": 0,
+        "errors": 0,
+        "inference_gemini": 1,
+        "inference_skipped": 1,
+        "inference_failed": 0,
+        "gemini_primary_model": "gemini-3.5-flash-lite",
+        "records": [
+            {"source_issue": 1, "task_issue": 2, "status": "AWAITING_AGENT_CLAIM",
+             "readback_pass": True, "delegated_to": "CLAUDE"},
+            {"source_issue": 9, "task_issue": 9, "status": "ROUTED", "readback_pass": True},
+        ],
+    }
+    (tmp_path / "triage-report.json").write_text(json.dumps(payload), encoding="utf-8")
+    active_executor.main()
+    published = json.loads((tmp_path / "active-resolution-report.json").read_text(encoding="utf-8"))
+    assert published["status"] == "HANDOFFS_RECORDED"
+    assert published["readbacks_passed"] == 2
+    assert published["backlog_routed"] == 1
+    assert published["duplicates_closed"] == 1
+    assert published["agent_route"] == "CLAUDE or GROK (Gemini JSON, deterministic fallback)"
+    assert published["resolution_claimed"] is False
+
+
+def test_live_workflow_injects_gemini_key_and_keeps_live_writes():
+    text = Path(".github/workflows/triage-agent-live.yml").read_text(encoding="utf-8")
+    assert 'cron: "7 */4 * * *"' in text
+    assert "GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}" in text
+    assert "TRIAGE_DRY_RUN:" not in text
+    assert "python3 -m triage_agent.github_intake" in text
