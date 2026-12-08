@@ -47,9 +47,19 @@ A recorded fix in `TRAINING_MATRIX.md` or `icarus/memory/learned.md` still
 runs before a new handoff. The issue is closed only when the success check
 exits 0. That close is a self-check, not an agent PASS.
 
+`PRECONDITION` is optional. It runs before the attempt marker. Exit 75 means
+not applicable yet: the runner writes no marker and no FAILED comment, and
+retries on a later run. Any other non-zero precondition exit is recorded once
+as FAILED. The attempt marker is still written before `ACTION`, so an
+interrupted mutation is not repeated. The recipe version hash covers the
+block and each script's bytes, so an older attempt marker does not block the
+edited recipe. A failed attempt is counted as `recipe_failures` on the run
+report; it is not an intake `errors` row.
+
     TRIAGE_RECIPE_BEGIN
     ID: short-unique-id
     MATCH_TERMS: comma-separated terms; at least half (rounded up) must appear in the issue title or body
+    PRECONDITION: triage_agent/fixes/name_precondition.py
     ACTION: triage_agent/fixes/name.py
     CHECK: triage_agent/fixes/name_check.py
     TRIAGE_RECIPE_END

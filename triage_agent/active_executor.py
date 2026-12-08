@@ -22,6 +22,7 @@ def main() -> None:
     eligible = int(triage.get("eligible_issues_without_existing_handoff") or 0)
     cleared = int(triage.get("source_issues_closed") or 0)
     errors = int(triage.get("errors") or 0)
+    recipe_failures = int(triage.get("recipe_failures") or 0)
     routed = int(triage.get("backlog_routed") or 0)
     duplicates = int(triage.get("duplicates_closed") or 0)
     deferred = int(triage.get("deferred_to_next_run") or 0)
@@ -53,6 +54,7 @@ def main() -> None:
         "resolution_claimed": cleared > 0,
         "source_issues_closed": cleared,
         "errors": errors,
+        "recipe_failures": recipe_failures,
         "inference_gemini": int(triage.get("inference_gemini") or 0),
         "inference_skipped": int(triage.get("inference_skipped") or 0),
         "inference_failed": int(triage.get("inference_failed") or 0),
@@ -75,6 +77,8 @@ def main() -> None:
     if errors:
         # Warn without failing, so the report artifact is still uploaded.
         print(f"::warning::{errors} issue(s) errored during triage; see the report")
+    if recipe_failures:
+        print(f"::warning::{recipe_failures} recorded-fix attempt(s) failed; see recipe_failures")
 
 
 if __name__ == "__main__":

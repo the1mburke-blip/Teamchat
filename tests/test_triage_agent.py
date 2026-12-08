@@ -35,7 +35,11 @@ def _fake_github(issues=None, break_readback=False):
         if method == "POST" and match:
             number = int(match.group(1))
             state["writes"].append(("POST", endpoint))
-            comment = {"id": len(state["comments"].setdefault(number, [])) + 1, "body": payload["body"]}
+            comment = {
+                "id": len(state["comments"].setdefault(number, [])) + 1,
+                "body": payload["body"],
+                "user": {"login": "github-actions[bot]"},
+            }
             state["comments"][number].append(comment)
             return comment
         match = re.search(r"/issues/(\d+)/labels$", endpoint)
@@ -613,8 +617,12 @@ def test_stale_tracker_recipe_block_in_training_matrix_is_runnable_and_narrow():
     assert block is not None
     recipe = github_intake.parse_recipe(block, root=root)
     assert recipe["ID"] == "stale-compliance-tracker"
+    assert recipe["PRECONDITION"] == "triage_agent/fixes/stale_tracker_close_precondition.py"
     assert recipe["ACTION"] == "triage_agent/fixes/stale_tracker_close.py"
     assert recipe["CHECK"] == "triage_agent/fixes/stale_tracker_close_check.py"
+    # Run 48115726040 recorded this digest. The block and script bytes are in
+    # the hash, so that version no longer matches.
+    assert recipe["digest"] != "4c0a6804ebef459d"
     for title in ("[T1] [PARTIAL] Compliance tracker: Claude scheduled run 28 Nov",
                   "[T1] [PASS] Compliance tracker — Icarus technical build architecture",
                   "Repo worker Hermes governance/security fit"):
@@ -1016,6 +1024,363 @@ def test_invalid_gemini_json_still_writes_a_handoff(monkeypatch, tmp_path):
     assert "<!-- triage-agent-task:v2 source=15 -->" in state["issues"][record["task_issue"]]["body"]
 
 
+def test_stale_tracker_precondition_defers_only_while_the_task_is_open(capsys):
+    from triage_agent import github_intake
+
+    pre = _load_fix("stale_tracker_close_precondition")
+    assert pre.NOT_APPLICABLE_EXIT == github_intake.NOT_APPLICABLE_EXIT
+    open_repo = _tracker_repo(tracked_state="open", reason=None)
+    assert _run(pre, open_repo) == github_intake.NOT_APPLICABLE_EXIT
+    assert open_repo.posts == []
+    printed = capsys.readouterr().out
+    assert "still open" in printed and "Nothing changed" in printed
+    assert _run(pre, _tracker_repo()) == 0
+    for repo in (_tracker_repo(reason="not_planned"),
+                 _tracker_repo(tracked_pr=True),
+                 _tracker_repo(title="[T1] [PARTIAL] Compliance tracker: Claude scheduled run 28 Nov (#308, PR #310)")):
+        assert _run(pre, repo) == 1
+        assert repo.posts == []
+
+
+def _sample_recipe_block() -> str:
+    return (
+        "ID: sample-fix\n"
+        "MATCH_TERMS: compliance tracker for task #\n"
+        "PRECONDITION: triage_agent/fixes/pre.py\n"
+        "ACTION: triage_agent/fixes/act.py\n"
+        "CHECK: triage_agent/fixes/chk.py\n"
+    )
+
+
+def _write_sample_scripts(tmp_path, action="print('act')\n"):
+    fixes = tmp_path / "triage_agent" / "fixes"
+    fixes.mkdir(parents=True)
+    (fixes / "pre.py").write_text("print('pre')\n", encoding="utf-8")
+    (fixes / "act.py").write_text(action, encoding="utf-8")
+    (fixes / "chk.py").write_text("print('chk')\n", encoding="utf-8")
+
+
+def _bind_github(monkeypatch, issues):
+    from triage_agent import github_intake
+
+    monkeypatch.setattr(github_intake, "OWNER", "owner")
+    monkeypatch.setattr(github_intake, "REPO", "repo")
+    fake_gh, fake_pages, state = _fake_github(issues=issues)
+    monkeypatch.setattr(github_intake, "gh", fake_gh)
+    monkeypatch.setattr(github_intake, "pages", fake_pages)
+    return state
+
+
+def test_not_applicable_precondition_writes_no_marker_and_retries(monkeypatch, tmp_path):
+    from triage_agent import github_intake
+
+    monkeypatch.chdir(tmp_path)
+    _write_sample_scripts(tmp_path)
+    state = _bind_github(monkeypatch, {
+        301: {"number": 301, "state": "open", "title": "Compliance tracker for task #298",
+              "body": "", "labels": []},
+    })
+    calls = []
+
+    def fake_run(path, number):
+        calls.append(path)
+        assert state["comments"][number] == []
+        assert path.endswith("pre.py")
+        return github_intake.NOT_APPLICABLE_EXIT, "tracked task #298 is still open. Nothing changed."
+
+    monkeypatch.setattr(github_intake, "run_fix_script", fake_run)
+    block = _sample_recipe_block()
+    first = github_intake.attempt_fix(301, block)
+    assert first["outcome"] == "NOT_APPLICABLE"
+    assert "will retry" in first["reason"]
+    assert state["comments"][301] == []
+    assert state["issues"][301]["state"] == "open"
+    second = github_intake.attempt_fix(301, block)
+    assert second["outcome"] == "NOT_APPLICABLE"
+    assert calls == ["triage_agent/fixes/pre.py", "triage_agent/fixes/pre.py"]
+    assert state["writes"] == []
+
+
+def test_precondition_and_action_failures_are_checkpointed_once(monkeypatch, tmp_path):
+    from triage_agent import github_intake
+
+    monkeypatch.chdir(tmp_path)
+    _write_sample_scripts(tmp_path)
+    state = _bind_github(monkeypatch, {
+        301: {"number": 301, "state": "open", "title": "Compliance tracker for task #298",
+              "body": "", "labels": []},
+    })
+    seen = []
+
+    def fail_pre(path, number):
+        seen.append(path)
+        bodies = [item["body"] for item in state["comments"][number]]
+        assert bodies == []
+        return 1, "tracked task was closed as not_planned"
+
+    monkeypatch.setattr(github_intake, "run_fix_script", fail_pre)
+    failed = github_intake.attempt_fix(301, _sample_recipe_block())
+    assert failed["outcome"] == "FAILED"
+    assert failed["reason"] == "precondition exited 1"
+    bodies = [item["body"] for item in state["comments"][301]]
+    assert any("attempt started" in body and "recipe=" + failed["recipe_digest"] in body for body in bodies)
+    assert any("FAILED at precondition" in body and "exit code 1" in body for body in bodies)
+    assert not any("FAILED at action" in body for body in bodies)
+    seen.clear()
+    again = github_intake.attempt_fix(301, _sample_recipe_block())
+    assert again["outcome"] == "ALREADY_ATTEMPTED"
+    assert seen == []
+
+    state["comments"][301].clear()
+    order = []
+
+    def fail_action(path, number):
+        order.append(path)
+        bodies = [item["body"] for item in state["comments"][number]]
+        if path.endswith("pre.py"):
+            assert bodies == []
+            return 0, "applicable"
+        assert path.endswith("act.py")
+        assert any("attempt started" in body for body in bodies)
+        assert not any("FAILED" in body for body in bodies)
+        return 1, "boom"
+
+    monkeypatch.setattr(github_intake, "run_fix_script", fail_action)
+    action_failed = github_intake.attempt_fix(301, _sample_recipe_block())
+    assert action_failed["outcome"] == "FAILED"
+    assert action_failed["reason"] == "action exited 1"
+    assert order == ["triage_agent/fixes/pre.py", "triage_agent/fixes/act.py"]
+    bodies = [item["body"] for item in state["comments"][301]]
+    assert any("FAILED at action" in body and "exit code 1" in body for body in bodies)
+    order.clear()
+    assert github_intake.attempt_fix(301, _sample_recipe_block())["outcome"] == "ALREADY_ATTEMPTED"
+    assert order == []
+
+
+def test_recipe_without_precondition_still_checkpoints_before_the_action(monkeypatch, tmp_path):
+    from triage_agent import github_intake
+
+    monkeypatch.chdir(tmp_path)
+    fixes = tmp_path / "triage_agent" / "fixes"
+    fixes.mkdir(parents=True)
+    (fixes / "act.py").write_text("print('act')\n", encoding="utf-8")
+    (fixes / "chk.py").write_text("print('chk')\n", encoding="utf-8")
+    block = (
+        "ID: sample-fix\n"
+        "MATCH_TERMS: compliance tracker for task #\n"
+        "ACTION: triage_agent/fixes/act.py\n"
+        "CHECK: triage_agent/fixes/chk.py\n"
+    )
+    state = _bind_github(monkeypatch, {
+        12: {"number": 12, "state": "open", "title": "Compliance tracker for task #9",
+            "body": "", "labels": []},
+    })
+
+    def fake_run(path, number):
+        bodies = [item["body"] for item in state["comments"][number]]
+        assert any("attempt started" in body for body in bodies)
+        assert path.endswith("act.py")
+        return 1, "boom"
+
+    monkeypatch.setattr(github_intake, "run_fix_script", fake_run)
+    result = github_intake.attempt_fix(12, block)
+    assert result["outcome"] == "FAILED"
+    assert result["reason"] == "action exited 1"
+    assert "PRECONDITION" not in github_intake.parse_recipe(block)
+
+
+def test_editing_a_recipe_script_changes_the_version_hash(monkeypatch, tmp_path):
+    from triage_agent import github_intake
+
+    monkeypatch.chdir(tmp_path)
+    _write_sample_scripts(tmp_path, action="print('v1')\n")
+    block = _sample_recipe_block()
+    first = github_intake.parse_recipe(block)
+    (tmp_path / "triage_agent" / "fixes" / "act.py").write_text("print('v2')\n", encoding="utf-8")
+    second = github_intake.parse_recipe(block)
+    assert first["digest"] != second["digest"]
+    state = _bind_github(monkeypatch, {
+        301: {"number": 301, "state": "open", "title": "Compliance tracker for task #298",
+              "body": "", "labels": []},
+    })
+    state["comments"][301].append({
+        "user": {"login": "github-actions[bot]"},
+        "body": github_intake.ATTEMPT_MARKER.format(number=301, digest=first["digest"])
+        + "\n**Recorded fix sample-fix: FAILED at action** (exit code 1).",
+    })
+    calls = []
+
+    def fake_run(path, number):
+        calls.append((number, path))
+        return github_intake.NOT_APPLICABLE_EXIT, "tracked task #298 is still open"
+
+    monkeypatch.setattr(github_intake, "run_fix_script", fake_run)
+    result = github_intake.attempt_fix(301, block)
+    assert result["outcome"] == "NOT_APPLICABLE"
+    assert result["recipe_digest"] == second["digest"]
+    assert calls == [(301, "triage_agent/fixes/pre.py")]
+    assert len(state["comments"][301]) == 1
+    state["comments"][301].append({
+        "user": {"login": "github-actions[bot]"},
+        "body": github_intake.ATTEMPT_MARKER.format(number=301, digest=second["digest"])
+        + "\n**Recorded fix sample-fix: attempt started.**",
+    })
+    blocked = github_intake.attempt_fix(301, block)
+    assert blocked["outcome"] == "ALREADY_ATTEMPTED"
+    assert calls == [(301, "triage_agent/fixes/pre.py")]
+
+
+def test_live_failed_markers_do_not_block_the_current_stale_tracker_recipe(monkeypatch):
+    """Run 48115726040 left FAILED markers for digest 4c0a6804ebef459d on #301, #305 and #307."""
+    from triage_agent import github_intake
+
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.chdir(root)
+    training = {"TRAINING_MATRIX.md": (root / "TRAINING_MATRIX.md").read_text(encoding="utf-8")}
+    block = github_intake.documented_recipe_for(
+        {"title": "Compliance tracker for task #298", "body": ""}, training)
+    recipe = github_intake.parse_recipe(block, root=root)
+    assert recipe["digest"] != "4c0a6804ebef459d"
+    state = _bind_github(monkeypatch, {
+        number: {"number": number, "state": "open",
+                 "title": f"Compliance tracker for task #{number}", "body": "", "labels": []}
+        for number in (301, 305, 307)
+    })
+    for number, tracked in ((301, 298), (305, 302), (307, 146)):
+        marker = github_intake.ATTEMPT_MARKER.format(number=number, digest="4c0a6804ebef459d")
+        state["comments"][number].extend([
+            {"user": {"login": "github-actions[bot]"},
+             "body": f"{marker}\n**Recorded fix stale-compliance-tracker: attempt started.**"},
+            {"user": {"login": "github-actions[bot]"},
+             "body": ("**Recorded fix stale-compliance-tracker: FAILED at action** (exit code 1).\n"
+                      f"NOT APPLICABLE to #{number}: tracked task #{tracked} is still open. Nothing changed.")},
+        ])
+    calls = []
+
+    def fake_run(path, number):
+        calls.append((number, path))
+        return github_intake.NOT_APPLICABLE_EXIT, f"tracked task is still open on #{number}"
+
+    monkeypatch.setattr(github_intake, "run_fix_script", fake_run)
+    for number in (301, 305, 307):
+        result = github_intake.attempt_fix(number, block)
+        assert result["outcome"] == "NOT_APPLICABLE"
+        assert result["recipe_digest"] == recipe["digest"]
+        assert len(state["comments"][number]) == 2
+        assert not any("FAILED" in item["body"] and "recipe=" + recipe["digest"] in item["body"]
+                       for item in state["comments"][number])
+    assert [path for _, path in calls] == ["triage_agent/fixes/stale_tracker_close_precondition.py"] * 3
+    state["comments"][301].append({
+        "user": {"login": "github-actions[bot]"},
+        "body": github_intake.ATTEMPT_MARKER.format(number=301, digest=recipe["digest"])
+        + "\n**Recorded fix stale-compliance-tracker: attempt started.**",
+    })
+    blocked = github_intake.attempt_fix(301, block)
+    assert blocked["outcome"] == "ALREADY_ATTEMPTED"
+    assert len(calls) == 3
+
+
+def _tracker_with_task(source, task, tracked):
+    return {
+        source: {"number": source, "state": "open",
+                 "title": f"Compliance tracker for task #{tracked}", "body": "", "labels": []},
+        task: {"number": task, "state": "open",
+               "title": f"[GROK][REQUESTED] Resolve Teamchat issue #{source}",
+               "body": f"<!-- triage-agent-task:v2 source={source} -->\n[TO] [GROK]\n",
+               "labels": [{"name": "agent-grok"}, {"name": "triage-agent-task"}]},
+    }
+
+
+def test_recipe_failures_count_failed_attempts_and_ignore_not_applicable(monkeypatch, tmp_path):
+    from triage_agent import github_intake
+
+    _write_sample_scripts(tmp_path)
+    training = (
+        "# training\n"
+        "TRIAGE_RECIPE_BEGIN\n"
+        + _sample_recipe_block()
+        + "TRIAGE_RECIPE_END\n"
+    )
+    monkeypatch.setattr(github_intake, "read_training_sources",
+                        lambda: {"TRAINING_MATRIX.md": training, "icarus/memory/learned.md": ""})
+    calls = []
+
+    def fake_run(path, number):
+        calls.append((number, path))
+        if path.endswith("pre.py"):
+            if number in (305, 320):
+                return github_intake.NOT_APPLICABLE_EXIT, f"tracked task for #{number} is still open"
+            return 0, "applicable"
+        if path.endswith("act.py"):
+            if number == 301:
+                return 1, "boom"
+            return 0, "posted evidence"
+        return 0, "check passed"
+
+    monkeypatch.setattr(github_intake, "run_fix_script", fake_run)
+    summary = tmp_path / "summary.md"
+    issues = {}
+    issues.update(_tracker_with_task(301, 401, 298))
+    issues.update(_tracker_with_task(305, 405, 302))
+    issues.update(_tracker_with_task(307, 407, 146))
+    issues[320] = {"number": 320, "state": "open", "title": "Compliance tracker for task #9",
+                   "body": "", "labels": []}
+    report, state = _run_intake(
+        monkeypatch, tmp_path, issues, env={"GITHUB_STEP_SUMMARY": str(summary)},
+    )
+    assert report["errors"] == 0
+    assert report["recipe_failures"] == 1
+    by_source = {item["source_issue"]: item for item in report["records"] if item["source_issue"] in (301, 305, 307, 320)}
+    assert by_source[301]["attempt"]["outcome"] == "FAILED"
+    assert by_source[301]["status"] == "AWAITING_AGENT_CLAIM"
+    assert by_source[305]["attempt"]["outcome"] == "NOT_APPLICABLE"
+    assert by_source[307]["status"] == "CLEARED_BY_RECORDED_FIX"
+    assert by_source[307]["attempt"]["outcome"] == "CLEARED"
+    assert by_source[320]["attempt"]["outcome"] == "NOT_APPLICABLE"
+    assert state["issues"][307]["state"] == "closed"
+    assert state["issues"][301]["state"] == "open"
+    assert state["issues"][305]["state"] == "open"
+    failed_bodies = [item["body"] for item in state["comments"][301]]
+    assert any("attempt started" in body for body in failed_bodies)
+    assert any("FAILED at action" in body for body in failed_bodies)
+    assert state["comments"][305] == []
+    task_note = " ".join(item["body"] for item in state["comments"][401])
+    assert "FAILED" in task_note
+    assert not any("Recorded fix" in item["body"] for item in state["comments"][405])
+    handoff = next(item for item in report["records"] if item["source_issue"] == 320 and item.get("task_issue"))
+    handoff_body = state["issues"][handoff["task_issue"]]["body"]
+    assert "later triage run may retry" in handoff_body
+    assert "Do not repeat it unchanged" not in handoff_body
+    assert "Recorded-fix failures: **1**" in summary.read_text(encoding="utf-8")
+    assert [number for number, path in calls if path.endswith("act.py")] == [301, 307]
+    assert 305 not in {number for number, path in calls if path.endswith("act.py")}
+    assert 320 not in {number for number, path in calls if path.endswith("act.py")}
+
+
+def test_active_executor_publishes_recipe_failures_without_counting_them_as_errors(monkeypatch, tmp_path, capsys):
+    from triage_agent import active_executor
+
+    monkeypatch.chdir(tmp_path)
+    payload = {
+        "repository": "owner/repo",
+        "dry_run": False,
+        "new_handoffs_created": 1,
+        "errors": 0,
+        "recipe_failures": 2,
+        "records": [
+            {"source_issue": 301, "status": "AWAITING_AGENT_CLAIM", "readback_pass": True,
+             "attempt": {"outcome": "FAILED", "reason": "action exited 1"}},
+        ],
+    }
+    (tmp_path / "triage-report.json").write_text(json.dumps(payload), encoding="utf-8")
+    active_executor.main()
+    published = json.loads((tmp_path / "active-resolution-report.json").read_text(encoding="utf-8"))
+    assert published["recipe_failures"] == 2
+    assert published["errors"] == 0
+    assert published["status"] == "HANDOFFS_RECORDED"
+    assert "recorded-fix attempt(s) failed" in capsys.readouterr().out
+
+
 def test_active_executor_publishes_named_routes(monkeypatch, tmp_path):
     from triage_agent import active_executor
 
@@ -1050,6 +1415,8 @@ def test_active_executor_publishes_named_routes(monkeypatch, tmp_path):
     assert published["duplicates_closed"] == 1
     assert published["agent_route"] == "CLAUDE or GROK (Gemini JSON, deterministic fallback)"
     assert published["resolution_claimed"] is False
+    assert published["recipe_failures"] == 0
+    assert published["errors"] == 0
 
 
 def test_live_workflow_injects_gemini_key_and_keeps_live_writes():

@@ -2605,13 +2605,15 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - recorded_by: Grok (Notion NOT-11), pending Claude's review
 - external_cost: EUR 0
 - issue_class: an open issue titled "Compliance tracker for task #N" whose tracked task issue #N is already closed as completed. Such a tracker has nothing left to track.
+- precondition: `triage_agent/fixes/stale_tracker_close_precondition.py` is read-only and runs before any attempt marker. It exits 75 when the tracked task is still open. The runner treats 75 as not applicable yet: it writes no attempt marker and no FAILED comment, and a later run retries. It exits 0 when the task is closed as completed, and exits 1 for any other mismatch, which is recorded once as FAILED.
 - action: `triage_agent/fixes/stale_tracker_close.py` re-reads both issues and, only when the tracked task is closed as completed, posts one idempotent evidence comment on the tracker. It exits non-zero and changes nothing for any other issue (title mismatch, tracked task open, a pull request, or closed as not planned).
 - check: `triage_agent/fixes/stale_tracker_close_check.py` re-reads GitHub and exits 0 only when the tracked task is still closed as completed and the evidence comment is on the tracker. Only then does the runner close the tracker.
-- scope_limit: never closes the tracked task, never edits or labels anything, never touches a tracker whose task is open. As of 2026-12-08 the three open trackers (#301, #305, #307) track open tasks (#298, #302, #146), so this recipe closes nothing today; each run records a FAILED attempt on them, and the recipe only retries an issue after the block or a script changes.
+- scope_limit: never closes the tracked task, never edits or labels anything, never touches a tracker whose task is open. Run 48115726040 posted FAILED attempt markers (recipe version 4c0a6804ebef459d) on open trackers #301, #305 and #307 while tasks #298, #302 and #146 were still open. Those markers match only that version. A still-open task now writes no marker, and the recipe digest changes when the block or a script changes, so those markers do not block the current version.
 
 TRIAGE_RECIPE_BEGIN
 ID: stale-compliance-tracker
 MATCH_TERMS: compliance tracker for task #
+PRECONDITION: triage_agent/fixes/stale_tracker_close_precondition.py
 ACTION: triage_agent/fixes/stale_tracker_close.py
 CHECK: triage_agent/fixes/stale_tracker_close_check.py
 TRIAGE_RECIPE_END
