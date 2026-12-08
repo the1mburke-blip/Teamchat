@@ -223,6 +223,12 @@ def independent_agents(issue: dict[str, Any], agents: tuple[str, ...]) -> tuple[
     return rest or agents
 
 
+def _note_reason(route: dict[str, Any], note: str | None) -> None:
+    """Put the note where the route comment and triage-report.json actually show it."""
+    if note:
+        route["reason"] = scrub(f"{route.get('reason') or ''} [independence: {note}]".strip(), 400)
+
+
 def decide(issue: dict[str, Any], agents: tuple[str, ...] | None = None) -> dict[str, Any]:
     """Always return a usable route. Failures are recorded, never dropped."""
     offered = agents or allowed_agents()
@@ -240,8 +246,10 @@ def decide(issue: dict[str, Any], agents: tuple[str, ...] | None = None) -> dict
         route["inference_error"] = scrub(error or "gemini returned no route", 300)
         route["model"] = None
         route["independence_note"] = note
+        _note_reason(route, note)
         return route
     route["independence_note"] = note
+    _note_reason(route, note)
     route["inference"] = "gemini"
     route["inference_error"] = None
     return route

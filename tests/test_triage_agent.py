@@ -831,6 +831,8 @@ def test_quoted_independence_phrase_does_not_bar_and_full_bar_is_recorded(monkey
     assert gemini_route.decide({"number": 7, **quoted})["independence_note"] is None
     both = {"number": 8, "title": "x", "body": "Author (Claude) cannot grade. Author (Grok) cannot grade."}
     assert "barred" in gemini_route.decide(both)["independence_note"]
+    assert "independence" in gemini_route.decide(both)["reason"]  # visible in the route comment, not just the dict
+    assert "independence" not in gemini_route.decide({"number": 9, "title": "x", "body": ""})["reason"]
 
 
 def test_gemini_http_error_and_invalid_json_fall_back(monkeypatch):
