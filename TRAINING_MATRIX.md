@@ -2598,3 +2598,20 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - evidence: GitHub run https://github.com/the1mburke-blip/Teamchat/actions/runs/47556882024; job https://github.com/the1mburke-blip/Teamchat/actions/runs/47556882024/job/145789083805; direct Values Get readback of `'Form Responses 1'!A90:F120`, parsed to identify exactly one matching run ID at row 97, with matching marker and body length.
 - remaining_limitation: Buffer refresh was skipped because `BUFFER_API_KEY` was absent; the snapshot retained the last verified Buffer queue state. This does not invalidate the verified ingress row, but the Buffer data was not refreshed.
 - recovery_status: Fresh snapshot physically verified in the canonical response sheet. Training and learned-memory updates are being committed together; verify both file readbacks after commit.
+
+
+## HV-EXP-197 — First recorded triage fix: stale compliance trackers (2026-12-08)
+- proposed_by: Michael (goal: the triage agent finds a repo issue, hands it off, and clears the backlog)
+- recorded_by: Grok (Notion NOT-11), pending Claude's review
+- external_cost: EUR 0
+- issue_class: an open issue titled "Compliance tracker for task #N" whose tracked task issue #N is already closed as completed. Such a tracker has nothing left to track.
+- action: `triage_agent/fixes/stale_tracker_close.py` re-reads both issues and, only when the tracked task is closed as completed, posts one idempotent evidence comment on the tracker. It exits non-zero and changes nothing for any other issue (title mismatch, tracked task open, a pull request, or closed as not planned).
+- check: `triage_agent/fixes/stale_tracker_close_check.py` re-reads GitHub and exits 0 only when the tracked task is still closed as completed and the evidence comment is on the tracker. Only then does the runner close the tracker.
+- scope_limit: never closes the tracked task, never edits or labels anything, never touches a tracker whose task is open. As of 2026-12-08 the three open trackers (#301, #305, #307) track open tasks (#298, #302, #146), so this recipe closes nothing today; each run records a FAILED attempt on them, and the recipe only retries an issue after the block or a script changes.
+
+TRIAGE_RECIPE_BEGIN
+ID: stale-compliance-tracker
+MATCH_TERMS: compliance tracker for task #
+ACTION: triage_agent/fixes/stale_tracker_close.py
+CHECK: triage_agent/fixes/stale_tracker_close_check.py
+TRIAGE_RECIPE_END
