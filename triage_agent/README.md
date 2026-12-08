@@ -68,26 +68,14 @@ Primary model: `gemini-3.5-flash-lite`. Failover uses the other
 The workflow passes `GEMINI_API_KEY` from the repository secret. The key is
 not written into the report. Errors go through the runtime redactor.
 
-### What Claude still has to change
+### Duty runner pickup
 
-This runner does not edit `icarus/core/duty_runner.py`. After PR #438 merges,
-Claude needs to:
-
-- Add `[GROK]` to `CHAIRS`.
-- Make `[ANY]` resolve to `[CLAUDE]` or `[GROK]`, not the benched
-  `CHAIR_FALLBACK_ORDER` (`[CODEX]`, `[SOL]`, `[LUNA]`, `[GRACE]`).
-- Teach `triage_agent_task()` to accept a handoff whose `[TO]` is `[CLAUDE]`
-  or `[GROK]` and whose labels include `agent-claude` or `agent-grok` plus
-  `triage-agent-task`. Today it only accepts `[TO] [ANY AVAILABLE EXECUTOR]`
-  and the `agent-any` label, so new handoffs will not enter the duty backlog
-  until that check is updated.
-- For an existing wrapper, prefer the comment marker
-  `<!-- triage-agent-route:v1 issue=N to=CLAUDE|GROK -->` (and the
-  `agent-claude` / `agent-grok` label) over the body line
-  `[TO] [ANY AVAILABLE EXECUTOR]`.
-
-`icarus/core/pilot_state.py` and `tests/test_icarus_duty_runner.py` stay with
-that change. They are not part of this runner.
+`#442` added `[GROK]` and made `[ANY]` resolve to Claude or Grok. `#443`
+admits a handoff whose `[TO]` is `[CLAUDE]` or `[GROK]` with `agent-claude`
+or `agent-grok` plus `triage-agent-task`. The older
+`[TO] [ANY AVAILABLE EXECUTOR]` plus `agent-any` form still resolves by issue
+number. A comment `<!-- triage-agent-route:v1 issue=N to=CLAUDE|GROK -->` on
+that wrapper is the chair that is dispatched, ahead of the body `[TO]` line.
 
 ## TriageAgent library
 

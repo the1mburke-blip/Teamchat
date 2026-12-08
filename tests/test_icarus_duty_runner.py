@@ -1228,6 +1228,40 @@ class DutyRunnerTests(unittest.TestCase):
             self.assertFalse(runner.triage_agent_task(wrong), chair)
             self.assertEqual(runner.direct_dispatch_chair(f"[{chair}]", {"WORK"}), f"[{chair}]")
 
+    def test_route_marker_comment_beats_the_any_body_line(self):
+        # 42 is even, so [ANY] with no marker stays on CLAUDE.
+        wrapper = {
+            **issue(42, title="[ANY AGENT][REQUESTED] Resolve Teamchat issue #7: Do the work", body=(
+                "<!-- triage-agent-task:v2 source=7 -->\n[TASK_ID] TEAMCHAT-TRIAGE-7\n"
+                "[FROM] [TEAMCHAT TRIAGE]\n[TO] [ANY AVAILABLE EXECUTOR]\n[STATUS] REQUESTED\n"
+                "[ACTIVE_OWNER] NONE\n[COST] €0\n"
+                "SOURCE ISSUE: https://github.com/example/Teamchat/issues/7\n"
+                "SOURCE REQUEST:\n[TO] [CLAUDE]\n"
+            ), association="NONE"),
+            "state": "open", "user": {"login": "github-actions[bot]"},
+            "labels": [{"name": "agent-any"}, {"name": "triage-agent-task"}, {"name": "task"}],
+        }
+        marker = comment(
+            77,
+            "<!-- triage-agent-route:v1 issue=42 to=GROK -->\n[TRIAGE ROUTE]\n[TO] [GROK]\n",
+            association="NONE", author="github-actions[bot]",
+        )
+        self.assertTrue(runner.triage_agent_task(wrapper))
+        self.assertEqual(runner.backlog_candidate(wrapper)[2], "[ANY]")
+        self.assertEqual(runner.backlog_candidate(wrapper, comments=[marker])[2], "[GROK]")
+        benched = {"CODEX", "SOL", "LUNA", "GRACE", "WORK"}
+        self.assertEqual(
+            runner.direct_dispatch_chair("[ANY]", benched, issue=wrapper, comments=[marker]),
+            "[GROK]",
+        )
+        self.assertEqual(runner.direct_dispatch_chair("[ANY]", benched, issue=wrapper), "[CLAUDE]")
+        self.issues.append(wrapper)
+        self.comments[42] = [marker]
+        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}):
+            record = self.run_pulse()
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[GROK]")
+        self.assertIn("Target Chair: [GROK]", self.comments[42][-1]["body"])
+
 def test_legacy_module_reexports_packaged_implementation():
     assert legacy_runner.main is runner.main
 

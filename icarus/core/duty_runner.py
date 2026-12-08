@@ -142,9 +142,53 @@ def available_dispatch_chair(preferred, states, reporters, benched_seats=None, *
                  if chair != preferred and chair.strip("[]").upper() not in benched), None)
 
 
-def direct_dispatch_chair(preferred, benched_seats=None, issue=None):
-    """Resolve a task's named seat without heartbeat or enrollment gates."""
+ROUTE_MARKER = re.compile(
+    r"<!-- triage-agent-route:v1 issue=([1-9]\d*) to=(CLAUDE|GROK) -->"
+)
+
+
+def issue_preamble(issue):
+    """Routing fields live above SOURCE REQUEST. A copied source body does not."""
+    body = (issue or {}).get("body") or ""
+    if body.startswith("<!-- triage-agent-task:v2 "):
+        return body.split("\nSOURCE REQUEST:", 1)[0]
+    return body
+
+
+def route_marker_chair(issue=None, comments=None):
+    """Return [CLAUDE] or [GROK] from one triage route marker.
+
+    The marker is the comment triage posts on an existing ANY wrapper. A marker
+    for a different issue, or two markers that name different chairs, is ignored.
+    """
+    number = issue.get("number") if isinstance(issue, dict) else None
+    texts = [issue_preamble(issue)] if isinstance(issue, dict) else []
+    texts.extend(
+        (comment.get("body") or "") for comment in (comments or []) if isinstance(comment, dict)
+    )
+    found = []
+    for text in texts:
+        for match in ROUTE_MARKER.finditer(text):
+            if isinstance(number, int) and int(match.group(1)) != number:
+                continue
+            found.append(match.group(2))
+    unique = list(dict.fromkeys(found))
+    if len(unique) == 1:
+        return f"[{unique[0]}]"
+    return None
+
+
+def direct_dispatch_chair(preferred, benched_seats=None, issue=None, comments=None):
+    """Resolve a task's named seat without heartbeat or enrollment gates.
+
+    A triage route marker names the chair ahead of the body [TO] line.
+    Otherwise [ANY] resolves to CLAUDE or GROK, and a named seat is kept
+    unless it is benched.
+    """
     benched = {str(seat).strip("[]").upper() for seat in (benched_seats or set())}
+    marked = route_marker_chair(issue, comments)
+    if marked:
+        return None if marked.strip("[]").upper() in benched else marked
     seat = preferred.strip("[]").upper()
     if seat == "ANY":
         return resolve_any_chair(issue, benched)
@@ -283,7 +327,7 @@ def triage_agent_task(issue):
     )
 
 
-def backlog_candidate(issue, authorized_bot_task=False):
+def backlog_candidate(issue, authorized_bot_task=False, comments=None):
     triage_task = triage_agent_task(issue)
     trusted_author = issue.get("author_association") in TRUSTED_ASSOCIATIONS
     if (issue.get("state") != "open" or issue.get("assignees")
@@ -300,9 +344,13 @@ def backlog_candidate(issue, authorized_bot_task=False):
     tags = {normalized(tag) for tag in re.findall(r"\[([^\]]+)\]", title_tags)}
     state = normalized(re.split(r"\s+[—–-]\s+", issue_field(issue, "STATUS"), maxsplit=1)[0])
     active_owner = re.split(r"\s+[—–-]\s+", issue_field(issue, "ACTIVE_OWNER"), maxsplit=1)[0]
-    chair = issue_field(issue, "TO") or "[ANY]"
-    if chair == "[ANY AVAILABLE EXECUTOR]":
-        chair = "[ANY]"
+    marked = route_marker_chair(issue, comments)
+    if marked:
+        chair = marked
+    else:
+        chair = issue_field(issue, "TO") or "[ANY]"
+        if chair == "[ANY AVAILABLE EXECUTOR]":
+            chair = "[ANY]"
     if (not title or (states | tags | {state}) & UNAVAILABLE
             or not ((states | tags | {state}) & READY)
             or (state and state not in READY)
@@ -1063,7 +1111,7 @@ def monitor_issues(repo, mailbox, token, record):
         if (backlog_scan and number not in {mailbox, WAKE_ISSUE}
                 and (target_issue is None or number == target_issue)
                 and (candidate := backlog_candidate(
-                    issue, owner_originated_bot_task(issue, owner_comments_by_id)))):
+                    issue, owner_originated_bot_task(issue, owner_comments_by_id), comments))):
             task_id = f"BACKLOG-{number}"
             if task_id not in dispatched and number not in dispatched_sources:
                 claim = next((comment for comment, packet in comment_packets(comments, CLAIM_HEADER, bot_only=True)
@@ -1224,6 +1272,7 @@ def monitor_issues(repo, mailbox, token, record):
         current, _ = call_github_api(f"{issues_url}/{number}", token)
         fresh = backlog_candidate(
             current, owner_originated_bot_task(current, owner_comments_by_id),
+            comments=issue_comments_by_number.get(number),
         )
         if fresh != candidate:
             continue
@@ -1250,7 +1299,10 @@ def monitor_issues(repo, mailbox, token, record):
             claimed_chair = claimed_packet.get("target chair")
             if claimed_chair in CHAIRS and claimed_chair != "[ANY]":
                 chair = claimed_chair
-        selected_chair = direct_dispatch_chair(chair, benched_seats, issue=current)
+        selected_chair = direct_dispatch_chair(
+            chair, benched_seats, issue=current,
+            comments=issue_comments_by_number.get(number),
+        )
         if selected_chair is None or (claim is not None and selected_chair != chair):
             seat = chair.strip("[]")
             held = {"task_id": task_id, "target_chair": chair,
