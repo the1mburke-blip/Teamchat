@@ -183,11 +183,13 @@ def execute_readback(task_id, chair, states, expires_at, spec):
             "proof_artifact": PROOF_PATH}
 
 
-def is_chair_released(comments, chair):
+def is_chair_released(comments, chair, record=None):
+    if record is not None and chair in record.get("released_chairs", set()):
+        return True
     for comment in sorted(comments, key=lambda row: row["id"], reverse=True):
         body = comment.get("body") or ""
         first, _, body_fields = body.partition("\n")
-        if first.strip() == ASSIGNMENT_RELEASED:
+        if first.strip() in {ASSIGNMENT_RELEASED, "[ICARUS NON RESPONSIVE]", "[ICARUS ASSIGNMENT EXPIRED]"}:
             for line in body_fields.splitlines():
                 name, sep, value = line.partition(":")
                 if sep and name.strip().casefold() in {"chair", "target chair"} and value.strip() == chair:
@@ -199,7 +201,8 @@ def is_chair_released(comments, chair):
 
 def invalidate_assignment(chair, task_id=None, outbox_url=None, token=None, record=None, policy_path=POLICY_PATH):
     if record is not None:
-        record.pop("codex_wake", None)
+        released = record.setdefault("released_chairs", set())
+        released.add(chair)
         if record.get("backlog_claim"):
             record["backlog_claim"] = None
         if "task_states" in record:
@@ -218,8 +221,8 @@ def invalidate_assignment(chair, task_id=None, outbox_url=None, token=None, reco
     try:
         if policy_path.is_file():
             policy, _ = load_policy(policy_path)
-            released = policy.setdefault("released_assignments", [])
-            if chair not in released:
-                released.append(chair)
+            released_pol = policy.setdefault("released_assignments", [])
+            if chair not in released_pol:
+                released_pol.append(chair)
     except Exception:
         pass

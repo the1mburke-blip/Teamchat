@@ -433,7 +433,7 @@ class DutyRunnerTests(unittest.TestCase):
                 "example/Teamchat", f"{issues_url}/6/comments", "test-token", 101, "1234", record,
             )
         self.assertEqual(state, "unknown")
-        self.assertNotIn("codex_wake", record)
+        self.assertEqual(record["codex_wake"], {"request_comment_id": 10001, "availability": "unknown"})
 
     def test_codex_wake_dispatch_failure_cannot_reuse_a_report(self):
         self.add_seat_reports({"CODEX": 101}, "available", at="2026-11-08T14:07:00Z")
@@ -731,7 +731,8 @@ class DutyRunnerTests(unittest.TestCase):
                 "example/Teamchat", outbox, "test-token", 101, "1234", record,
             )
         self.assertEqual(state, "unknown")
-        self.assertNotIn("codex_wake", record)
+        self.assertIn("codex_wake", record)
+        self.assertIn("CODEX", record.get("released_chairs", set()))
         self.assertIsNone(record.get("backlog_claim"))
         self.assertTrue(any(pilot_state.ASSIGNMENT_RELEASED in post for post in self.posts))
 

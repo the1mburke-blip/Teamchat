@@ -630,7 +630,7 @@ def run_pilot_if_approved(task_id, number, seat, policy, policy_digest, issues_u
 
 
 def refresh_codex_availability(repo, outbox_url, token, actor, run_id, record):
-    if (wake := record.get("codex_wake")) is not None:
+    if (wake := record.get("codex_wake")) is not None and "CODEX" not in record.get("released_chairs", set()):
         return wake["availability"]
     requested_at = datetime.datetime.now(datetime.timezone.utc)
     wake_id = post_comment(outbox_url, token, f"{CODEX_WAKE_HEADER}\nPulse Run ID: {run_id}")
