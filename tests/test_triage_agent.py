@@ -1056,5 +1056,7 @@ def test_live_workflow_injects_gemini_key_and_keeps_live_writes():
     text = Path(".github/workflows/triage-agent-live.yml").read_text(encoding="utf-8")
     assert 'cron: "7 */4 * * *"' in text
     assert "GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}" in text
-    assert "TRIAGE_DRY_RUN:" not in text
+    # Scheduled runs stay live; only a manual dispatch can turn on dry-run.
+    assert "TRIAGE_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}" in text
+    assert "default: true" in text.split("workflow_dispatch:", 1)[1].split("permissions:", 1)[0]
     assert "python3 -m triage_agent.github_intake" in text

@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "7 */4 * * *"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Report decisions only: no issue create, comment, label or close"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -32,6 +37,8 @@ jobs:
           # This job already writes issues. TRIAGE_DRY_RUN=1 is the opt-in
           # switch that reports the same decisions without writing.
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # Manual runs default to dry-run; scheduled runs stay live.
+          TRIAGE_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
         run: python3 -m triage_agent.github_intake
       - name: Record verified triage and handoff report
         run: python3 -m triage_agent.active_executor
