@@ -822,6 +822,17 @@ def test_an_issue_that_bars_its_author_from_grading_never_routes_to_that_author(
     assert gemini_route.independent_agents(both, ("CLAUDE", "GROK")) == ("CLAUDE", "GROK")
 
 
+def test_quoted_independence_phrase_does_not_bar_and_full_bar_is_recorded(monkeypatch):
+    from triage_agent import gemini_route
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    quoted = {"title": "x", "body": 'The rule text is "Author (Claude) cannot grade it" and `Author (Grok) cannot grade`.'}
+    assert gemini_route.independent_agents(quoted, ("CLAUDE", "GROK")) == ("CLAUDE", "GROK")
+    assert gemini_route.decide({"number": 7, **quoted})["independence_note"] is None
+    both = {"number": 8, "title": "x", "body": "Author (Claude) cannot grade. Author (Grok) cannot grade."}
+    assert "barred" in gemini_route.decide(both)["independence_note"]
+
+
 def test_gemini_http_error_and_invalid_json_fall_back(monkeypatch):
     from icarus.core import runtime
     from triage_agent import gemini_route
