@@ -40,7 +40,7 @@ MONITOR_ONLY_MARKER = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
-CHAIRS = {"[WORK]", "[CODEX]", "[SOL]", "[LUNA]", "[GRACE]", "[CLAUDE]", "[ANY]"}
+CHAIRS = {"[WORK]", "[CODEX]", "[SOL]", "[LUNA]", "[GRACE]", "[CLAUDE]", "[GROK]", "[ANY]"}
 LEGACY_CHAIRS = {"[WORK]", "[SOL]"}
 READY = {"REQUESTED", "READY", "TODO", "BACKLOG", "OPEN"}
 UNAVAILABLE = {
@@ -56,9 +56,12 @@ LEDGER_PATH = "RUN_LOG.jsonl"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHAIR_FALLBACK_ORDER = ("[CODEX]", "[SOL]", "[LUNA]", "[GRACE]")
 # Chairs picked up by their own scheduled Teamchat check rather than a live availability
-# report. They are tried only after every enrolled seat (ANY, or code-task fallback), so live
-# seats keep priority and non-code holds/pilot behaviour are unchanged.
+# report. A named seat in this tuple does not need a heartbeat. [ANY] does not use it:
+# [ANY] resolves only to CLAUDE or GROK.
 SCHEDULED_PICKUP_CHAIRS = ("[CLAUDE]",)
+# Same pair and order as triage_agent.gemini_route.ALLOWED_AGENTS. [ANY] uses this
+# list and never CHAIR_FALLBACK_ORDER.
+ANY_AGENTS = ("CLAUDE", "GROK")
 # Owner setting 2026-11-25: backlog tasks handed out per duty run (raise later if needed).
 MAX_BACKLOG_DISPATCHES_PER_RUN = 3
 
@@ -85,17 +88,40 @@ def is_code_task(value):
     ))
 
 
-def available_dispatch_chair(preferred, states, reporters, benched_seats=None, *, code_task=False):
+def any_agent_for(issue=None):
+    """Pick CLAUDE or GROK the way triage fallback_route does.
+
+    One named chair in the issue text wins. Otherwise the issue number
+    rotates across ANY_AGENTS. Missing number stays on the first agent.
+    """
+    issue = issue or {}
+    text = f"{issue.get('title') or ''}\n{issue.get('body') or ''}".upper()
+    named = [agent for agent in ANY_AGENTS if f"[{agent}]" in text]
+    if len(named) == 1:
+        return named[0]
+    number = issue.get("number")
+    if isinstance(number, int):
+        return ANY_AGENTS[number % len(ANY_AGENTS)]
+    return ANY_AGENTS[0]
+
+
+def resolve_any_chair(issue=None, benched_seats=None):
+    """Return [CLAUDE] or [GROK], skipping a benched seat for the other."""
+    benched = {str(seat).strip("[]").upper() for seat in (benched_seats or set())}
+    primary = any_agent_for(issue)
+    order = (primary, *(agent for agent in ANY_AGENTS if agent != primary))
+    for agent in order:
+        if agent not in benched:
+            return f"[{agent}]"
+    return None
+
+
+def available_dispatch_chair(preferred, states, reporters, benched_seats=None, *, code_task=False, issue=None):
     """Keep the requested eligible chair; never route to a benched seat."""
     preferred_seat = preferred.strip("[]")
     benched = {str(seat).strip("[]").upper() for seat in (benched_seats or set())}
     if preferred_seat.upper() == "ANY":
-        for chair in CHAIR_FALLBACK_ORDER:
-            seat = chair.strip("[]")
-            if seat in reporters and seat.upper() not in benched and states.get(seat) == "available":
-                return chair
-        return next((chair for chair in SCHEDULED_PICKUP_CHAIRS
-                     if chair.strip("[]").upper() not in benched), None)
+        return resolve_any_chair(issue, benched)
     if preferred_seat.upper() not in benched and (
             preferred in SCHEDULED_PICKUP_CHAIRS or states.get(preferred_seat) == "available"):
         return preferred
@@ -116,13 +142,12 @@ def available_dispatch_chair(preferred, states, reporters, benched_seats=None, *
                  if chair != preferred and chair.strip("[]").upper() not in benched), None)
 
 
-def direct_dispatch_chair(preferred, benched_seats=None):
+def direct_dispatch_chair(preferred, benched_seats=None, issue=None):
     """Resolve a task's named seat without heartbeat or enrollment gates."""
     benched = {str(seat).strip("[]").upper() for seat in (benched_seats or set())}
     seat = preferred.strip("[]").upper()
     if seat == "ANY":
-        order = (*SCHEDULED_PICKUP_CHAIRS, *CHAIR_FALLBACK_ORDER)
-        return next((chair for chair in order if chair.strip("[]").upper() not in benched), None)
+        return resolve_any_chair(issue, benched)
     return None if seat in benched else preferred
 
 
@@ -268,7 +293,7 @@ def backlog_candidate(issue, authorized_bot_task=False):
     tags = {normalized(tag) for tag in re.findall(r"\[([^\]]+)\]", title_tags)}
     state = normalized(re.split(r"\s+[—–-]\s+", issue_field(issue, "STATUS"), maxsplit=1)[0])
     active_owner = re.split(r"\s+[—–-]\s+", issue_field(issue, "ACTIVE_OWNER"), maxsplit=1)[0]
-    chair = issue_field(issue, "TO") or "[WORK]"
+    chair = issue_field(issue, "TO") or "[ANY]"
     if chair == "[ANY AVAILABLE EXECUTOR]":
         chair = "[ANY]"
     if (not title or (states | tags | {state}) & UNAVAILABLE
@@ -1051,7 +1076,9 @@ def monitor_issues(repo, mailbox, token, record):
         if not preflight_source(task, record):
             continue
         chair = task[1]
-        selected_chair = direct_dispatch_chair(chair, benched_seats)
+        selected_chair = direct_dispatch_chair(
+            chair, benched_seats, issue=open_issues.get(origin["issue_number"]),
+        )
         if selected_chair is None:
             seat = chair.strip("[]")
             record["held_specialist_routes"].append({
@@ -1209,11 +1236,14 @@ def monitor_issues(repo, mailbox, token, record):
                 "source_blob": blob,
             }
         if chair == "[ANY]" and claim is not None:
-            claimed_packet = next((packet for comment, packet in comment_packets(comments, CLAIM_HEADER, bot_only=True)
-                                   if comment["id"] == claim["id"]), {})
-            if claimed_packet.get("target chair") in pilot_state.SEATS:
-                chair = claimed_packet["target chair"]
-        selected_chair = direct_dispatch_chair(chair, benched_seats)
+            issue_comments = issue_comments_by_number.get(number, [])
+            claimed_packet = next((packet for comment, packet in comment_packets(
+                issue_comments, CLAIM_HEADER, bot_only=True,
+            ) if comment["id"] == claim["id"]), {})
+            claimed_chair = claimed_packet.get("target chair")
+            if claimed_chair in CHAIRS and claimed_chair != "[ANY]":
+                chair = claimed_chair
+        selected_chair = direct_dispatch_chair(chair, benched_seats, issue=current)
         if selected_chair is None or (claim is not None and selected_chair != chair):
             seat = chair.strip("[]")
             held = {"task_id": task_id, "target_chair": chair,
