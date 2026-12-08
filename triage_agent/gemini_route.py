@@ -13,6 +13,19 @@ ALLOWED_AGENTS = ("CLAUDE", "GROK")
 PRIORITIES = ("P0", "P1", "P2", "P3")
 _CANDIDATES: list[str] | None = None
 
+# Route on task weight, not on who the issue was originally addressed to.
+# GROK is the always-on front-line coder (code, review, repair). CLAUDE runs one
+# task at a time and then idles, so it is held for work above GROK's range.
+WEIGHT_GUIDANCE = (
+    " Choose by task weight. GROK is the always-on front-line coder and takes "
+    "simple and medium tasks: code changes, review, repair, tests, docs, audits, "
+    "and routine fixes. CLAUDE handles one task at a time and is reserved for "
+    "heavy tasks beyond GROK's range: large cross-cutting changes, deep "
+    "multi-step reasoning, long-context analysis, or high-risk design and "
+    "review. When unsure, choose GROK. Ignore which agent the issue text names; "
+    "weight decides. Say the weight (simple, medium or heavy) in reason."
+)
+
 
 def primary_model() -> str:
     """The Pulse model the Icarus runtime already uses."""
@@ -63,6 +76,7 @@ def prompts(issue: dict[str, Any], agents: tuple[str, ...]) -> tuple[str, str]:
         f"to must be one of {allowed}. P0 is the highest priority. "
         "scope is one short sentence of the work. reason is one short sentence. "
         "Do not include secrets, tokens, or keys."
+        + (WEIGHT_GUIDANCE if set(agents) == set(ALLOWED_AGENTS) else "")
     )
     user = f"TITLE: {title}\nLABELS: {labels}\nBODY: {body}"
     return system, user
