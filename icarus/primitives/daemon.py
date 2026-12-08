@@ -99,7 +99,8 @@ def main(argv: list[str] | None = None) -> int:
         ledger.sync()
         pool = load_pool(Path(clone) / "icarus/runtime/approved-routes.json",
                          os.environ.get("GEMINI_API_KEY", "").strip(),
-                         os.environ.get("OPENROUTER_API_KEY", "").strip())
+                         os.environ.get("OPENROUTER_API_KEY", "").strip(),
+                         os.environ.get("DEEPSEEK_API_KEY", "").strip())
     except (ReasonerError, GitLedgerError, OSError, ValueError) as e:
         print(f"OWNER ASSISTANCE REQUIRED — set GEMINI_API_KEY for the model switcher\n"
               f"Evidence: {e}", file=sys.stderr)

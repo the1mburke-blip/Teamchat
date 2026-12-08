@@ -26,6 +26,7 @@ from .reasoner import OpenAICompatReasoner, ReasonerError, ReasonerHTTPError
 
 GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
 OPENROUTER_BASE = "https://openrouter.ai/api/v1"
+DEEPSEEK_BASE = "https://api.deepseek.com/v1"
 FAILOVER_CODES = {0, -1, 404, 408, 429, 500, 502, 503, 504}
 AUTH_CODES = {401, 403}
 COOLDOWN = 90
@@ -36,12 +37,12 @@ class OwnerAuthError(ReasonerError):
     pass
 
 
-def load_pool(routes_path: str | Path, google_key: str, openrouter_key: str = "") -> list[dict]:
+def load_pool(routes_path: str | Path, google_key: str, openrouter_key: str = "", deepseek_key: str = "") -> list[dict]:
     cfg = json.loads(Path(routes_path).read_text(encoding="utf-8"))
     pool, seen = [], set()
     for r in cfg.get("routes", []):
         prov, model = r.get("provider"), r.get("model")
-        ok = (prov in ("google", "openrouter") and model and r.get("approved") is True
+        ok = (prov in ("google", "openrouter", "deepseek") and model and r.get("approved") is True
               and r.get("costPolicy") == "verified-zero-cost")
         if ok and prov == "openrouter" and not str(model).endswith(":free"):
             ok = False
@@ -52,8 +53,10 @@ def load_pool(routes_path: str | Path, google_key: str, openrouter_key: str = ""
             pool.append({"model": model, "base": GEMINI_OPENAI_BASE, "key": google_key})
         elif prov == "openrouter" and openrouter_key:
             pool.append({"model": model, "base": OPENROUTER_BASE, "key": openrouter_key})
+        elif prov == "deepseek" and deepseek_key:
+            pool.append({"model": model, "base": DEEPSEEK_BASE, "key": deepseek_key})
     if not pool:
-        raise ReasonerError("no usable approved routes (check GEMINI_API_KEY / approved-routes.json)")
+        raise ReasonerError("no usable approved routes (check GEMINI_API_KEY / DEEPSEEK_API_KEY / approved-routes.json)")
     return pool
 
 

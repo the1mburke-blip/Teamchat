@@ -169,3 +169,12 @@ def test_identity_reaches_the_model_request():
         srv.shutdown()
     system = seen["body"]["messages"][0]["content"]
     assert system.startswith("I am Icarus") and '"commands"' in system
+
+
+def test_load_pool_supports_deepseek(tmp_path):
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [{"provider": "deepseek", "model": "deepseek-chat", "approved": True,
+                                         "costPolicy": "verified-zero-cost"}]}))
+    pool = load_pool(p, "", "", "dk")
+    assert pool[0]["model"] == "deepseek-chat"
+    assert "deepseek.com" in pool[0]["base"]
