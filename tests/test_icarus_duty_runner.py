@@ -1278,11 +1278,11 @@ class DutyRunnerTests(unittest.TestCase):
         )
         self.issues.append(wrapper)
         reservation = comment(
-            56, f"{pilot_state.PILOT_RESERVATION}\\nTask ID: BACKLOG-43",
+            56, f"{pilot_state.PILOT_RESERVATION}\nTask ID: BACKLOG-43",
             association="NONE", author="github-actions[bot]",
         )
         reservation["user"]["id"] = pilot_state.PULSE_ACTOR_ID
-        self.comments[141] = [reservation]
+        self.comments[runner.WAKE_ISSUE] = [reservation]
         with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule"}):
             record = self.run_pulse()
         self.assertEqual(record["backlog_claim"]["issue_number"], 43)
