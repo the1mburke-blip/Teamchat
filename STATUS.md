@@ -20,7 +20,7 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 ### 2. Core Infrastructure & Workflow Refinement
 
 - **Objective**: Enhance the stability, efficiency, and state management of the underlying agent framework.
-- **Status**: The `teamchat-ghost-persistence.yml` workflow represents a significant effort to solve state persistence between GitHub Actions runs. The `teamchat-router.yml` is functional but may require updates as new agents are added.
+- **Status**: The `teamchat-ghost-persistence.yml` workflow represents a significant effort to solve state persistence between GitHub Actions runs. The `teamchat-router.yml` is functional but may require updates as new agents are added. **Completed authoritative assignment lock-release and timeout claim invalidation fix in `icarus/core/duty_runner.py` and `pilot_state.py`, with full test suite passing.**
 - **Next Steps**:
     - Continue to refine the "ghost-persistence" mechanism for reliability.
     - Optimize workflows for speed and cost-efficiency.
