@@ -433,7 +433,7 @@ class DutyRunnerTests(unittest.TestCase):
                 "example/Teamchat", f"{issues_url}/6/comments", "test-token", 101, "1234", record,
             )
         self.assertEqual(state, "unknown")
-        self.assertEqual(record["codex_wake"], {"request_comment_id": 10001, "availability": "unknown"})
+        self.assertNotIn("codex_wake", record)
 
     def test_codex_wake_dispatch_failure_cannot_reuse_a_report(self):
         self.add_seat_reports({"CODEX": 101}, "available", at="2026-11-08T14:07:00Z")
@@ -708,6 +708,41 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertEqual(record["first_processing_error"],
                          "GET /repos/example/Teamchat/issues/19/comments: HTTP 503")
         self.assertFalse(self.posts)
+
+    def test_codex_wake_timeout_clears_claim_and_removes_wake_notification(self):
+        self.issues.append({
+            **issue(7, title="[READY] Codex timeout check", body="[TO] [CODEX]"),
+            "state": "open",
+        })
+        reporters = {"CODEX": 101}
+        policy = {"seat_reporters": reporters, "verifier_user_id": None, "approved_pilots": {}}
+        issues_url = "https://api.github.com/repos/example/Teamchat/issues"
+        outbox = f"{issues_url}/6/comments"
+        record = {"task_states": {}, "backlog_claim": {"issue_number": 7, "claim_comment_id": 999}}
+        with (
+            patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule", "GITHUB_RUN_ID": "1234"}),
+            patch.object(pilot_state, "on_live_schedule", return_value=True),
+            patch.object(pilot_state, "load_policy", return_value=(policy, "digest")),
+            patch.object(runner.time, "monotonic", side_effect=[0, 0, runner.CODEX_WAKE_WAIT_SECONDS,
+                                                               runner.CODEX_WAKE_WAIT_SECONDS]),
+            patch.object(runner.time, "sleep"),
+        ):
+            state = runner.refresh_codex_availability(
+                "example/Teamchat", outbox, "test-token", 101, "1234", record,
+            )
+        self.assertEqual(state, "unknown")
+        self.assertNotIn("codex_wake", record)
+        self.assertIsNone(record.get("backlog_claim"))
+        self.assertTrue(any(pilot_state.ASSIGNMENT_RELEASED in post for post in self.posts))
+
+    def test_receipt_from_released_chair_is_rejected(self):
+        dispatch = self.start_backlog()
+        release_comment = comment(99, f"{pilot_state.ASSIGNMENT_RELEASED}\nChair: [WORK]")
+        self.comments[6].append(release_comment)
+        self.terminal_proof(9, dispatch)
+        row = self.run_pulse()
+        self.assertEqual(row["terminal_receipts"], [])
+        self.assertEqual(self.issues[-1]["state"], "open")
 def test_legacy_module_reexports_packaged_implementation():
     assert legacy_runner.main is runner.main
 

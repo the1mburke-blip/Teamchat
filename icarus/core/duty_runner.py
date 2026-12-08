@@ -279,6 +279,8 @@ def verified_backlog_results(comments, verifier_id, agent_signers, outbox_url):
         if not worker_id.isascii() or not worker_id.isdecimal() or len(worker_id) > 20:
             continue
         worker, execution = workers.get(int(worker_id), ({}, {}))
+        if pilot_state.is_chair_released(comments, execution.get("target chair")):
+            continue
         worker_user = worker.get("user") or {}
         if (type(worker_user.get("id")) is not int or worker_user["id"] <= 0
                 or (not agent_signers and str(worker_user["id"]) == verifier_id)
@@ -659,6 +661,8 @@ def refresh_codex_availability(repo, outbox_url, token, actor, run_id, record):
             wake.update(availability=states["CODEX"], response_comment_id=max(row["id"] for row in replies))
             break
         time.sleep(max(0, min(10, deadline - time.monotonic())))
+    if wake["availability"] == "unknown":
+        pilot_state.invalidate_assignment("CODEX", outbox_url=outbox_url, token=token, record=record)
     return wake["availability"]
 
 

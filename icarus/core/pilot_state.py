@@ -18,6 +18,7 @@ PULSE_ACTOR_ID = 41898282
 SEAT_REPORT = "[ICARUS SEAT AVAILABILITY]"
 PILOT_RESERVATION = "[ICARUS PILOT ATTEMPT RESERVED]"
 PILOT_APPROVAL = "[ICARUS LIVE PILOT APPROVAL]"
+ASSIGNMENT_RELEASED = "[ICARUS ASSIGNMENT RELEASED]"
 POLICY_PATH = Path(__file__).resolve().parents[1] / "runtime" / "live-pilot.json"
 MAX_REPORT_AGE = datetime.timedelta(minutes=15)
 APPROVAL_AGE = datetime.timedelta(days=1)
@@ -44,7 +45,7 @@ def fields(comment, header):
 def load_policy(path=POLICY_PATH):
     raw = path.read_bytes()
     policy = json.loads(raw)
-    if not isinstance(policy, dict) or set(policy) != {"seat_reporters", "verifier_user_id", "approved_pilots"}:
+    if not isinstance(policy, dict) or not ({*policy} <= {"seat_reporters", "verifier_user_id", "approved_pilots", "released_assignments"}):
         raise ValueError("Invalid live pilot policy")
     reporters = policy["seat_reporters"]
     verifier = policy["verifier_user_id"]
@@ -180,3 +181,45 @@ def execute_readback(task_id, chair, states, expires_at, spec):
             shutil.copyfileobj(verified, artifact)
     return {"runner_exit_code": 0, "process_exit_code": 0, "sha256": evidence["sha256"],
             "proof_artifact": PROOF_PATH}
+
+
+def is_chair_released(comments, chair):
+    for comment in sorted(comments, key=lambda row: row["id"], reverse=True):
+        body = comment.get("body") or ""
+        first, _, body_fields = body.partition("\n")
+        if first.strip() == ASSIGNMENT_RELEASED:
+            for line in body_fields.splitlines():
+                name, sep, value = line.partition(":")
+                if sep and name.strip().casefold() in {"chair", "target chair"} and value.strip() == chair:
+                    return True
+            if not body_fields.strip():
+                return True
+    return False
+
+
+def invalidate_assignment(chair, task_id=None, outbox_url=None, token=None, record=None, policy_path=POLICY_PATH):
+    if record is not None:
+        record.pop("codex_wake", None)
+        if record.get("backlog_claim"):
+            record["backlog_claim"] = None
+        if "task_states" in record:
+            for task_state in record["task_states"].values():
+                if task_state.get("target_chair") == chair:
+                    task_state.update(status="BLOCKED", terminal_blocker="ASSIGNMENT_EXPIRED")
+    if outbox_url is not None and token is not None:
+        body = f"{ASSIGNMENT_RELEASED}\nChair: {chair}"
+        if task_id:
+            body += f"\nTask ID: {task_id}"
+        try:
+            from icarus.core import duty_runner
+            duty_runner.post_comment(outbox_url, token, body)
+        except Exception:
+            pass
+    try:
+        if policy_path.is_file():
+            policy, _ = load_policy(policy_path)
+            released = policy.setdefault("released_assignments", [])
+            if chair not in released:
+                released.append(chair)
+    except Exception:
+        pass
