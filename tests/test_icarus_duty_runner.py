@@ -350,6 +350,36 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertIsNone(again["backlog_claim"])
         self.assertEqual(len(self.comments[9]), 2)
 
+    def test_released_dispatch_does_not_block_a_fresh_claim(self):
+        os.environ["GITHUB_EVENT_NAME"] = "schedule"
+        os.environ["ICARUS_DUTY_VERIFIER_USER_ID"] = "102"
+        body = "[TO] [CLAUDE]\nScope: reconcile the open items."
+        self.issues.append({**issue(9, title="[P0] [REQUESTED] Released", body=body), "state": "open"})
+        bot = {"association": "NONE", "author": "github-actions[bot]"}
+        self.comments[9] = [
+            comment(21, "[ICARUS DISPATCH]\nTask ID: BACKLOG-9\nTarget Chair: [CLAUDE]\n"
+                        "Directive: Old assignment", **bot),
+            comment(22, "[ICARUS ASSIGNMENT RELEASED]\nTask ID: BACKLOG-9\nPrevious Chair: [CLAUDE]\n"
+                        "Dispatch Comment ID: 21\nReason: RECEIPT_TTL_EXPIRED", **bot),
+        ]
+        record = self.run_pulse()
+        self.assertEqual(record["backlog_claim"]["issue_number"], 9)
+        self.assertEqual(record["loop_state"], "DISPATCHED")
+        self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[CLAUDE]")
+
+    def test_unreleased_dispatch_still_blocks_a_second_claim(self):
+        os.environ["GITHUB_EVENT_NAME"] = "schedule"
+        os.environ["ICARUS_DUTY_VERIFIER_USER_ID"] = "102"
+        body = "[TO] [CLAUDE]\nScope: reconcile the open items."
+        self.issues.append({**issue(9, title="[P0] [REQUESTED] Live", body=body), "state": "open"})
+        self.comments[9] = [
+            comment(21, "[ICARUS DISPATCH]\nTask ID: BACKLOG-9\nTarget Chair: [CLAUDE]\n"
+                        "Directive: Live assignment", association="NONE", author="github-actions[bot]"),
+            comment(22, "[ICARUS ASSIGNMENT RELEASED]\nTask ID: BACKLOG-9\nDispatch Comment ID: 20",
+                    association="NONE", author="github-actions[bot]"),
+        ]
+        self.assertIsNone(self.run_pulse()["backlog_claim"])
+
     def test_pinned_backlog_reissues_when_issue_unchanged(self):
         record, _ = self.pinned_backlog()
         dispatch = record["dispatch_receipts"][0]["dispatch_comment_id"]

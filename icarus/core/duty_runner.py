@@ -253,6 +253,25 @@ def comment_packets(comments, header, *, bot_only=False):
                 yield comment, packet
 
 
+RELEASE_HEADERS = ("[ICARUS ASSIGNMENT RELEASED]", "[ICARUS CLAIM INVALIDATED]")
+
+
+def without_released_dispatches(comments):
+    """Drop dispatch comments the runner itself released or invalidated.
+
+    A released dispatch is no longer an outstanding assignment, so its task must
+    be eligible for a fresh claim instead of staying WAITING_FOR_RECEIPT forever.
+    """
+    released = set()
+    for comment in comments:
+        body = comment.get("body") or ""
+        if ((comment.get("user") or {}).get("login") == "github-actions[bot]"
+                and body.partition("\n")[0].strip() in RELEASE_HEADERS):
+            released.update(int(value) for value in
+                            re.findall(r"^Dispatch Comment ID:[ \t]*(\d+)[ \t]*$", body, re.M))
+    return [row for row in comments if row.get("id") not in released] if released else comments
+
+
 def post_comment(url, token, body):
     receipt, _ = call_github_api(url, token, "POST", {"body": body})
     comment_id = receipt.get("id")
@@ -1105,7 +1124,8 @@ def monitor_issues(repo, mailbox, token, record):
         else:
             comments = fetch_pages(f"{issues_url}/{number}/comments", token)
         issue_comments_by_number[number] = comments
-        dispatched.update(packet["task id"] for _, packet in comment_packets(comments, DISPATCH_HEADER))
+        dispatched.update(packet["task id"] for _, packet in comment_packets(
+            comments if number == mailbox else without_released_dispatches(comments), DISPATCH_HEADER))
         pending.extend(inspect_directives(issue, sorted(comments, key=lambda c: c["id"]), record))
         record["issue_numbers_inspected"].append(number)
         if (backlog_scan and number not in {mailbox, WAKE_ISSUE}
@@ -1175,7 +1195,8 @@ def monitor_issues(repo, mailbox, token, record):
     for number in sorted(local_issue_numbers):
         local_url = f"{issues_url}/{number}/comments"
         local_comments = fetch_pages(local_url, token)
-        local_dispatches = list(comment_packets(local_comments, DISPATCH_HEADER, bot_only=True))
+        local_dispatches = list(comment_packets(
+            without_released_dispatches(local_comments), DISPATCH_HEADER, bot_only=True))
         finished = {
             packet["task id"]
             for header in (ADJUDICATION_HEADER, TERMINAL_CLOSED_HEADER)
