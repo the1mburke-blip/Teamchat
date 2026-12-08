@@ -832,6 +832,9 @@ def test_quoted_independence_phrase_does_not_bar_and_full_bar_is_recorded(monkey
     both = {"number": 8, "title": "x", "body": "Author (Claude) cannot grade. Author (Grok) cannot grade."}
     assert "barred" in gemini_route.decide(both)["independence_note"]
     assert "independence" in gemini_route.decide(both)["reason"]  # visible in the route comment, not just the dict
+    long_route = {"to": "GROK", "reason": "x" * 600}
+    gemini_route._note_reason(long_route, "every agent is barred")
+    assert len(long_route["reason"]) <= 400 and long_route["reason"].endswith("[independence: every agent is barred]")
     assert "independence" not in gemini_route.decide({"number": 9, "title": "x", "body": ""})["reason"]
 
 

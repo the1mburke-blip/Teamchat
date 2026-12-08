@@ -226,7 +226,8 @@ def independent_agents(issue: dict[str, Any], agents: tuple[str, ...]) -> tuple[
 def _note_reason(route: dict[str, Any], note: str | None) -> None:
     """Put the note where the route comment and triage-report.json actually show it."""
     if note:
-        route["reason"] = scrub(f"{route.get('reason') or ''} [independence: {note}]".strip(), 400)
+        suffix = f" [independence: {note}]"
+        route["reason"] = scrub(str(route.get("reason") or ""), max(0, 400 - len(suffix))).rstrip() + suffix
 
 
 def decide(issue: dict[str, Any], agents: tuple[str, ...] | None = None) -> dict[str, Any]:
