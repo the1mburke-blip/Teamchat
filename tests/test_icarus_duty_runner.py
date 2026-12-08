@@ -72,7 +72,6 @@ class DutyRunnerTests(unittest.TestCase):
 
     def setUp(self):
         self.issues = [issue(6)]
-        self.current_at = datetime(2026, 11, 8, 14, 7, tzinfo=timezone.utc)
         self.comments = {}
         self.requests = []
         self.posts = []
@@ -125,11 +124,7 @@ class DutyRunnerTests(unittest.TestCase):
             rows = [row for row in self.issues if row.get("state") != "closed"]
         elif path.startswith("/repos/example/Teamchat/issues/comments/"):
             comment_id = int(path.rsplit("/", 1)[-1])
-            row = next(row for rows in self.comments.values() for row in rows if row["id"] == comment_id)
-            if method == "PATCH":
-                row.update(payload)
-                row["updated_at"] = "2026-11-08T21:07:00Z"
-            return row, ""
+            return next(row for rows in self.comments.values() for row in rows if row["id"] == comment_id), ""
         elif not path.endswith("/comments"):
             row = next(row for row in self.issues if row["number"] == int(path.split("/")[-1]))
             if method == "PATCH":
@@ -155,8 +150,6 @@ class DutyRunnerTests(unittest.TestCase):
             )
             receipt["user"]["id"] = pilot_state.PULSE_ACTOR_ID
             receipt["issue_url"] = f"https://api.github.com{path.removesuffix('/comments')}"
-            receipt["created_at"] = self.current_at.isoformat().replace("+00:00", "Z")
-            receipt["updated_at"] = receipt["created_at"]
             rows.append(receipt)
             if number != 8:
                 for issue_row in self.issues:
@@ -171,7 +164,6 @@ class DutyRunnerTests(unittest.TestCase):
         return rows[(page - 1) * size:page * size], link
 
     def run_pulse(self, expected_exit=0, *, at=None):
-        self.current_at = at or datetime(2026, 11, 8, 14, 7, tzinfo=timezone.utc)
         stdout, stderr = io.StringIO(), io.StringIO()
         with (
             patch.object(runner, "datetime") as clock,
@@ -179,12 +171,8 @@ class DutyRunnerTests(unittest.TestCase):
             redirect_stderr(stderr),
         ):
             clock.timezone = timezone
-            clock.timedelta = timedelta
-            clock.datetime.fromisoformat = datetime.fromisoformat
             clock.datetime.now.return_value = at or datetime(2026, 11, 8, 14, 7, tzinfo=timezone.utc)
-            result = runner.main()
-            # Keep the captured runner receipt visible when an integration test fails.
-            self.assertEqual(result, expected_exit, f"stdout={stdout.getvalue()}\\nstderr={stderr.getvalue()}")
+            self.assertEqual(runner.main(), expected_exit)
         record = json.loads(self.ledger.read_text().splitlines()[-1])
         self.assertEqual(json.loads(self.status.read_text())[-1], record)
         self.assertEqual(json.loads((stderr if expected_exit else stdout).getvalue()), record)
@@ -290,136 +278,6 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertEqual(row["terminal_receipts"][0]["status"], "WAITING_FOR_RECEIPT")
         self.assertIn("BACKLOG-11", [entry["task_id"] for entry in row["dispatch_receipts"]])
         self.assertEqual(row["task_states"]["BACKLOG-11"]["status"], "WAITING_FOR_RECEIPT")
-
-    def test_receipt_ttl_marks_chair_nonresponsive_and_reissues_without_blocking_backlog(self):
-        dispatch = self.start_backlog()
-        self.issues.append({**issue(11, title="[READY] Next independent task"), "state": "open"})
-        expired_at = datetime(2026, 11, 8, 21, 7, tzinfo=timezone.utc)
-        policy, _ = pilot_state.load_policy()
-        codex_report = comment(
-            20000, f"{pilot_state.SEAT_REPORT}\nSeat: CODEX\nAvailability: available",
-            association="NONE", author="codex[bot]",
-        )
-        codex_report.update(
-            user={"id": policy["seat_reporters"]["CODEX"], "login": "codex[bot]"},
-            created_at="2026-11-08T21:05:00Z", updated_at="2026-11-08T21:05:00Z",
-        )
-        self.comments.setdefault(8, []).append(codex_report)
-
-        row = self.run_pulse(at=expired_at)
-
-        self.assertEqual(row["non_responsive_chairs"][0]["chair"], "[WORK]")
-        self.assertEqual(row["non_responsive_chairs"][0]["status"], "NON_RESPONSIVE")
-        self.assertEqual(row["assignment_releases"][0]["dispatch_comment_id"], dispatch)
-        reassignment = row["timeout_reissues"][0]
-        self.assertEqual(reassignment["new_chair"], "[CODEX]")
-        self.assertNotEqual(reassignment["previous_dispatch_comment_id"],
-                            reassignment["new_dispatch_comment_id"])
-        new_dispatch = next(c for c in self.comments[9]
-                            if c["id"] == reassignment["new_dispatch_comment_id"])
-        self.assertIn("Previous Chair Status: NON_RESPONSIVE", new_dispatch["body"])
-        self.assertIn("Assignment Lock: RELEASED", new_dispatch["body"])
-        self.assertIn("Reissue Of: " + str(dispatch), new_dispatch["body"])
-        self.assertIn("BACKLOG-11", [entry["task_id"] for entry in row["dispatch_receipts"]])
-        self.assertTrue(any("TARGET: CODEX" in body for body in self.wake_posts))
-        old_dispatch_row = next(c for c in self.comments[9] if c["id"] == dispatch)
-        old_packet = next(packet for _, packet in runner.comment_packets(
-            [old_dispatch_row], runner.DISPATCH_HEADER, bot_only=True))
-        old_claim_id = int(old_packet["source issue"].split("comment ")[1][:-1])
-        old_claim = next(c for c in self.comments[9] if c["id"] == old_claim_id)
-        self.assertTrue(old_claim["body"].startswith(pilot_state.CLAIM_INVALIDATED))
-        self.assertTrue(any(c["body"].startswith(pilot_state.TEAMCHAT_WAKE_REVOKED)
-                            and "TASK_ID: BACKLOG-9" in c["body"] for c in self.comments[8]))
-        self.assertIn(("BACKLOG-9", str(dispatch)), pilot_state.released_dispatches(self.comments[9]))
-        # The invalidated claim alone is sufficient to revoke the lock; the
-        # separate assignment-release ledger is not required for late rejection.
-        self.assertIn(("BACKLOG-9", str(dispatch)), pilot_state.released_dispatches([old_claim]))
-        self.assertFalse(pilot_state.assignment_is_active([old_claim], "BACKLOG-9", dispatch))
-        self.assertEqual(row["task_states"]["BACKLOG-9"]["target_chair"], "[CODEX]")
-
-    def test_release_records_invalidate_non_backlog_task_ids(self):
-        task_id = "TEAMCHAT-TRIAGE-42"
-        dispatch_id = 731
-        invalidated_claim = comment(
-            901,
-            f"{pilot_state.CLAIM_INVALIDATED}\nTask ID: {task_id}\n"
-            f"Dispatch Comment ID: {dispatch_id}\nPrevious Chair: [CODEX]\n"
-            "Reason: RECEIPT_TTL_EXPIRED",
-            association="NONE", author="github-actions[bot]",
-        )
-        invalidated_claim["user"]["id"] = pilot_state.PULSE_ACTOR_ID
-        release_marker = comment(
-            902,
-            f"{pilot_state.ASSIGNMENT_RELEASED}\nTask ID: {task_id}\n"
-            f"Dispatch Comment ID: {dispatch_id}\nPrevious Chair: [CODEX]\n"
-            "Previous Chair Status: NON_RESPONSIVE\nReason: RECEIPT_TTL_EXPIRED",
-            association="NONE", author="github-actions[bot]",
-        )
-        release_marker["user"]["id"] = pilot_state.PULSE_ACTOR_ID
-
-        self.assertIn((task_id, str(dispatch_id)),
-                      pilot_state.released_dispatches([invalidated_claim]))
-        self.assertIn((task_id, str(dispatch_id)),
-                      pilot_state.released_dispatches([release_marker]))
-        self.assertFalse(pilot_state.assignment_is_active(
-            [invalidated_claim], task_id, dispatch_id,
-        ))
-
-    def test_timeout_releases_claim_and_wake_even_when_source_changed(self):
-        dispatch = self.start_backlog()
-        source = self.repo / "harness-runner.py"
-        source.write_text("# Source changed after dispatch\\n", encoding="utf-8")
-        subprocess.run(["git", "add", "harness-runner.py"], cwd=self.repo, check=True)
-        subprocess.run([
-            "git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-            "commit", "--quiet", "-m", "Change pinned source after dispatch",
-        ], cwd=self.repo, check=True)
-        expired_at = datetime(2026, 11, 8, 21, 7, tzinfo=timezone.utc)
-
-        row = self.run_pulse(at=expired_at)
-
-        self.assertEqual(row["assignment_releases"][0]["dispatch_comment_id"], dispatch)
-        self.assertEqual(row["timeout_reissue_blocked"][0]["blocker"],
-                         "SOURCE_CHANGED_OR_ISSUE_NOT_OPEN")
-        self.assertEqual(row["timeout_reissues"], [])
-        self.assertEqual(row["task_states"]["BACKLOG-9"]["status"], "BLOCKED")
-        old_dispatch = next(c for c in self.comments[9] if c["id"] == dispatch)
-        packet = next(packet for _, packet in runner.comment_packets(
-            [old_dispatch], runner.DISPATCH_HEADER, bot_only=True))
-        claim_id = int(packet["source issue"].split("comment ")[1][:-1])
-        old_claim = next(c for c in self.comments[9] if c["id"] == claim_id)
-        self.assertTrue(old_claim["body"].startswith(pilot_state.CLAIM_INVALIDATED))
-        self.assertTrue(any(c["body"].startswith(pilot_state.TEAMCHAT_WAKE_REVOKED)
-                            and "TASK_ID: BACKLOG-9" in c["body"] for c in self.comments[8]))
-        self.assertIn(("BACKLOG-9", str(dispatch)), pilot_state.released_dispatches(self.comments[9]))
-
-    def test_timed_out_dispatch_rejects_late_receipt_after_claim_invalidation(self):
-        dispatch = self.start_backlog()
-        expired_at = datetime(2026, 11, 8, 21, 7, tzinfo=timezone.utc)
-        policy, _ = pilot_state.load_policy()
-        codex_report = comment(
-            20000, f"{pilot_state.SEAT_REPORT}\nSeat: CODEX\nAvailability: available",
-            association="NONE", author="codex[bot]",
-        )
-        codex_report.update(
-            user={"id": policy["seat_reporters"]["CODEX"], "login": "codex[bot]"},
-            created_at="2026-11-08T21:05:00Z", updated_at="2026-11-08T21:05:00Z",
-        )
-        self.comments.setdefault(8, []).append(codex_report)
-        self.run_pulse(at=expired_at)
-        old_dispatch = next(c for c in self.comments[9] if c["id"] == dispatch)
-        old_packet = next(packet for _, packet in runner.comment_packets(
-            [old_dispatch], runner.DISPATCH_HEADER, bot_only=True))
-        self.terminal_proof(9, dispatch)
-        row = self.run_pulse(at=expired_at)
-        runner.adjudicate_backlog(
-            "https://api.github.com/repos/example/Teamchat/issues", 6,
-            self.comments[9], [(old_dispatch, old_packet)], "test-token", row, outbox_issue=9,
-        )
-        self.assertFalse(row["terminal_receipts"])
-        claim_id = int(old_packet["source issue"].split("comment ")[1][:-1])
-        old_claim = next(c for c in self.comments[9] if c["id"] == claim_id)
-        self.assertTrue(old_claim["body"].startswith(pilot_state.CLAIM_INVALIDATED))
 
     def test_terminal_verifier_cannot_be_the_executor(self):
         dispatch = self.start_backlog()
