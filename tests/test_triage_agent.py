@@ -1459,3 +1459,160 @@ def test_live_workflow_injects_gemini_key_and_keeps_live_writes():
     assert "TRIAGE_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}" in text
     assert "default: true" in text.split("workflow_dispatch:", 1)[1].split("permissions:", 1)[0]
     assert "python3 -m triage_agent.github_intake" in text
+
+
+# --- one-chair routing backstop (NOT-65) -------------------------------------
+
+def _routed(number, chair, **extra):
+    issue = {"number": number, "title": f"Task {number}", "body": "plain work", "labels": []}
+    issue.update(extra)
+    route = {"to": chair, "priority": "P2", "scope": f"scope {number}", "reason": "gemini said so",
+             "inference": "gemini", "inference_error": None, "model": "m"}
+    return issue, route
+
+
+def _chairs(batch):
+    return {int(issue["number"]): route["to"] for issue, route in batch}
+
+
+def test_one_chair_batch_is_resplit_by_issue_number_parity():
+    from triage_agent.gemini_route import rebalance_batch
+
+    batch = [_routed(number, "CLAUDE") for number in (10, 11, 12, 13)]
+    rebalance_batch(batch, ("CLAUDE", "GROK"))
+    assert _chairs(batch) == {10: "CLAUDE", 11: "GROK", 12: "CLAUDE", 13: "GROK"}
+    moved = [route for issue, route in batch if route["to"] == "GROK"]
+    assert all(route["rebalanced_from"] == "CLAUDE" for route in moved)
+    assert all("rebalanced: batch routed 100% to CLAUDE" in route["reason"] for route in moved)
+    kept = [route for issue, route in batch if route["to"] == "CLAUDE"]
+    assert all("rebalanced_from" not in route and "rebalanced" not in route["reason"] for route in kept)
+
+
+def test_all_grok_batch_is_resplit_too():
+    from triage_agent.gemini_route import rebalance_batch
+
+    batch = [_routed(number, "GROK") for number in (20, 21)]
+    rebalance_batch(batch, ("CLAUDE", "GROK"))
+    assert _chairs(batch) == {20: "CLAUDE", 21: "GROK"}
+
+
+def test_a_batch_that_is_already_split_is_untouched():
+    from triage_agent.gemini_route import rebalance_batch
+
+    batch = [_routed(10, "CLAUDE"), _routed(12, "GROK"), _routed(14, "CLAUDE")]
+    before = [dict(route) for _issue, route in batch]
+    rebalance_batch(batch, ("CLAUDE", "GROK"))
+    assert [route for _issue, route in batch] == before
+
+
+def test_backstop_needs_two_issues_and_both_chairs():
+    from triage_agent.gemini_route import rebalance_batch
+
+    one = [_routed(11, "CLAUDE")]
+    rebalance_batch(one, ("CLAUDE", "GROK"))
+    assert one[0][1]["to"] == "CLAUDE"
+    only = [_routed(10, "CLAUDE"), _routed(11, "CLAUDE")]
+    rebalance_batch(only, ("CLAUDE",))
+    assert _chairs(only) == {10: "CLAUDE", 11: "CLAUDE"}
+    assert rebalance_batch([], ("CLAUDE", "GROK")) == []
+
+
+def test_explicit_to_chairs_and_route_markers_are_left_untouched():
+    from triage_agent.gemini_route import pinned_chairs, rebalance_batch
+
+    batch = [
+        _routed(11, "CLAUDE", body="[TO] [CLAUDE]\nplease review"),
+        _routed(13, "CLAUDE", body="<!-- triage-agent-route:v1 issue=13 to=CLAUDE -->\nold route"),
+        _routed(15, "CLAUDE"),
+        _routed(17, "CLAUDE"),
+    ]
+    rebalance_batch(batch, ("CLAUDE", "GROK"))
+    assert _chairs(batch) == {11: "CLAUDE", 13: "CLAUDE", 15: "GROK", 17: "GROK"}
+    assert "rebalanced_from" not in batch[0][1] and "rebalanced_from" not in batch[1][1]
+    assert pinned_chairs({"title": "x", "body": "[to] [grok]"}) == {"GROK"}
+    # A quoted or code-formatted mention is not an explicit chair.
+    assert pinned_chairs({"title": "x", "body": 'say `[TO] [CLAUDE]` or "[TO] [GROK]"'}) == set()
+
+
+def test_all_pinned_batch_stays_as_the_issues_asked():
+    from triage_agent.gemini_route import rebalance_batch
+
+    batch = [_routed(number, "CLAUDE", body="[TO] [CLAUDE]") for number in (30, 31)]
+    rebalance_batch(batch, ("CLAUDE", "GROK"))
+    assert _chairs(batch) == {30: "CLAUDE", 31: "CLAUDE"}
+
+
+def test_same_parity_batch_still_gives_the_other_chair_a_share():
+    from triage_agent.gemini_route import rebalance_batch
+
+    batch = [_routed(number, "CLAUDE") for number in (2, 4, 6, 8)]
+    rebalance_batch(batch, ("CLAUDE", "GROK"))
+    assert _chairs(batch) == {2: "GROK", 4: "CLAUDE", 6: "GROK", 8: "CLAUDE"}
+    assert all("alternating issue order" in route["reason"]
+               for _issue, route in batch if route["to"] == "GROK")
+    flipped = [_routed(number, "GROK") for number in (2, 4)]
+    rebalance_batch(flipped, ("CLAUDE", "GROK"))
+    assert set(_chairs(flipped).values()) == {"CLAUDE", "GROK"}
+
+
+def test_resplit_never_moves_an_issue_to_the_chair_it_bars_from_grading():
+    from triage_agent.gemini_route import rebalance_batch
+
+    barred = _routed(11, "CLAUDE", body="Author (Grok) cannot grade this review.")
+    free = _routed(13, "CLAUDE")
+    batch = [barred, free, _routed(12, "CLAUDE")]
+    rebalance_batch(batch, ("CLAUDE", "GROK"))
+    assert _chairs(batch)[11] == "CLAUDE"
+    assert _chairs(batch)[13] == "GROK"
+
+
+def test_live_backlog_batch_sent_all_to_one_chair_is_resplit_with_matching_markers(monkeypatch, tmp_path):
+    from triage_agent import github_intake
+
+    def all_claude(issue, agents=None):
+        return _routed(int(issue["number"]), "CLAUDE")[1]
+
+    monkeypatch.setattr(github_intake.gemini_route, "decide", all_claude)
+    issues = {number: {"number": number, "state": "open", "title": f"[ANY AGENT] waiting {number}",
+                       "body": "stuck", "labels": [{"name": "agent-any"}]}
+              for number in (10, 11, 12, 13)}
+    report, state = _run_intake(monkeypatch, tmp_path, issues)
+    routed = {item["task_issue"]: item for item in report["records"] if item["status"] == "ROUTED"}
+    assert {number: item["delegated_to"] for number, item in routed.items()} == {
+        10: "CLAUDE", 11: "GROK", 12: "CLAUDE", 13: "GROK"}
+    assert report["errors"] == 0 and report["routes_rebalanced"] == 2
+    assert routed[11]["rebalanced_from"] == "CLAUDE" and "rebalanced_from" not in routed[10]
+    note = state["comments"][11][0]["body"]
+    assert "<!-- triage-agent-route:v1 issue=11 to=GROK -->" in note
+    assert "[TO] [GROK]" in note and "rebalanced" in note
+    assert "<!-- triage-agent-route:v1 issue=10 to=CLAUDE -->" in state["comments"][10][0]["body"]
+    assert {"agent-grok", "agent-routed"} <= {item["name"] for item in state["issues"][11]["labels"]}
+    assert all(item["readback_pass"] is True for item in routed.values())
+
+
+def test_live_handoff_batch_sent_all_to_one_chair_opens_handoffs_for_both(monkeypatch, tmp_path):
+    from triage_agent import github_intake
+
+    monkeypatch.setattr(github_intake.gemini_route, "decide",
+                        lambda issue, agents=None: _routed(int(issue["number"]), "CLAUDE")[1])
+    report, state = _run_intake(monkeypatch, tmp_path, {
+        number: {"number": number, "state": "open", "title": f"Doc gap {number}",
+                 "body": "read only", "labels": []}
+        for number in (201, 202, 203)})
+    created = [item for item in report["records"] if item["status"] == "AWAITING_AGENT_CLAIM"]
+    assert {item["source_issue"]: item["delegated_to"] for item in created} == {
+        201: "GROK", 202: "CLAUDE", 203: "GROK"}
+    assert report["new_handoffs_created"] == 3 and report["routes_rebalanced"] == 2
+    for item in created:
+        task = state["issues"][item["task_issue"]]
+        assert f"[TO] [{item['delegated_to']}]" in task["body"]
+        assert task["title"].startswith(f"[{item['delegated_to']}]")
+
+
+def test_split_batch_from_the_router_reports_no_rebalance(monkeypatch, tmp_path):
+    issues = {number: {"number": number, "state": "open", "title": f"[ANY AGENT] waiting {number}",
+                       "body": "stuck", "labels": [{"name": "agent-any"}]}
+              for number in (10, 11)}
+    report, _state = _run_intake(monkeypatch, tmp_path, issues)
+    assert report["routes_rebalanced"] == 0
+    assert {item["delegated_to"] for item in report["records"] if item["status"] == "ROUTED"} == {"CLAUDE", "GROK"}

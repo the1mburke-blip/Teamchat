@@ -78,6 +78,23 @@ added only when both agents are allowed. The deterministic fallback (used when
 Gemini fails or the key is missing) is unchanged and still rotates by issue
 number.
 
+### One-chair backstop
+
+Each run routes two batches: existing ANY wrappers (`TRIAGE_BACKLOG_BATCH`) and
+new handoffs (`TRIAGE_CANDIDATE_BATCH`). Routes are decided for the whole batch
+before any is written. If every route in a batch of two or more lands on one
+chair, `rebalance_batch` in `triage_agent/gemini_route.py` re-splits it by
+issue-number parity (`number % 2`: even to CLAUDE, odd to GROK, the same
+rotation as the deterministic fallback). It runs only when both agents are
+allowed. An issue that names its own chair with `[TO] [CLAUDE]` / `[TO] [GROK]`
+(or carries a `triage-agent-route:v1` marker) is left as routed, and an issue
+that bars an agent from grading it is never moved to that agent. If the movable
+issues all share one parity, they alternate in number order so the other chair
+still gets a share. A moved route keeps its route marker, labels, and handoff
+`[TO]` line consistent with the new chair, records `rebalanced_from`, and
+appends `[rebalanced: ...]` to its reason. A batch that is already split is not
+touched. The run report counts moved routes as `routes_rebalanced`.
+
 ### Gemini
 
 `triage_agent/gemini_route.py` imports `icarus.core.runtime` and calls
