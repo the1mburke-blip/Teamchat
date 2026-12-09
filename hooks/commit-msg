@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Enforces status discipline: every commit message must declare PASS, PARTIAL, or BLOCKED,
+# and a PASS claim must carry an Evidence: line. No evidence = no claim.
+MSG_FILE="$1"
+MSG=$(cat "$MSG_FILE")
+
+STATUS=$(echo "$MSG" | grep -oiE 'STATUS:[[:space:]]*(PASS|PARTIAL|BLOCKED)' | grep -oiE 'PASS|PARTIAL|BLOCKED' | tr '[:lower:]' '[:upper:]' | head -1)
+
+if [ -z "$STATUS" ]; then
+  echo "COMPLIANCE BLOCK: commit message must declare a status."
+  echo "  Add a line: STATUS: PASS | PARTIAL | BLOCKED"
+  exit 1
+fi
+
+if [ "$STATUS" = "PASS" ]; then
+  if ! echo "$MSG" | grep -qiE '^Evidence:'; then
+    echo "COMPLIANCE BLOCK: STATUS: PASS requires an Evidence: line (no evidence = no claim)."
+    exit 1
+  fi
+  AUTHOR_NAME=$(git var GIT_AUTHOR_IDENT | sed -E 's/^(.*) <.*/\1/')
+  if echo "$AUTHOR_NAME" | grep -qiE 'claude|chatgpt|gpt|deepseek|icarus|^sol$|agent'; then
+    if ! echo "$MSG" | grep -qiE '^Verified-by:'; then
+      echo "COMPLIANCE BLOCK: agent-authored commits cannot self-award PASS."
+      echo "  Use STATUS: PARTIAL, or add a Verified-by: line naming an independent verifier."
+      exit 1
+    fi
+  fi
+fi
+
+exit 0

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Scans staged changes for secrets and unauthorized production/config edits.
+STAGED=$(git diff --cached --name-only --diff-filter=ACM)
+[ -z "$STAGED" ] && exit 0
+
+BLOCK=0
+
+# 1. Secret patterns
+PATTERNS='(AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[0-9A-Za-z-]+|-----BEGIN (RSA|EC|OPENSSH|PGP) PRIVATE KEY-----|sk-[A-Za-z0-9]{20,})'
+HITS=$(git diff --cached -U0 | grep -nEi "$PATTERNS" || true)
+if [ -n "$HITS" ]; then
+  echo "COMPLIANCE BLOCK: possible secret/credential detected in staged diff:"
+  echo "$HITS"
+  BLOCK=1
+fi
+
+# 2. Protected paths require explicit local authorization
+PROTECTED_REGEX='(^|/)(prod|production)(/|\.|$)|\.env$|secrets\.'
+for f in $STAGED; do
+  if echo "$f" | grep -qiE "$PROTECTED_REGEX"; then
+    if [ ! -f ".commit-authorized" ]; then
+      echo "COMPLIANCE BLOCK: '$f' looks like a protected/production path."
+      echo "  Create a local .commit-authorized file (owner-approved, never committed) to proceed."
+      BLOCK=1
+    fi
+  fi
+done
+
+[ "$BLOCK" = "1" ] && exit 1
+exit 0
