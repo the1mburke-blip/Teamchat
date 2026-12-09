@@ -1,0 +1,33 @@
+name: Compliance Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  compliance-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine commit range
+        id: range
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "range=${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" >> "$GITHUB_OUTPUT"
+          else
+            BEFORE="${{ github.event.before }}"
+            AFTER="${{ github.event.after }}"
+            if [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              echo "range=${AFTER}~1..${AFTER}" >> "$GITHUB_OUTPUT"
+            else
+              echo "range=${BEFORE}..${AFTER}" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Run compliance check
+        run: bash .github/scripts/compliance-check.sh "${{ steps.range.outputs.range }}"
