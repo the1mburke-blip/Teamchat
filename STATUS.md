@@ -94,3 +94,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-09 12:17 UTC** (): Add server-side compliance CI check
 - **2026-12-09 16:43 UTC** (): Merge pull request #449 from the1mburke-blip/ccr-d47dc50e-qv7126
 - **2026-12-09 16:52 UTC** (): fix(icarus): only wrapper header counts as named chair
+- **2026-12-09 23:38 UTC** (): docs(icarus): append 2026-12-09 ICARUS Continuity and Verification Audit to learned.md
