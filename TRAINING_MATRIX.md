@@ -2468,3 +2468,15 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - reusable principle: run long, tool-heavy Claude work natively in Claude Code; use the Harness's Claude route for short exchanges. Before routing work through any wrapper around a model CLI, check whether it persists the session or re-sends history as fresh input.
 - misses this run: first answer wrongly said third-party harnesses cannot use the subscription; first shell command ran before the durable preflight (blocked by hook, nothing executed); two broad Glob searches timed out.
 - status: PARTIAL (mechanism read from code; allowance impact inferred, not measured; independent verification pending).
+
+## HV-EXP-180 — One invalid provider value silently drops every pi-ai provider; diff against the last working backup before blaming an update (2026-12-09)
+- proposed_by: Michael; recorded by Claude (Claude Code desktop, Sonnet 5.5); cost: €0 external, subscription allowance only.
+- owner_observation: DeepSeek Harness model switcher showed only Claude and DeepSeek models; owner suspected the DSH update.
+- evidence: live `GET http://127.0.0.1:<harness port>/dsh-tether/model-quotas` (icarus-tether model-selector endpoint) returned only deepseek-official (0), deepseek-account (2), anthropic-claude-cli (9). Diff of `~/.dsh/profiles/desktop/cordis.patch.yml` (edited 2026-12-08 21:39) against `cordis.patch.yml.bak-gate-observe-20261112T234911Z` showed `llm-pi-ai.providers.local-qwen.reasoning: off` -> `on` and qwen3-icarus `reasoningEfforts.off: none` -> `on`. The llm-pi-ai schema (`dsh-llm-pi-ai` 0.2.2-rc.5, src/catalog.ts THINKING_LEVELS) accepts only off|minimal|low|medium|high|xhigh|max; the `on` value was in no earlier backup.
+- root_cause: the 2026-12-08 manual config edit (openai-codex removal / OpenRouter addition), not the DSH 0.2.2-rc.5 update. One invalid value in the shared `llm-pi-ai` section left the whole section unregistered, so google, openrouter and local-qwen vanished together with no visible error.
+- fix: backed up to `cordis.patch.yml.bak-reasoning-fix-20261209`; restored `reasoning: off` and `off: none`; no other change. The Harness hot-reloaded without restart.
+- proven at 2026-12-09 21:40: same endpoint returned anthropic-claude-cli=9, deepseek-account=2, google=22, local-qwen=2, openrouter=16.
+- not_proven: owner visual check of the switcher; local Qwen calls (Ollama at 127.0.0.1:11434 not running); Google/OpenRouter request success.
+- what_not_to_retry: do not blame an app update for missing providers before diffing the profile against its last working backup; do not hand-type YAML on/off-style values without checking the plugin's schema; do not treat a config edit as fixed until the running Harness lists the providers.
+- reusable principle: when several providers vanish together, look for one invalid value in the section they share; verify against the plugin's schema, keep a timestamped backup, and prove the fix from the live provider list.
+- status: PARTIAL (runtime provider list verified by endpoint readback; owner UI check and model calls pending; independent verification pending).
