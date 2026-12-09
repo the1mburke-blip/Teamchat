@@ -88,18 +88,39 @@ def is_code_task(value):
     ))
 
 
+def _header_named_chairs(issue):
+    """Chairs the wrapper itself targets, not [FROM] lines or copied source text.
+
+    The title counts, except the source title quoted after "Resolve Teamchat issue"
+    on a v2 triage wrapper. In the preamble, only a [TO] line counts.
+    """
+    issue = issue or {}
+    title = str(issue.get("title") or "")
+    body = str(issue.get("body") or "")
+    if body.startswith("<!-- triage-agent-task:v2 "):
+        title = title.split("Resolve Teamchat issue", 1)[0]
+    named = [agent for agent in ANY_AGENTS if f"[{agent}]" in title.upper()]
+    for line in issue_preamble(issue).splitlines():
+        match = re.match(r"(?i)^\[TO\]\s+\[([^\]]+)\]", line.strip())
+        if not match:
+            continue
+        chair = match.group(1).strip().upper()
+        if chair in ANY_AGENTS and chair not in named:
+            named.append(chair)
+    return named
+
+
 def any_agent_for(issue=None):
     """Pick CLAUDE or GROK the way triage fallback_route does.
 
-    One named chair in the issue text wins. Otherwise the issue number
+    One chair named in the wrapper header or a [TO] line wins. A [FROM] line
+    and text copied under SOURCE REQUEST do not. Otherwise the issue number
     rotates across ANY_AGENTS. Missing number stays on the first agent.
     """
-    issue = issue or {}
-    text = f"{issue.get('title') or ''}\n{issue.get('body') or ''}".upper()
-    named = [agent for agent in ANY_AGENTS if f"[{agent}]" in text]
+    named = _header_named_chairs(issue)
     if len(named) == 1:
         return named[0]
-    number = issue.get("number")
+    number = (issue or {}).get("number")
     if isinstance(number, int):
         return ANY_AGENTS[number % len(ANY_AGENTS)]
     return ANY_AGENTS[0]

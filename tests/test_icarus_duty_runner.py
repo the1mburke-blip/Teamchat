@@ -1304,6 +1304,36 @@ class DutyRunnerTests(unittest.TestCase):
         self.assertEqual(record["dispatch_receipts"][0]["delegated_to"], "[GROK]")
         self.assertIn("Target Chair: [GROK]", self.comments[42][-1]["body"])
 
+    def test_copied_from_claude_does_not_name_any_wrapper_325(self):
+        # 325 is odd, so [ANY] rotates to GROK. A source title and a copied
+        # [FROM]/[TO] [CLAUDE] must not take that seat.
+        wrapper = {
+            "number": 325,
+            "title": "[ANY AGENT][REQUESTED] Resolve Teamchat issue #100: Ask [CLAUDE]",
+            "body": (
+                "<!-- triage-agent-task:v2 source=100 -->\n"
+                "[TASK_ID] TEAMCHAT-TRIAGE-100\n"
+                "[FROM] [CLAUDE]\n"
+                "[TO] [ANY AVAILABLE EXECUTOR]\n"
+                "[STATUS] REQUESTED\n"
+                "[ACTIVE_OWNER] NONE\n"
+                "SOURCE ISSUE: https://github.com/example/Teamchat/issues/100\n"
+                "SOURCE REQUEST:\n"
+                "[FROM] [CLAUDE]\n"
+                "[TO] [CLAUDE]\n"
+                "please handle this\n"
+            ),
+        }
+        self.assertEqual(runner.any_agent_for(wrapper), "GROK")
+        self.assertEqual(runner.direct_dispatch_chair("[ANY]", set(), issue=wrapper), "[GROK]")
+        addressed = {
+            **wrapper,
+            "number": 42,
+            "body": wrapper["body"].replace("[TO] [ANY AVAILABLE EXECUTOR]", "[TO] [GROK]", 1),
+        }
+        self.assertEqual(runner.any_agent_for(addressed), "GROK")
+        self.assertEqual(runner.direct_dispatch_chair("[ANY]", set(), issue=addressed), "[GROK]")
+
 def test_legacy_module_reexports_packaged_implementation():
     assert legacy_runner.main is runner.main
 
