@@ -67,6 +67,17 @@ report; it is not an intake `errors` row.
 Recipe matching stays a deterministic string compare. It does not call Gemini.
 Chair selection does.
 
+### Chair selection (task weight)
+
+Gemini routes each issue by task weight, not by who the issue names. GROK is
+the always-on front-line coder and takes simple and medium tasks (code,
+review, repair, tests, docs). CLAUDE runs one task at a time, so it is held for
+heavy tasks beyond GROK's range, and Gemini is told to choose GROK when unsure.
+The guidance lives in `WEIGHT_GUIDANCE` in `triage_agent/gemini_route.py` and is
+added only when both agents are allowed. The deterministic fallback (used when
+Gemini fails or the key is missing) is unchanged and still rotates by issue
+number.
+
 ### Gemini
 
 `triage_agent/gemini_route.py` imports `icarus.core.runtime` and calls
