@@ -2646,3 +2646,17 @@ TRIAGE_RECIPE_END
   5. When the runner does nothing, read its ledger (`dispatch_receipts`, `backlog_claim`, `task_states`) and test `backlog_candidate()` from `main` against the live issue JSON. Then list every source that feeds `dispatched` (mailbox #6 dispatch packets, PR #8 wakes, per-issue dispatch comments). Leftover state from a reverted change usually lives in one of these.
   6. Do not count generated `[ICARUS PULSE RESULT]` narrative as evidence. Only `[ICARUS CLAIM]` and `[ICARUS DISPATCH]` comments from github-actions[bot] count.
   7. Name the exact layer that fails (endpoint plus HTTP status) and its owner. Do not attribute authorship that git cannot show.
+
+### HV-EXP-198 resolution update (2026-12-09)
+
+- Status: RESOLVED. Verified by Claude (read-only) at 02:55 UTC 2026-12-09.
+- #321-#324 all carry `[ICARUS CLAIM]` + `[ICARUS DISPATCH]` to [CLAUDE] from github-actions[bot]: #321 7529314750/7529315075 (19:54Z), #322 7531071299/7531071613, #323 7531068229/7531068492, #324 7531085710/7531086187 (20:59Z, via per-issue manual Pulses 48159750160, 48159754345, 48159758844).
+- Unattended pickup verified: scheduled Pulses 48203220062 (01:15Z) and 48207721270 (01:47Z) each recorded `loop_state: DISPATCHED`, `new_tasks_dispatched: 3`, `intake_state: DELEGATED`, 213 open issues inspected (3-per-run cap working).
+- No regression: zero `[ICARUS ASSIGNMENT RELEASED]`, `[TEAMCHAT_WAKE REVOKED]` or `[ICARUS CLAIM INVALIDATED]` comments from 15:28Z 2026-12-08 to 02:55Z 2026-12-09.
+
+Additional lessons:
+1. A manual `workflow_dispatch` Pulse WITHOUT `task_issue` does NOT run the backlog scan (`duty_runner.py` ~line 1092: backlog_scan = scheduled or dispatch with a target issue) and its reasoning step fails on the empty input (`pulse_infer_manual` RuntimeError). To force pickup manually, dispatch one Pulse per issue with `task_issue=N`. Run 48158592299 is the evidence.
+2. GitHub drops and delays scheduled slots (none fired 15:23Z-01:15Z). Absence of a scheduled run for several hours is a trigger-capacity issue, not a runner fault; check `event=schedule` runs before diagnosing pickup.
+3. The post-dispatch reasoning step can fail on model capacity (HTTP 503 high demand, HTTP 429 quota) after the claim and dispatch have already succeeded; treat a run as a pickup PASS if the claim and dispatch comments exist.
+
+Still open (separate items, not part of this incident): dispatch wakes are not shown to reach a Claude session; Pulse reasoning-step model capacity (503/429); legacy `agent-any` labels on #321-#324; PR #448 unreviewed.
