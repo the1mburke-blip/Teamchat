@@ -535,3 +535,9 @@ Still open (separate items, not part of this incident): dispatch wakes are not s
   3. Read the account's own history and the subreddit's rules (`/r/<sub>/about/rules.json`) before posting; add something new to the thread rather than repeating top comments.
   4. Write like a person dashing off a reply: shorter and looser than an article, one or two short paragraphs, no headings or lists, no links unless clearly useful, no mention of AI or testing.
   5. Public posts need an explicit owner go-ahead; report every post verbatim with its permalink for owner and Claude review.
+
+### HV-EXP-199 watch items for Claude (2026-12-09)
+
+1. Compliance CI: the server-side compliance check fails on any commit whose message lacks a `STATUS: PASS|PARTIAL|BLOCKED` line (it flagged `9c06792` in PR #463, merge `7891e2b`). It is not a required check, so merges still go through, but every agent commit should carry a STATUS line. Claude to watch for recurring compliance failures in reviews and flag commits missing the line.
+2. Reddit tone: Claude's PASS/FAIL verification of the first test reply (r/smallbusiness, t1_19tv4h90uym79) is still pending; Michael felt it read more like an article than a person. Claude to verify and confirm whether future replies should be shorter and more conversational.
+3. Reddit quota: Composio Reddit calls share one account quota (u/icarusonline79). Claude to watch for 429s when verifying and avoid calling it while Grok is posting; use public `.json` reads via a hosted fetch instead.
