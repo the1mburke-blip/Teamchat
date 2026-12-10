@@ -28,6 +28,14 @@ Classify the boundary as one of:
 - This applies equally to personal, private, commercial, technical, creative, research, health, life-admin, and project conversations.
 - Private/personal context remains private; boundary disclosure must not expose unrelated personal information.
 
+## Bot / team creation gate
+
+**Creating any new Grok Bot, or spinning up a multi-bot team, requires Michael's explicit prior approval.**
+
+After-the-fact notification is not sufficient. Each bot draws independently from the shared weekly usage pool (Grok Bot, Cursor, Chat, etc.). The cost multiplier and the specific bots/routines must be stated and approved before any bot is created or any routine is scheduled on a new bot.
+
+This is a hard boundary under the core principle: Michael needs the line before the spend.
+
 ## Core principle
 
 **Michael needs the line before the spend.**
