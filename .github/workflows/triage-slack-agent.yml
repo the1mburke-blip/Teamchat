@@ -1,0 +1,42 @@
+name: Triage Slack Agent
+
+# NOT-74 v1: answer pings addressed to triage in Slack #agent-operations.
+# Polls every 5 minutes (GitHub cron is best-effort: expect a reply in about
+# 5-15 minutes). Read-only on GitHub. Needs the repo Actions secret
+# SLACK_BOT_TOKEN (scopes channels:history + chat:write, app invited to the
+# channel); without it the job exits 0 and does nothing.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Compute answers and print them, post nothing to Slack"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: read
+  actions: read
+
+concurrency:
+  group: triage-slack-agent
+  cancel-in-progress: false
+
+jobs:
+  answer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Answer triage pings in Slack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_CHANNEL_ID: C0CJRV90R0U
+          # Manual runs default to dry-run; scheduled runs post.
+          TRIAGE_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
+        run: python3 -m triage_agent.slack_agent
