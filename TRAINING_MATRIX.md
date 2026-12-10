@@ -2752,3 +2752,15 @@ Still open (separate items, not part of this incident): dispatch wakes are not s
   2. Do not claim work is logged without a live readback of both files; a Notion task existing is not a training entry.
   3. A 403 on a GitHub write is an App-install / repo-selection problem, not a code-rule problem — check install status before re-trying.
 - status: PARTIAL — log added by Muse, independent team review pending. See NOT-69 https://app.notion.com/p/43266f4e9a278106b67fc1a6b6f70b25
+
+[CLAUDE] ## HV-EXP-201 — Find where a missing command is actually installed before accepting a pasted diagnosis (2026-12-10)
+- experience_id: HV-EXP-201; date_utc: 2026-12-10.
+- proposed_by: Michael. recorded_by: Claude (Claude Code desktop session). external_cost: EUR 0.
+- task_problem: Michael asked to diagnose and fix `claude` failing in PowerShell (CommandNotFoundException; `where.exe claude` empty; no *claude* entry in PATH). A pasted diagnosis from another agent assumed an npm global install and pointed at the ExecutionPolicy blocking `npm.ps1`.
+- what_was_found: Claude Code was installed by the native installer at `C:\Users\the1m\.local\bin\claude.exe`. `%APPDATA%\npm` did not exist. The user PATH (HKCU\Environment) never contained `C:\Users\the1m\.local\bin`. ExecutionPolicy was Undefined at every scope, so Windows applied its default and blocked scripts; that only affects `.ps1` shims such as `npm.ps1`, never `claude.exe`.
+- fix: Appended `C:\Users\the1m\.local\bin` once (only if absent) to the user PATH via `[Environment]::SetEnvironmentVariable('Path', ..., 'User')`. ExecutionPolicy left unchanged (security setting; owner decision; not needed for this fix).
+- verification_evidence: Registry readback of the user PATH showed the entry exactly once. A fresh `powershell -NoProfile` process with PATH rebuilt from Machine + User registry values returned `(Get-Command claude).Source` = `C:\Users\the1m\.local\bin\claude.exe`, `where.exe claude` = same path, `claude --version` = `2.1.309 (Claude Code)`. Terminals already open keep the old PATH until restarted.
+- process_miss: The first PowerShell inspection was attempted before the pre-flight record was written; the preflight hook blocked it, so nothing ran, but it was still a Rule 39 ordering miss.
+- reusable_principle: **When a command is not found, find where it is actually installed (`~\.local\bin` for the native installer, `%APPDATA%\npm` for npm global) before you accept a diagnosis or change PATH, ExecutionPolicy or the install method. Add the real install location to the user PATH once and verify it in a fresh shell.**
+- what_not_to_retry: Do not reinstall via npm or loosen ExecutionPolicy to fix a missing native-installer exe. Do not verify a PATH change in the same process that made it, because an existing process keeps the old PATH.
+- status: PASS for the PATH fix (fresh-shell readback above). Independent review pending.
