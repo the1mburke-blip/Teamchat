@@ -2480,3 +2480,13 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - what_not_to_retry: do not blame an app update for missing providers before diffing the profile against its last working backup; do not hand-type YAML on/off-style values without checking the plugin's schema; do not treat a config edit as fixed until the running Harness lists the providers.
 - reusable principle: when several providers vanish together, look for one invalid value in the section they share; verify against the plugin's schema, keep a timestamped backup, and prove the fix from the live provider list.
 - status: PARTIAL (runtime provider list verified by endpoint readback; owner UI check and model calls pending; independent verification pending).
+
+### HV-EXP-181 — Team chat build: integrate, do not relocate or remove; inventory before inventing
+
+- `date`: 2026-12-09/10
+- `chair`: Claude Code (desktop), with Gemini in DeepSeek Harness
+- `task_problem`: Make the Harness team chat one window, then bring Muse in.
+- `what_failed`: (1) A Harness Claude session removed the icarus-sidechat bundle to fix where replies displayed, deleting the team chat. (2) Claude moved the panel into the main window (input.dock): still two inputs, not one chat. (3) Claude proposed a new Slack app/channel before checking that Composio Slack was already wired. (4) Muse was left off the trigger list. (5) Usage maths ignored that two harnesses share one Claude pool and mixed up meters.
+- `reusable_principle`: **One chat = one thread and one input; integrate replies into the main conversation, never relocate a panel or remove a plugin to change display. Inventory existing connections and every team member (including Muse) before proposing infrastructure. Verify Harness claims against the live app (403 = route loaded, 404 = missing).**
+- `evidence`: Harness session-49e41907 turn 18 (22:53:31Z edit); package.json restore readback; /icarus-sidechat 403 vs unknown 404 on port 54026; Composio read of #agent-operations; Muse round trip via Slack confirmed by Michael.
+- `status`: PARTIAL — relay and trigger mock-tested; live test pending Harness restart.
