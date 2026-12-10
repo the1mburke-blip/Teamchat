@@ -2728,3 +2728,27 @@ Still open (separate items, not part of this incident): dispatch wakes are not s
 - `reusable_principle`: **One chat = one thread and one input; integrate replies into the main conversation, never relocate a panel or remove a plugin to change display. Inventory existing connections and every team member (including Muse) before proposing infrastructure. Verify Harness claims against the live app (403 = route loaded, 404 = missing).**
 - `evidence`: Harness session-49e41907 turn 18 (22:53:31Z edit); package.json restore readback; /icarus-sidechat 403 vs unknown 404 on port 54026; Composio read of #agent-operations; Muse round trip via Slack confirmed by Michael.
 - `status`: PARTIAL — relay and trigger mock-tested; live test pending Harness restart.
+
+## HV-EXP-200 — Muse/Notion/Slack work 2026-12-09/10 was not in training until NOT-69 (2026-12-10)
+
+- proposed_by: Michael
+- recorded_by: Muse (read-only verification, then log-only write after owner clarified logs are allowed, code changes are not)
+- external_cost: EUR 0
+- task_problem: Owner asked 2026-12-10 01:38 GMT to confirm all of today's work is logged in learned and training.
+- confirmed_result: PARTIAL — it was NOT all logged. Live readback 01:37 GMT: latest training commit was 2026-12-10 00:14:52Z, PR #469 HV-EXP-179-181 only (Harness caching, provider drop, team chat). No entries for NOT-13, NOT-17, NOT-64, NOT-65, NOT-66, NOT-67, NOT-68, Gumroad, inbox triage, live Slack watch / harness tests, or the dsh model-switcher batch fault. learned.md had no Muse/NOT entries.
+- work_logged_here:
+  1. NOT-13 — Muse adjudication ACCEPT 9/12 (R8, R9, R10 fail), Grok corrections applied, Status In Review, #404/#28 not closed.
+  2. NOT-17 — PASS, Done 2026-12-09 17:56 GMT; Grok verified Actions runs 47158183821 (344 passed, 7.10s) and 47170079098 (344 passed, 13.22s).
+  3. NOT-64 — BLOCKED 2026-12-09 20:11 GMT — Grok's box had no dsh/Tailscale, could not reach 127.0.0.1:3080.
+  4. NOT-65 — Triage dry-run #67, run 48390586510, 4 GROK / 1 CLAUDE, gate met.
+  5. NOT-66 / NOT-67 / NOT-68 — Plans only, merged overnight into one spec on NOT-68 — outbound-only Slack bridge, v1 on laptop, build order gate, dsh, Slack read-only, Slack posting, Claude, Muse; D1-D14 awaiting Michael, no build started.
+  6. Gumroad — Connected in Zapier 2026-12-09 20:34 GMT, 3 products, 0 sales, $0.
+  7. Inbox triage — Idea accepted 20:35 GMT, first triage delivered; schedules not created (briefing time/timezone missing).
+  8. Live Slack watch / harness — Watch 2026-12-10 00:26-01:01 GMT; harness tests 23:49 GMT 9 Dec and 00:28:27 GMT 10 Dec, Muse replied in thread; watch OFF for the night, 4-hourly check still runs.
+  9. dsh model-switcher batch fault — 2026-12-10 00:51-01:00 GMT, dead OpenRouter free model in a rotation batch blocks Gemini 3.5 Flash / 3.1; UI delete did not clear the batch; exact dead model name not yet known.
+- access_blocker_found: Muse first tried to write the log 01:40 GMT and got 403 Resource not accessible by integration on both create_branch and create_or_update_file. Owner then completed the Muse GitHub App install / repo selection, after which the learned.md write succeeded (commit da773808323adbaee9e5125983da42acf5432841). The TRAINING_MATRIX.md write then hit an argument-list limit on the direct GitHub tool route (367KB file); Zapier GitHub create_or_update_file was used instead, with the full file supplied as a file URL.
+- reusable_rules:
+  1. Logs are not code: Muse CAN add log entries to TRAINING_MATRIX.md and learned.md; code changes remain forbidden.
+  2. Do not claim work is logged without a live readback of both files; a Notion task existing is not a training entry.
+  3. A 403 on a GitHub write is an App-install / repo-selection problem, not a code-rule problem — check install status before re-trying.
+- status: PARTIAL — log added by Muse, independent team review pending. See NOT-69 https://app.notion.com/p/43266f4e9a278106b67fc1a6b6f70b25
