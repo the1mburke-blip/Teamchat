@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate triage syntax
-        run: python3 -m py_compile triage_agent/github_intake.py triage_agent/gemini_route.py triage_agent/active_executor.py
+        run: python3 -m py_compile triage_agent/slack_notify.py triage_agent/github_intake.py triage_agent/gemini_route.py triage_agent/active_executor.py
       - name: Run training-led issue triage
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,6 +42,20 @@ jobs:
         run: python3 -m triage_agent.github_intake
       - name: Record verified triage and handoff report
         run: python3 -m triage_agent.active_executor
+      - name: Build Slack payload for new TEAMCHAT-TRIAGE-* handoffs
+        id: slack_payload
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m triage_agent.slack_notify
+      - name: Notify Slack #agent-operations
+        if: ${{ steps.slack_payload.outputs.count != '' && steps.slack_payload.outputs.count != '0' }}
+        continue-on-error: true
+        uses: slackapi/slack-github-action@v4.1.0
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload-file-path: slack-payload.json
       - name: Upload triage reports
         uses: actions/upload-artifact@v4
         with:
