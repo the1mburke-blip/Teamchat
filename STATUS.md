@@ -96,3 +96,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-09 16:52 UTC** (): fix(icarus): only wrapper header counts as named chair
 - **2026-12-09 23:38 UTC** (): docs(icarus): append 2026-12-09 ICARUS Continuity and Verification Audit to learned.md
 - **2026-12-10 01:43 UTC** (): docs(icarus): log 2026-12-09/10 Muse/Notion/Slack work in learned.md (NOT-69)
+- **2026-12-10 01:46 UTC** (): docs(training): HV-EXP-200 log 2026-12-09/10 Muse/Notion/Slack work (NOT-69)
