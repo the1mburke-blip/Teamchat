@@ -42,13 +42,14 @@ jobs:
         run: python3 -m triage_agent.github_intake
       - name: Record verified triage and handoff report
         run: python3 -m triage_agent.active_executor
-      - name: Build Slack payload for new TEAMCHAT-TRIAGE-* handoffs
+      - name: Build Slack payload for TEAMCHAT-TRIAGE-* handoffs and claims
         id: slack_payload
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m triage_agent.slack_notify
       - name: Notify Slack #agent-operations
+        id: slack_notify
         if: ${{ steps.slack_payload.outputs.count != '' && steps.slack_payload.outputs.count != '0' }}
         continue-on-error: true
         uses: slackapi/slack-github-action@v4.1.0
@@ -56,6 +57,13 @@ jobs:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
           payload-file-path: slack-payload.json
+      - name: Mark announced claims so they are posted once
+        # Runs only after Slack accepted the post; otherwise the claim is retried next run.
+        if: ${{ steps.slack_notify.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m triage_agent.slack_notify --mark
       - name: Upload triage reports
         uses: actions/upload-artifact@v4
         with:
