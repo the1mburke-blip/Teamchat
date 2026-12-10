@@ -2686,3 +2686,45 @@ Still open (separate items, not part of this incident): dispatch wakes are not s
 1. Compliance CI: the server-side compliance check fails on any commit whose message lacks a `STATUS: PASS|PARTIAL|BLOCKED` line (it flagged `9c06792` in PR #463, merge `7891e2b`). It is not a required check, so merges still go through, but every agent commit should carry a STATUS line. Claude to watch for recurring compliance failures in reviews and flag commits missing the line.
 2. Reddit tone: Claude's PASS/FAIL verification of the first test reply (r/smallbusiness, t1_19tv4h90uym79) is still pending; Michael felt it read more like an article than a person. Claude to verify and confirm whether future replies should be shorter and more conversational.
 3. Reddit quota: Composio Reddit calls share one account quota (u/icarusonline79). Claude to watch for 429s when verifying and avoid calling it while Grok is posting; use public `.json` reads via a hosted fetch instead.
+## HV-EXP-178 — An authored canary proves the executor, not autonomy (2026-11-18)
+- proposed_by: Michael; recorded by Claude; cost: €0.
+- rule checked: rule_5 (no evidence = no claim), rule_3 (no self-grading of progress).
+- miss: Claude presented canary-004, a job Claude wrote and queued, as loop progress toward autonomy; misread the pulse's enqueue receipt ("EXECUTION_PARTIAL", "QUEUED (not executed)") as a partial run; and listed laptop dependence as a blocker although the agreed design is that the pulse queues all day and the laptop executor drains the queue when on. Owner called this model deception.
+- proven at 2026-11-18: pulse enqueue with readback (canary-004, canary-005, hv-fb-001); daemon claim + execute + verifier PASS once (canary-004, canary.txt sha256 675ec5a7…); relay to #237 once.
+- not proven: any job originated by Icarus himself; any real business task completed.
+- reusable principle: report proven vs not proven from primary records; an owner- or agent-authored job proves the executor only; read the receipt text before interpreting its outcome field.
+- status: PARTIAL (self-verified; independent verification pending).
+
+## HV-EXP-179 — DeepSeek Harness runs Claude without cross-call prompt caching; long tool-heavy work belongs in Claude Code (2026-12-09)
+- proposed_by: Michael; recorded by Claude (Claude Code desktop, Sonnet 5.5); cost: €0 external, subscription allowance only.
+- owner_observation: Claude in DeepSeek Harness burns more Claude subscription allowance than the same work in Claude Code.
+- evidence (read-only, 2026-12-09): `~/.dsh/profiles/desktop/cordis.patch.yml` sets `agent-default-model` provider `anthropic-claude-cli`, model `claude-sonnet-5`, executable `C:/Users/the1m/.local/bin/claude.exe` (subscription login, no API key). `~/.dsh/profiles/desktop/node_modules/dsh-claude-cli/lib/adapter.js`: every model call spawns a fresh `claude --print ... --no-session-persistence`; the whole history is flattened by `renderConversation(...)` into ONE new user text message; a turn ending in a tool call closes the process, so each tool call re-sends the full flattened history in a new process.
+- inference (not measured): Claude Code caches earlier turns, so each call pays mainly for new content. Here the history is re-rendered into a single block every call, so it most likely misses the prompt cache and is billed in full each call; cost grows faster than conversation length. Only the system prompt (Harness prompt, AGENTS.md ~10–12 KB, AGENTS.local.md ~4 KB, icarus/memory/learned.md ~10 KB, 16 skills, Composio + GitHub MCP tool schemas) is likely cached.
+- ruled_out: model tier (Sonnet in both); effort is not pinned in config (set per chat in the Harness picker); supervisor/failover routes use Gemini/OpenRouter free models, not Claude.
+- not_proven: actual token or cache figures. The Harness stores no per-call usage in `~/.dsh/sessions` or `~/.dsh/storages`; its live per-message usage display (`performanceUsage: detailed`) is the measurement surface.
+- what_not_to_retry: do not attribute Harness allowance burn to model choice or plan billing without reading the adapter; per HV-EXP-125, diagnose the Harness's own profile and plugin, not Claude Code or Codex CLI settings; config tweaks cannot fix the flattening, which is in the adapter code.
+- reusable principle: run long, tool-heavy Claude work natively in Claude Code; use the Harness's Claude route for short exchanges. Before routing work through any wrapper around a model CLI, check whether it persists the session or re-sends history as fresh input.
+- misses this run: first answer wrongly said third-party harnesses cannot use the subscription; first shell command ran before the durable preflight (blocked by hook, nothing executed); two broad Glob searches timed out.
+- status: PARTIAL (mechanism read from code; allowance impact inferred, not measured; independent verification pending).
+
+## HV-EXP-180 — One invalid provider value silently drops every pi-ai provider; diff against the last working backup before blaming an update (2026-12-09)
+- proposed_by: Michael; recorded by Claude (Claude Code desktop, Sonnet 5.5); cost: €0 external, subscription allowance only.
+- owner_observation: DeepSeek Harness model switcher showed only Claude and DeepSeek models; owner suspected the DSH update.
+- evidence: live `GET http://127.0.0.1:<harness port>/dsh-tether/model-quotas` (icarus-tether model-selector endpoint) returned only deepseek-official (0), deepseek-account (2), anthropic-claude-cli (9). Diff of `~/.dsh/profiles/desktop/cordis.patch.yml` (edited 2026-12-08 21:39) against `cordis.patch.yml.bak-gate-observe-20261112T234911Z` showed `llm-pi-ai.providers.local-qwen.reasoning: off` -> `on` and qwen3-icarus `reasoningEfforts.off: none` -> `on`. The llm-pi-ai schema (`dsh-llm-pi-ai` 0.2.2-rc.5, src/catalog.ts THINKING_LEVELS) accepts only off|minimal|low|medium|high|xhigh|max; the `on` value was in no earlier backup.
+- root_cause: the 2026-12-08 manual config edit (openai-codex removal / OpenRouter addition), not the DSH 0.2.2-rc.5 update. One invalid value in the shared `llm-pi-ai` section left the whole section unregistered, so google, openrouter and local-qwen vanished together with no visible error.
+- fix: backed up to `cordis.patch.yml.bak-reasoning-fix-20261209`; restored `reasoning: off` and `off: none`; no other change. The Harness hot-reloaded without restart.
+- proven at 2026-12-09 21:40: same endpoint returned anthropic-claude-cli=9, deepseek-account=2, google=22, local-qwen=2, openrouter=16.
+- not_proven: owner visual check of the switcher; local Qwen calls (Ollama at 127.0.0.1:11434 not running); Google/OpenRouter request success.
+- what_not_to_retry: do not blame an app update for missing providers before diffing the profile against its last working backup; do not hand-type YAML on/off-style values without checking the plugin's schema; do not treat a config edit as fixed until the running Harness lists the providers.
+- reusable principle: when several providers vanish together, look for one invalid value in the section they share; verify against the plugin's schema, keep a timestamped backup, and prove the fix from the live provider list.
+- status: PARTIAL (runtime provider list verified by endpoint readback; owner UI check and model calls pending; independent verification pending).
+
+### HV-EXP-181 — Team chat build: integrate, do not relocate or remove; inventory before inventing
+
+- `date`: 2026-12-09/10
+- `chair`: Claude Code (desktop), with Gemini in DeepSeek Harness
+- `task_problem`: Make the Harness team chat one window, then bring Muse in.
+- `what_failed`: (1) A Harness Claude session removed the icarus-sidechat bundle to fix where replies displayed, deleting the team chat. (2) Claude moved the panel into the main window (input.dock): still two inputs, not one chat. (3) Claude proposed a new Slack app/channel before checking that Composio Slack was already wired. (4) Muse was left off the trigger list. (5) Usage maths ignored that two harnesses share one Claude pool and mixed up meters.
+- `reusable_principle`: **One chat = one thread and one input; integrate replies into the main conversation, never relocate a panel or remove a plugin to change display. Inventory existing connections and every team member (including Muse) before proposing infrastructure. Verify Harness claims against the live app (403 = route loaded, 404 = missing).**
+- `evidence`: Harness session-49e41907 turn 18 (22:53:31Z edit); package.json restore readback; /icarus-sidechat 403 vs unknown 404 on port 54026; Composio read of #agent-operations; Muse round trip via Slack confirmed by Michael.
+- `status`: PARTIAL — relay and trigger mock-tested; live test pending Harness restart.
