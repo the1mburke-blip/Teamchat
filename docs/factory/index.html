@@ -137,6 +137,11 @@ function readyIn(m) { // ms until this model could take a call; Infinity if it n
   return t;
 }
 let waitsLeft = 0, jobStartedAt = 0;
+// What failed in this job, so a rethink never sends the same prompt back to a worker that already failed it.
+let failedOn = new Map(), jobStalls = {};
+const failKey = (m, prompt) => m.name + "||" + prompt;
+const failedThis = (m, prompt) => (failedOn.get(failKey(m, prompt)) || 0) >= 2; // a stall counts double (it will stall again); an unreadable reply gets one retry
+const noteFail = (m, prompt, weight) => failedOn.set(failKey(m, prompt), (failedOn.get(failKey(m, prompt)) || 0) + weight);
 async function waitForAny(models, why) { // true if it waited and a retry makes sense
   if (stopped || waitsLeft <= 0 || Date.now() - jobStartedAt > LIMITS.wallClockMs - LIMITS.maxWaitMs) return false;
   const t = Math.min(...models.map(readyIn));
@@ -338,9 +343,9 @@ async function runTask(task) {
   const reasons = [];
   // Primary group first (Gemma), least-loaded first within a group, so parallel tasks spread across the pool.
   const off = store.get("hub.off", {});
-  let cands = WORKERS.filter((x) => x.tiers.includes(task.tier) && !off[x.name] && (!task.web || canSearch(x)))
-    .sort((a, b) => a.group.localeCompare(b.group) || (inflight[a.name] || 0) - (inflight[b.name] || 0) || WORKERS.indexOf(a) - WORKERS.indexOf(b));
-  if (task.web && !cands.length) cands = WORKERS.filter((x) => x.tiers.includes(task.tier) && !off[x.name]);
+  let cands = WORKERS.filter((x) => x.tiers.includes(task.tier) && !off[x.name] && !failedThis(x, task.prompt) && (!task.web || canSearch(x)))
+    .sort((a, b) => (jobStalls[a.name] || 0) - (jobStalls[b.name] || 0) || a.group.localeCompare(b.group) || (inflight[a.name] || 0) - (inflight[b.name] || 0) || WORKERS.indexOf(a) - WORKERS.indexOf(b));
+  if (task.web && !cands.length) cands = WORKERS.filter((x) => x.tiers.includes(task.tier) && !off[x.name] && !failedThis(x, task.prompt));
   for (let pass = 0; pass < 3; pass++) {
     const before = reasons.length;
     for (const m of cands) {
@@ -351,8 +356,13 @@ async function runTask(task) {
       inflight[m.name] = (inflight[m.name] || 0) + 1;
       let data, why;
       try { [data, why] = await callModel(m, WORK(task.prompt, task.web && canSearch(m)), "worker", parseWork, task.web && canSearch(m)); } finally { inflight[m.name]--; }
-      if (!data) { reasons.push(m.name + ": " + why); if (why === "stopped") break; continue; }
-      if (!validResult(data)) { log("worker", m.name, "rejected", "invalid result schema"); setState(m.name, "err", "rejected"); reasons.push(m.name + ": invalid_result"); continue; }
+      if (!data) {
+        reasons.push(m.name + ": " + why); if (why === "stopped") break;
+        if (why === "stalled") jobStalls[m.name] = (jobStalls[m.name] || 0) + 1;
+        if (why === "stalled") noteFail(m, task.prompt, 2); else if (why === "not_json" || String(why).startsWith("error")) noteFail(m, task.prompt, 1);
+        continue;
+      }
+      if (!validResult(data)) { log("worker", m.name, "rejected", "invalid result schema"); setState(m.name, "err", "rejected"); reasons.push(m.name + ": invalid_result"); noteFail(m, task.prompt, 1); continue; }
       log("worker", m.name, "worker_result", task.id); now_("worker · " + m.name + " finished " + task.id);
       return { id: task.id, ok: true, model: m.name, answer: data.answer, evidence: data.evidence };
     }
@@ -372,6 +382,7 @@ function workerStatus() {
   return WORKERS.map((m) => {
     let st = "ready";
     if (!map[m.name]) st = "not mapped"; else if (off[m.name]) st = "turned off"; else if (dead[m.name]) st = "unavailable";
+    else if (jobStalls[m.name]) st = "stalled " + jobStalls[m.name] + "x this job; " + ((cool[m.name] || 0) > Date.now() ? "cooldown " + Math.ceil((cool[m.name] - Date.now()) / 1000) + "s" : "ready but unreliable");
     else if ((cool[m.name] || 0) > Date.now()) st = "cooldown " + Math.ceil((cool[m.name] - Date.now()) / 1000) + "s";
     else if (daily(m.name) >= lim(m, "rpd")) st = "daily limit reached";
     return { model: m.name, tiers: m.tiers, status: st };
@@ -385,6 +396,9 @@ async function dispatchWithRethink(goal, tasks, results) {
     const stalled = out.filter((r) => !r.ok);
     if (!stalled.length || stopped) return;
     if (rethinks >= LIMITS.maxRethinks) { log("factory", "", "rethink_cap", stalled.length + " task(s) left stalled after " + LIMITS.maxRethinks + " rethinks"); return; }
+    // If no worker could take any retry (all off, unavailable, out of daily quota, or already failed these prompts), a rethink only burns lead calls.
+    const canTake = (t) => WORKERS.some((x) => (x.tiers.includes("small") || x.tiers.includes("mid")) && isFinite(readyIn(x)) && !failedThis(x, t.prompt));
+    if (!stalled.some(canTake)) { log("factory", "", "rethink_skipped", "no worker can take these tasks again (off, unavailable, out of quota, or already failed them)"); stalled.forEach((r) => { r.error += "\n(not retried: no other worker available)"; }); return; }
     rethinks++;
     now_("Lead · " + LEAD.name + " is rethinking " + stalled.length + " stalled task(s)");
     const brief = stalled.map((r) => ({ id: r.id, tier: r.tier, prompt: String(r.prompt || "").slice(0, 600), reasons: r.error }));
@@ -415,7 +429,7 @@ function showResults(status, summary, results) {
   now_(status + ". Results are not verified: check them yourself.");
 }
 async function runJob(goal) {
-  const start = Date.now(); jobStartedAt = start; waitsLeft = LIMITS.maxWaits; calls = 0; rethinks = 0; stopped = false; ctl = new AbortController();
+  const start = Date.now(); jobStartedAt = start; waitsLeft = LIMITS.maxWaits; calls = 0; rethinks = 0; failedOn = new Map(); jobStalls = {}; stopped = false; ctl = new AbortController();
   $("results").className = "hint"; $("results").textContent = "Running…"; $("final").replaceChildren();
   log("factory", "", "job_started", "");
   now_("Lead · " + LEAD.name + " is planning");
