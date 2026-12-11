@@ -1,0 +1,247 @@
+name: Capture Slack-created GitHub issues in Notion
+
+on:
+  issues:
+    types:
+      - opened
+      - edited
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: slack-issue-capture-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  capture-slack-issue:
+    runs-on: ubuntu-latest
+    env:
+      NOTION_TOKEN: ${{ secrets.NOTION_API_KEY }}
+      GITHUB_TOKEN: ${{ github.token }}
+      NOTION_DATABASE_ID: "42866f4e-9a27-81a2-9458-fe255ad03982"
+      REPO_OWNER: "the1mburke-blip"
+      REPO_NAME: "Teamchat"
+      NOTION_API: "https://api.notion.com/v1"
+
+    steps:
+      - name: Validate and normalize Notion API credential
+        shell: bash
+        run: |
+          set -euo pipefail
+          token="$(printf '%s' "$NOTION_TOKEN" | tr -d '\r\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+          if [ -z "$token" ]; then
+            echo "::error title=Notion credential missing::NOTION_API_KEY is empty."
+            exit 1
+          fi
+          echo "::add-mask::$token"
+          printf 'NOTION_TOKEN=%s\n' "$token" >> "$GITHUB_ENV"
+          status=$(curl -sS -o /tmp/notion-me.json -w "%{http_code}" \
+            -H "Authorization: Bearer $token" \
+            -H "Notion-Version: 2022-06-28" \
+            "$NOTION_API/users/me")
+          if [ "$status" != "200" ]; then
+            code=$(jq -r '.code // "unknown"' /tmp/notion-me.json)
+            request_id=$(jq -r '.request_id // "unknown"' /tmp/notion-me.json)
+            echo "::error title=Notion authentication failed::HTTP $status; code=$code; request_id=$request_id"
+            exit 1
+          fi
+          echo "Notion API authentication passed."
+
+      - name: Detect Slack-origin issue and existing Notion link
+        id: meta
+        shell: bash
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          import re
+
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8"))
+          issue = event["issue"]
+          if issue.get("pull_request"):
+              print("is_pull_request=true")
+              raise SystemExit(0)
+
+          body = issue.get("body") or ""
+          slack_match = re.search(
+              r"https?://mad-scientist-global\.slack\.com/archives/[A-Z0-9]+/p[0-9]+(?:\?[^\s<>()]*)?",
+              body,
+              re.IGNORECASE,
+          )
+          notion_match = re.search(
+              r"https?://(?:app\.notion\.com/p/|(?:www\.)?notion\.so/)[^\s<>()]+",
+              body,
+              re.IGNORECASE,
+          )
+          page_id = ""
+          if notion_match:
+              ids = re.findall(
+                  r"[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+                  notion_match.group(0),
+                  re.IGNORECASE,
+              )
+              if ids:
+                  page_id = ids[-1].replace("-", "").lower()
+                  page_id = (
+                      f"{page_id[:8]}-{page_id[8:12]}-{page_id[12:16]}-"
+                      f"{page_id[16:20]}-{page_id[20:]}"
+                  )
+
+          print("is_pull_request=false")
+          print(f"has_slack={'true' if slack_match else 'false'}")
+          print(f"slack_url={slack_match.group(0) if slack_match else ''}")
+          print(f"has_notion={'true' if page_id else 'false'}")
+          print(f"notion_page_id={page_id}")
+          PY
+
+      - name: Ignore issues not created from a Slack conversation
+        if: steps.meta.outputs.is_pull_request == 'true' || steps.meta.outputs.has_slack != 'true'
+        run: |
+          echo "No Slack permalink found; this is not a Slack bug-capture event."
+          exit 0
+
+      - name: Create or link Notion task and verify both systems
+        if: steps.meta.outputs.is_pull_request != 'true' && steps.meta.outputs.has_slack == 'true'
+        env:
+          SLACK_URL: ${{ steps.meta.outputs.slack_url }}
+          PAGE_ID_INPUT: ${{ steps.meta.outputs.notion_page_id }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          api = os.environ["NOTION_API"]
+          token = os.environ["NOTION_TOKEN"]
+          database_id = os.environ["NOTION_DATABASE_ID"]
+          issue_number = int(os.environ["ISSUE_NUMBER"])
+          issue_url = f"https://github.com/{os.environ['REPO_OWNER']}/{os.environ['REPO_NAME']}/issues/{issue_number}"
+          slack_url = os.environ["SLACK_URL"]
+          page_id = os.environ.get("PAGE_ID_INPUT", "").strip()
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8"))
+          issue = event["issue"]
+          title = (issue.get("title") or f"Slack bug {issue_number}")[:2000]
+          body = issue.get("body") or ""
+
+          def notion_request(method, path, payload=None):
+              data = None if payload is None else json.dumps(payload).encode()
+              req = urllib.request.Request(
+                  api + path,
+                  data=data,
+                  method=method,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Notion-Version": "2022-06-28",
+                      "Content-Type": "application/json",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as response:
+                      return response.status, json.loads(response.read().decode())
+              except urllib.error.HTTPError as exc:
+                  detail = json.loads(exc.read().decode() or "{}")
+                  raise RuntimeError(
+                      f"Notion {method} {path} failed: HTTP {exc.code}; "
+                      f"code={detail.get('code')}; request_id={detail.get('request_id')}"
+                  ) from None
+
+          if not page_id:
+              query = {
+                  "page_size": 10,
+                  "filter": {"property": "GitHub Issue", "url": {"equals": issue_url}},
+              }
+              status, result = notion_request(
+                  "POST",
+                  f"/databases/{database_id}/query",
+                  query,
+              )
+              rows = result.get("results", [])
+              if rows:
+                  page_id = rows[0]["id"]
+              else:
+                  chunks = [body[i:i + 1800] for i in range(0, len(body), 1800)]
+                  rich_text = [
+                      {"type": "text", "text": {"content": chunk}}
+                      for chunk in chunks
+                  ] or [{"type": "text", "text": {"content": "Captured from Slack."}}]
+                  payload = {
+                      "parent": {"database_id": database_id},
+                      "properties": {
+                          "Task": {"title": [{"type": "text", "text": {"content": title}}]},
+                          "Description": {"rich_text": rich_text},
+                          "Status": {"select": {"name": "Ready"}},
+                          "Priority": {"select": {"name": "Normal"}},
+                          "GitHub Issue": {"url": issue_url},
+                          "Slack Thread": {"url": slack_url},
+                      },
+                  }
+                  status, created = notion_request("POST", "/pages", payload)
+                  page_id = created["id"]
+
+          patch = {
+              "properties": {
+                  "GitHub Issue": {"url": issue_url},
+                  "Slack Thread": {"url": slack_url},
+              }
+          }
+          notion_request("PATCH", f"/pages/{page_id}", patch)
+
+          status, page = notion_request("GET", f"/pages/{page_id}")
+          props = page.get("properties", {})
+          if props.get("GitHub Issue", {}).get("url") != issue_url:
+              raise RuntimeError("Notion readback did not retain the GitHub issue URL.")
+          if props.get("Slack Thread", {}).get("url") != slack_url:
+              raise RuntimeError("Notion readback did not retain the Slack thread URL.")
+
+          notion_url = page.get("url") or (
+              "https://app.notion.com/p/" + page_id.replace("-", "")
+          )
+          with open("/tmp/notion-link.json", "w", encoding="utf-8") as handle:
+              json.dump({"page_id": page_id, "url": notion_url}, handle)
+          print(f"Verified Notion task {page_id} linked to issue {issue_url} and Slack thread.")
+          PY
+
+          NOTION_URL=$(jq -er '.url' /tmp/notion-link.json)
+          PAGE_ID=$(jq -er '.page_id' /tmp/notion-link.json)
+          export NOTION_URL PAGE_ID
+          UPDATE_REQUIRED=$(python3 - <<'PY'
+          import json
+          import os
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8"))
+          issue = event["issue"]
+          body = issue.get("body") or ""
+          notion_url = os.environ["NOTION_URL"]
+          page_id = os.environ["PAGE_ID"]
+          needs_update = notion_url not in body or page_id not in body
+          if needs_update:
+              body += f"\n\nNotion task: {notion_url}\nNotion page ID: {page_id}\n"
+              json.dump({"body": body}, open("/tmp/issue-update.json", "w", encoding="utf-8"))
+          print("true" if needs_update else "false")
+          PY
+          )
+          if [ "$UPDATE_REQUIRED" = "true" ]; then
+            UPDATE_STATUS=$(curl -sS -o /tmp/issue-update-result.json -w "%{http_code}" \
+              -X PATCH "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/issues/$ISSUE_NUMBER" \
+              -H "Authorization: Bearer $GITHUB_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: application/json" \
+              --data-binary @/tmp/issue-update.json)
+            if [ "$UPDATE_STATUS" -lt 200 ] || [ "$UPDATE_STATUS" -ge 300 ]; then
+              echo "::error title=GitHub issue link update failed::HTTP $UPDATE_STATUS"
+              exit 1
+            fi
+            jq -e --arg url "$NOTION_URL" --arg id "$PAGE_ID" \
+              '.body | contains($url) and contains($id)' /tmp/issue-update-result.json >/dev/null
+          else
+            jq -e --arg url "$NOTION_URL" --arg id "$PAGE_ID" \
+              '.issue.body | contains($url) and contains($id)' "$GITHUB_EVENT_PATH" >/dev/null
+          fi
+          echo "::notice title=Slack bug capture verified::Issue #$ISSUE_NUMBER linked to $NOTION_URL"
