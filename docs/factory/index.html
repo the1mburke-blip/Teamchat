@@ -3,87 +3,329 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gemini Factory feed</title>
+<title>The Gemini Hub</title>
 <style>
-  :root { color-scheme: dark; --bg:#0e1116; --panel:#161b22; --line:#262c36; --text:#e6edf3; --mute:#8b949e; --ok:#3fb950; --warn:#d29922; --bad:#f85149; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, sans-serif; padding:16px; }
-  h1 { font-size:18px; margin:0 0 4px; }
-  .sub { color:var(--mute); margin-bottom:12px; }
-  .banner { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 12px; margin-bottom:12px; }
-  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px; margin-bottom:12px; }
-  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 12px; }
-  .card b { display:block; margin-bottom:4px; }
-  .pill { display:inline-block; padding:0 6px; margin:1px 2px 1px 0; border-radius:10px; font-size:12px; background:#222a35; }
-  .pill.ok { color:var(--ok); } .pill.warn { color:var(--warn); } .pill.bad { color:var(--bad); }
-  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
-  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { color:var(--mute); font-weight:500; }
-  td.ev-worker_result { color:var(--ok); } td.ev-rate_limited, td.ev-skipped { color:var(--warn); } td.ev-error, td.ev-task_failed, td.ev-rejected, td.ev-not_json { color:var(--bad); }
-  .wrap { overflow-x:auto; }
-  .err { color:var(--bad); }
+  :root { color-scheme: dark; --bg:#0b0c0f; --panel:#12141a; --panel2:#171a22; --line:#262b36; --text:#eef1f6; --mute:#8a93a3; --blue:#4c8dff; --ok:#3ecf8e; --warn:#f5b73d; --bad:#ff5d5d; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif; padding:14px; max-width:1100px; margin-inline:auto; }
+  .top { display:flex; justify-content:space-between; color:var(--mute); font-size:12px; margin-bottom:6px; }
+  h1 { font-size:clamp(28px,7vw,46px); margin:0 0 4px; letter-spacing:-.02em; }
+  h1 span { background:linear-gradient(90deg,#8ab4ff,#4c8dff 50%,#b48cff); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .sub { color:var(--mute); margin:0 0 10px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+  .chip { border:1px solid var(--line); background:var(--panel); border-radius:6px; padding:2px 8px; font-size:11px; letter-spacing:.04em; color:#c8d0de; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:12px; }
+  .label { color:var(--mute); font-size:11px; letter-spacing:.08em; text-transform:uppercase; margin-bottom:8px; display:flex; justify-content:space-between; }
+  .live { color:var(--ok); } .live::before { content:"● "; }
+  input, textarea, select, button { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  input, textarea { width:100%; } textarea { min-height:84px; resize:vertical; }
+  button { cursor:pointer; background:#1d2330; } button.primary { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:600; } button:disabled { opacity:.45; cursor:not-allowed; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; } .row > input { flex:1 1 220px; width:auto; }
+  .hint { color:var(--mute); font-size:12px; margin-top:6px; }
+  details summary { cursor:pointer; color:var(--mute); }
+  .map { display:grid; grid-template-columns:minmax(120px,200px) 1fr; gap:6px 10px; margin-top:8px; align-items:center; } .map select { width:100%; }
+  .flow { display:flex; flex-direction:column; align-items:center; gap:8px; }
+  .arrow { color:var(--mute); font-size:12px; }
+  .node { width:100%; border:1px solid var(--line); background:var(--panel2); border-radius:12px; padding:10px 12px; transition:box-shadow .2s,border-color .2s; }
+  .node.lead { max-width:560px; } .node h3 { margin:0 0 2px; font-size:14px; } .tag { font-size:10px; color:var(--blue); letter-spacing:.08em; }
+  .node.working { border-color:var(--blue); box-shadow:0 0 0 2px #4c8dff55, 0 0 22px #4c8dff44; animation:pulse 1s infinite; }
+  .node.limited { border-color:var(--warn); } .node.done { border-color:#2b6b50; } .node.off { opacity:.55; }
+  @keyframes pulse { 50% { box-shadow:0 0 0 3px #4c8dff33, 0 0 30px #4c8dff22; } }
+  .workers { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:8px; width:100%; }
+  .st { font-size:12px; margin-top:4px; } .st.working { color:var(--blue); } .st.limited { color:var(--warn); } .st.done { color:var(--ok); } .st.err { color:var(--bad); }
+  .bar { height:4px; background:#222836; border-radius:3px; margin-top:6px; overflow:hidden; } .bar i { display:block; height:100%; background:var(--ok); width:0; transition:width .3s; }
+  .q { color:var(--mute); font-size:11px; margin-top:3px; }
+  .now { margin-top:10px; font-size:13px; } .now b { color:var(--blue); letter-spacing:.06em; font-size:11px; margin-right:6px; }
+  .gate { margin-top:6px; color:var(--mute); font-size:12px; } .gate b { color:var(--text); }
+  #log { max-height:260px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; }
+  #log div { padding:1px 0; border-bottom:1px solid #1a1e27; } #log .t { color:var(--mute); } #log .rate_limited,#log .skipped { color:var(--warn); } #log .error,#log .task_failed,#log .rejected,#log .not_json { color:var(--bad); } #log .worker_result,#log .job_finished { color:var(--ok); }
+  .res { border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin-top:8px; background:var(--panel2); } .res h4 { margin:0 0 4px; font-size:13px; } .res pre { margin:0; white-space:pre-wrap; word-break:break-word; font:12px/1.5 inherit; } .res small { color:var(--mute); }
+  .badge { display:inline-block; padding:1px 8px; border-radius:10px; font-size:11px; border:1px solid var(--line); } .badge.partial { color:var(--warn); } .badge.blocked { color:var(--bad); }
 </style>
 </head>
 <body>
-<h1>Gemini Factory feed</h1>
-<div class="sub">Read-only activity log. Results shown here are <b>not verified</b>; they need an independent check.</div>
-<div class="banner" id="status">Loading…</div>
-<div class="cards" id="cards"></div>
-<div class="wrap"><table>
-  <thead><tr><th>Time (UTC)</th><th>Job</th><th>Actor</th><th>Model</th><th>Event</th><th>Detail</th></tr></thead>
-  <tbody id="rows"></tbody>
-</table></div>
-<script>
-// Feed source. Override with ?src=<url> (for example a local file while testing).
-const DEFAULT_SRC = "https://raw.githubusercontent.com/the1mburke-blip/teamchat/factory-feed/feed.json";
-const src = new URLSearchParams(location.search).get("src") || DEFAULT_SRC;
-const REFRESH_MS = 30000;
-const GOOD = new Set(["worker_result", "job_finished"]);
-const WARN = new Set(["rate_limited", "skipped"]);
+<div class="top"><span>Gemini Hub · Agent Ops</span><span>free tier · read-only</span></div>
+<h1>The Gemini <span>Hub</span></h1>
+<p class="sub">One lead model plans and reviews. Cheaper models do the work. You prompt it and watch it run.</p>
+<div class="chips"><span class="chip">1 LEAD + 5 WORKERS</span><span class="chip">READ-ONLY</span><span class="chip">NEVER POSTS FOR YOU</span><span class="chip">NOT VERIFIED UNTIL YOU CHECK</span></div>
 
+<div class="panel">
+  <div class="label"><span>Gemini API key</span><span id="keystate">no key</span></div>
+  <div class="row">
+    <input id="key" type="password" placeholder="Paste your Gemini API key" autocomplete="off">
+    <button id="savekey">Save</button><button id="loadmodels">Load models</button><button id="forget">Forget key</button>
+  </div>
+  <div class="hint">Stays in this browser (localStorage) and is sent only to Google. Never committed, never shown on the page. Free-tier prompts may be used by Google to improve its products: don't enter secrets or private data.</div>
+  <details style="margin-top:8px"><summary>Model mapping</summary><div class="map" id="map"></div><div class="hint">Auto-matched from your key's model list. Fix any wrong match; an unmatched model is skipped.</div></details>
+</div>
+
+<div class="panel">
+  <div class="label"><span>Prompt the lead</span></div>
+  <textarea id="goal" placeholder="Describe the goal. The lead splits it into read-only tasks for the workers."></textarea>
+  <div class="row" style="margin-top:8px"><button id="run" class="primary">Run</button><button id="stop" disabled>Stop</button><span id="status" class="hint"></span></div>
+</div>
+
+<div class="panel">
+  <div class="label"><span>Orchestration</span><span class="live" id="livetag">idle</span></div>
+  <div class="flow">
+    <div class="node" id="you"><span class="tag">YOU</span><h3>Goal and rules</h3><div class="q">read-only · evidence required · you verify</div></div>
+    <div class="arrow">↓ prompt</div>
+    <div class="node lead" id="n-lead"></div>
+    <div class="arrow">↓ tasks · ↑ results</div>
+    <div class="workers" id="workers"></div>
+  </div>
+  <div class="now"><b>NOW</b><span id="now">Waiting for a prompt.</span></div>
+  <div class="gate"><b>QUALITY GATE</b> every worker answer must carry evidence · the lead cannot mark PASS · only you can verify</div>
+</div>
+
+<div class="panel"><div class="label"><span>Live log</span></div><div id="log"></div></div>
+<div class="panel"><div class="label"><span>Result</span><span id="final"></span></div><div id="results" class="hint">Nothing yet.</div></div>
+
+<script>
+"use strict";
+const API = "https://generativelanguage.googleapis.com/v1beta/";
+const LIMITS = { maxRounds: 2, maxTasks: 6, maxWorkerCalls: 12, wallClockMs: 300000, outputReserve: 1000 };
+// Limits read from the AI Studio free-tier page (Default Gemini Project, 2026-12-11).
+const MODELS = [
+  { name: "Gemini 4 Hydrogen", role: "lead", tag: "LEAD", rpm: 5, tpm: 250000, rpd: 20, share: 1 },
+  { name: "Gemma 4 26B", role: "worker", tag: "SMALL", tiers: ["small"], rpm: 30, tpm: 16000, rpd: 14400, maxIn: 12000, share: 1 },
+  { name: "Gemma 4 31B", role: "worker", tag: "SMALL", tiers: ["small"], rpm: 30, tpm: 16000, rpd: 14400, maxIn: 12000, share: 1 },
+  { name: "Gemini 2.5 Flash Lite", role: "worker", tag: "MID", tiers: ["small", "mid"], rpm: 10, tpm: 250000, rpd: 20, share: 1 },
+  { name: "Gemini 3.1 Flash Lite", role: "worker", tag: "OVERFLOW", tiers: ["mid"], rpm: 15, tpm: 250000, rpd: 500, share: 0.5 },
+  { name: "Gemini 3.5 Flash Lite", role: "worker", tag: "OVERFLOW", tiers: ["mid"], rpm: 15, tpm: 250000, rpd: 500, share: 0.5 },
+];
+const LEAD = MODELS[0], WORKERS = MODELS.slice(1);
+const $ = (id) => document.getElementById(id);
+const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch { return d; } }, set(k, v) { localStorage.setItem(k, JSON.stringify(v)); } };
+const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
 function el(tag, text, cls) { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; }
 
-function render(events) {
-  const status = document.getElementById("status");
-  const cards = document.getElementById("cards");
-  const rows = document.getElementById("rows");
-  cards.replaceChildren(); rows.replaceChildren();
-  if (!Array.isArray(events) || events.length === 0) { status.textContent = "Feed is empty. Source: " + src; return; }
-  const last = events[events.length - 1];
-  status.textContent = events.length + " events. Last: " + last.ts + " (" + (last.event || "") + "). Refreshes every 30 s. Source: " + src;
-  const byModel = {};
-  for (const e of events) {
-    if (!e.model) continue;
-    (byModel[e.model] ||= {})[e.event] = ((byModel[e.model] || {})[e.event] || 0) + 1;
+/* ---------- quota limiter (per model: RPM, TPM, RPD, cooldown) ---------- */
+const win = {}, cool = {};
+const day = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date()); // reset time unverified
+const daily = (n) => { const e = store.get("hub.daily", {})[n]; return e && e[0] === day() ? e[1] : 0; };
+const bump = (n) => { const d = store.get("hub.daily", {}); d[n] = [day(), daily(n) + 1]; store.set("hub.daily", d); };
+const lim = (m, k) => Math.max(1, Math.floor(m[k] * m.share));
+function used(m) { const now = Date.now(); win[m.name] = (win[m.name] || []).filter((e) => now - e[0] < 60000); return win[m.name]; }
+function acquire(m, est) {
+  const now = Date.now();
+  if ((cool[m.name] || 0) > now) return [null, "cooldown"];
+  const w = used(m);
+  if (est > lim(m, "tpm")) return [null, "too_large"];
+  if (w.length >= lim(m, "rpm")) return [null, "rpm"];
+  if (w.reduce((a, e) => a + e[1], 0) + est > lim(m, "tpm")) return [null, "tpm"];
+  if (daily(m.name) >= lim(m, "rpd")) return [null, "rpd"];
+  const t = [now, est]; w.push(t); bump(m.name); return [t, "ok"];
+}
+
+/* ---------- UI helpers ---------- */
+const nodes = {};
+function buildNodes() {
+  const mk = (m, parent) => {
+    const n = parent || el("div", undefined, "node");
+    n.replaceChildren(el("span", m.tag, "tag"), el("h3", m.name), el("div", "idle", "st"), el("div", "", "q"), (() => { const b = el("div", undefined, "bar"); b.append(el("i")); return b; })());
+    nodes[m.name] = n; return n;
+  };
+  mk(LEAD, $("n-lead"));
+  $("workers").replaceChildren(...WORKERS.map((m) => mk(m)));
+  MODELS.forEach((m) => setState(m.name, "idle"));
+}
+function setState(name, state, text) {
+  const n = nodes[name], m = MODELS.find((x) => x.name === name); if (!n) return;
+  const map = JSON.parse(localStorage.getItem("hub.map") || "{}");
+  const off = !map[name];
+  n.className = "node" + (m.role === "lead" ? " lead" : "") + (state === "working" ? " working" : state === "limited" ? " limited" : state === "done" ? " done" : "") + (off && state === "idle" ? " off" : "");
+  const st = n.querySelector(".st");
+  st.textContent = text || (off ? "not mapped (skipped)" : state);
+  st.className = "st " + (state === "working" ? "working" : state === "limited" ? "limited" : state === "done" ? "done" : state === "err" ? "err" : "");
+  const r = used(m).length, rl = lim(m, "rpm"), dl = lim(m, "rpd"), d = daily(name);
+  n.querySelector(".q").textContent = "rpm " + r + "/" + rl + " · rpd " + d + "/" + dl;
+  n.querySelector(".bar i").style.width = Math.min(100, Math.round((d / dl) * 100)) + "%";
+}
+function now_(text) { $("now").textContent = text; }
+function log(actor, model, event, detail) {
+  const row = el("div"); const t = new Date().toISOString().slice(11, 19);
+  row.className = event;
+  row.append(el("span", t + " ", "t"), document.createTextNode(actor + (model ? " · " + model : "") + " · " + event + (detail ? " · " + detail : "")));
+  $("log").prepend(row);
+}
+
+/* ---------- Gemini client ---------- */
+let ctl = null, stopped = false;
+class RateLimited extends Error { constructor(s) { super("rate limited"); this.retryAfter = s; } }
+async function generate(apiName, prompt) {
+  const key = store.get("hub.key", "");
+  const res = await fetch(API + apiName + ":generateContent", {
+    method: "POST", signal: ctl.signal,
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2 } }),
+  });
+  if (res.status === 429) {
+    let wait = Number(res.headers.get("Retry-After")) || 0;
+    if (!wait) { const m = /"retryDelay":\s*"(\d+(?:\.\d+)?)s"/.exec(await res.text().catch(() => "")); wait = m ? Number(m[1]) : 60; }
+    throw new RateLimited(wait);
   }
-  for (const [model, counts] of Object.entries(byModel).sort()) {
-    const card = el("div", undefined, "card");
-    card.append(el("b", model));
-    for (const [ev, n] of Object.entries(counts).sort()) {
-      card.append(el("span", ev + " " + n, "pill " + (GOOD.has(ev) ? "ok" : WARN.has(ev) ? "warn" : "bad")));
-    }
-    cards.append(card);
+  if (!res.ok) { const b = await res.json().catch(() => ({})); throw new Error("HTTP " + res.status + (b.error && b.error.message ? ": " + String(b.error.message).slice(0, 120) : "")); }
+  const data = await res.json();
+  const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+  const text = parts.map((p) => p.text || "").join("");
+  const tokens = (data.usageMetadata && data.usageMetadata.totalTokenCount) || Math.floor((prompt.length + text.length) / 4);
+  return { text, tokens };
+}
+function extractJson(text) {
+  let t = String(text || "").trim().replace(/^```[a-zA-Z]*\n?/, "").replace(/\n?```\s*$/, "");
+  const tryParse = (s) => { try { const v = JSON.parse(s); return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch { return null; } };
+  const direct = tryParse(t); if (direct) return direct;
+  const i = t.indexOf("{"), j = t.lastIndexOf("}");
+  return i >= 0 && j > i ? tryParse(t.slice(i, j + 1)) : null;
+}
+
+/* ---------- engine: lead plans, workers run, lead reviews ---------- */
+const PLAN = (goal) => "You are the lead of a worker pool. Split the goal into independent, read-only tasks. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"t1\", \"tier\": \"small\", \"prompt\": \"<self-contained prompt>\"}]}. tier is small (short input, simple extraction, classification or drafting) or mid (longer input or harder reasoning). At most " + LIMITS.maxTasks + " tasks. Workers cannot browse, write files or call tools, so every prompt must contain all the text the worker needs.\nGOAL: " + goal;
+const REVIEW = (goal, results) => "You are the lead. Worker outputs below are UNVERIFIED. Decide whether the goal is covered. Reply with ONLY JSON: {\"done\": true, \"summary\": \"<short>\", \"followups\": []}. followups uses the same task format as before (at most " + LIMITS.maxTasks + "); leave it empty when done.\nGOAL: " + goal + "\nRESULTS: " + results;
+const WORK = (task) => "Do the task using only the text given. Reply with ONLY JSON: {\"answer\": \"<text>\", \"evidence\": [\"<quote or fact from the input that supports the answer>\"]}.\nTASK: " + task;
+
+async function callModel(m, prompt, actor) {
+  const apiName = JSON.parse(localStorage.getItem("hub.map") || "{}")[m.name];
+  if (!apiName) { log(actor, m.name, "skipped", "not mapped"); return [null, "not_mapped"]; }
+  if (stopped) return [null, "stopped"];
+  const est = Math.floor(prompt.length / 4) + LIMITS.outputReserve;
+  const [ticket, why] = acquire(m, est);
+  if (!ticket) { log(actor, m.name, "skipped", why); setState(m.name, why === "cooldown" ? "limited" : "idle", why === "idle" ? undefined : "skipped: " + why); return [null, why]; }
+  setState(m.name, "working", "working…"); now_(actor + " · " + m.name + " is working");
+  try {
+    const r = await generate(apiName, prompt);
+    ticket[1] = r.tokens;
+    const data = extractJson(r.text);
+    if (!data) { log(actor, m.name, "not_json", ""); setState(m.name, "err", "not JSON"); return [null, "not_json"]; }
+    setState(m.name, "done", "done"); return [data, "ok"];
+  } catch (e) {
+    if (e instanceof RateLimited) { cool[m.name] = Date.now() + Math.max(1, e.retryAfter) * 1000; log(actor, m.name, "rate_limited", "cooldown " + e.retryAfter + "s"); setState(m.name, "limited", "rate limited · cooldown " + e.retryAfter + "s"); return [null, "rate_limited"]; }
+    if (e.name === "AbortError") { setState(m.name, "idle"); return [null, "stopped"]; }
+    log(actor, m.name, "error", e.message); setState(m.name, "err", "error"); return [null, "error: " + e.message];
   }
-  for (const e of events.slice().reverse().slice(0, 100)) {
-    const tr = document.createElement("tr");
-    tr.append(el("td", (e.ts || "").replace("T", " ").replace("+00:00", "")), el("td", e.job || ""), el("td", e.actor || ""),
-              el("td", e.model || ""), el("td", e.event || "", "ev-" + (e.event || "")), el("td", e.detail || ""));
-    rows.append(tr);
+}
+const validResult = (d) => typeof d.answer === "string" && d.answer.trim() && Array.isArray(d.evidence) && d.evidence.every((x) => typeof x === "string");
+function cleanTasks(raw) {
+  const seen = new Set(), out = [];
+  for (const t of Array.isArray(raw) ? raw : []) {
+    if (!t || typeof t.id !== "string" || typeof t.prompt !== "string" || !t.prompt.trim() || !["small", "mid"].includes(t.tier) || seen.has(t.id)) continue;
+    seen.add(t.id); out.push({ id: t.id, tier: t.tier, prompt: t.prompt });
+  }
+  return out.slice(0, LIMITS.maxTasks);
+}
+let calls = 0;
+async function runTask(task) {
+  const reasons = [];
+  for (const m of WORKERS) {
+    if (!m.tiers.includes(task.tier)) continue;
+    if (m.maxIn && Math.floor(task.prompt.length / 4) > m.maxIn) { reasons.push(m.name + ": too_large"); continue; }
+    if (calls >= LIMITS.maxWorkerCalls) { reasons.push("call_budget"); break; }
+    calls++;
+    log("lead", m.name, "dispatch", task.id + " (" + task.tier + ")");
+    const [data, why] = await callModel(m, WORK(task.prompt), "worker");
+    if (!data) { reasons.push(m.name + ": " + why); if (why === "stopped") break; continue; }
+    if (!validResult(data)) { log("worker", m.name, "rejected", "invalid result schema"); setState(m.name, "err", "rejected"); reasons.push(m.name + ": invalid_result"); continue; }
+    log("worker", m.name, "worker_result", task.id);
+    return { id: task.id, ok: true, model: m.name, answer: data.answer, evidence: data.evidence };
+  }
+  log("worker", "", "task_failed", task.id + ": " + reasons.join("; "));
+  return { id: task.id, ok: false, error: reasons.join("; ") || "no worker for tier" };
+}
+function showResults(status, summary, results) {
+  $("final").replaceChildren(el("span", status + " · NOT VERIFIED", "badge " + status.toLowerCase()));
+  const box = $("results"); box.className = ""; box.replaceChildren();
+  box.append(el("div", summary || "(no summary)"));
+  for (const r of results) {
+    const c = el("div", undefined, "res");
+    c.append(el("h4", r.id + " · " + (r.ok ? r.model : "FAILED")));
+    c.append(el("pre", r.ok ? r.answer : r.error));
+    if (r.ok && r.evidence.length) c.append(el("small", "evidence: " + r.evidence.join(" | ")));
+    box.append(c);
+  }
+  now_(status + ". Results are not verified: check them yourself.");
+}
+async function runJob(goal) {
+  const start = Date.now(); calls = 0; stopped = false; ctl = new AbortController();
+  $("results").className = "hint"; $("results").textContent = "Running…"; $("final").replaceChildren();
+  log("factory", "", "job_started", "");
+  now_("Lead · " + LEAD.name + " is planning");
+  const [plan, why] = await callModel(LEAD, PLAN(goal), "lead");
+  if (!plan) return showResults("BLOCKED", "Lead unavailable (" + why + "). No worker was called.", []);
+  let tasks = cleanTasks(plan.tasks);
+  if (!tasks.length) return showResults("BLOCKED", "The lead produced no valid tasks.", []);
+  log("lead", LEAD.name, "plan", tasks.length + " tasks");
+  const results = [];
+  for (let round = 1; round <= LIMITS.maxRounds; round++) {
+    if (stopped) return showResults("PARTIAL", "Stopped by you.", results);
+    if (Date.now() - start > LIMITS.wallClockMs) return showResults("PARTIAL", "Wall clock limit reached.", results);
+    now_("Workers · round " + round + ": " + tasks.length + " task(s) in parallel");
+    results.push(...(await Promise.all(tasks.map(runTask))));
+    if (stopped) return showResults("PARTIAL", "Stopped by you.", results);
+    now_("Lead · " + LEAD.name + " is reviewing");
+    const digest = JSON.stringify(results.map((r) => ({ ...r, answer: (r.answer || "").slice(0, 1500) })));
+    const [review, rwhy] = await callModel(LEAD, REVIEW(goal, digest), "lead");
+    if (!review) return showResults("PARTIAL", "Lead review unavailable (" + rwhy + ").", results);
+    log("lead", LEAD.name, "review", review.done ? "done" : "followups");
+    const follow = review.done ? [] : cleanTasks(review.followups);
+    if (!follow.length || round === LIMITS.maxRounds) return showResults("PARTIAL", String(review.summary || "").slice(0, 600), results);
+    tasks = follow;
   }
 }
 
-async function load() {
-  try {
-    const res = await fetch(src + (src.includes("?") ? "&" : "?") + "t=" + Date.now(), { cache: "no-store" });
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    render(await res.json());
-  } catch (err) {
-    const s = document.getElementById("status");
-    s.textContent = "Could not load feed (" + err.message + "). Source: " + src;
-    s.className = "banner err";
+/* ---------- key, model list, mapping ---------- */
+function keyUi() { $("keystate").textContent = store.get("hub.key", "") ? "key saved in this browser" : "no key"; $("run").disabled = !store.get("hub.key", ""); }
+function renderMap(list) {
+  const map = store.get("hub.map", {}), box = $("map"); box.replaceChildren();
+  for (const m of MODELS) {
+    const sel = el("select"); sel.append(new Option("— none —", ""));
+    for (const x of list) sel.append(new Option(x.displayName + " (" + x.name.replace("models/", "") + ")", x.name));
+    sel.value = map[m.name] || ""; sel.onchange = () => { const mm = store.get("hub.map", {}); mm[m.name] = sel.value; store.set("hub.map", mm); setState(m.name, "idle"); };
+    box.append(el("div", m.name), sel);
   }
 }
-load(); setInterval(load, REFRESH_MS);
+function autoMap(list) {
+  const map = {};
+  for (const m of MODELS) {
+    let best = null, score = 0;
+    for (const x of list) {
+      const a = norm(m.name), d = norm(x.displayName || ""), id = norm(x.name.replace("models/", ""));
+      const s = a === d ? 3 : a === id ? 3 : id.includes(a) || d.includes(a) ? 2 : 0;
+      if (s > score) { score = s; best = x; }
+    }
+    if (best) map[m.name] = best.name;
+  }
+  store.set("hub.map", map); return map;
+}
+async function loadModels() {
+  const key = store.get("hub.key", ""); if (!key) return ($("status").textContent = "Save a key first.");
+  $("status").textContent = "Loading models…";
+  try {
+    let list = [], token = "";
+    do {
+      const res = await fetch(API + "models?pageSize=200" + (token ? "&pageToken=" + token : ""), { headers: { "x-goog-api-key": key } });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      list = list.concat((data.models || []).filter((x) => (x.supportedGenerationMethods || []).includes("generateContent")));
+      token = data.nextPageToken || "";
+    } while (token);
+    autoMap(list); renderMap(list); MODELS.forEach((m) => setState(m.name, "idle"));
+    const mapped = Object.keys(store.get("hub.map", {})).length;
+    $("status").textContent = list.length + " models loaded, " + mapped + "/" + MODELS.length + " matched. Check the mapping if any are missing.";
+    $("map").parentElement.open = mapped < MODELS.length;
+  } catch (e) { $("status").textContent = "Could not load models: " + e.message; }
+}
+$("savekey").onclick = () => { const v = $("key").value.trim(); if (v) { store.set("hub.key", v); $("key").value = ""; } keyUi(); };
+$("forget").onclick = () => { localStorage.removeItem("hub.key"); localStorage.removeItem("hub.map"); keyUi(); renderMap([]); MODELS.forEach((m) => setState(m.name, "idle")); };
+$("loadmodels").onclick = loadModels;
+$("stop").onclick = () => { stopped = true; if (ctl) ctl.abort(); log("you", "", "stop", ""); };
+$("run").onclick = async () => {
+  const goal = $("goal").value.trim(); if (!goal) return ($("status").textContent = "Enter a goal first.");
+  $("run").disabled = true; $("stop").disabled = false; $("livetag").textContent = "running"; $("status").textContent = "";
+  try { await runJob(goal); } catch (e) { showResults("BLOCKED", "Unexpected error: " + e.message, []); }
+  $("run").disabled = false; $("stop").disabled = true; $("livetag").textContent = "idle"; keyUi();
+};
+buildNodes(); renderMap([]); keyUi();
 </script>
 </body>
 </html>
