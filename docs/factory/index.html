@@ -3,729 +3,274 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>The Gemini Hub</title>
+<title>Gemini Gatherer — many models, one prompt</title>
 <style>
-  :root { color-scheme: dark; --bg:#0b0c0f; --panel:#12141a; --panel2:#171a22; --line:#262b36; --text:#eef1f6; --mute:#8a93a3; --blue:#4c8dff; --ok:#3ecf8e; --warn:#f5b73d; --bad:#ff5d5d; }
+  :root { --bg:#0d1117; --card:#161b22; --line:#30363d; --text:#e6edf3; --mute:#8b949e; --ok:#3fb950; --bad:#f85149; --warn:#d29922; --accent:#2f81f7; }
   * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif; padding:14px; max-width:1100px; margin-inline:auto; }
-  .top { display:flex; justify-content:space-between; color:var(--mute); font-size:12px; margin-bottom:6px; }
-  h1 { font-size:clamp(28px,7vw,46px); margin:0 0 4px; letter-spacing:-.02em; }
-  h1 span { background:linear-gradient(90deg,#8ab4ff,#4c8dff 50%,#b48cff); -webkit-background-clip:text; background-clip:text; color:transparent; }
-  .sub { color:var(--mute); margin:0 0 10px; }
-  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
-  .chip { border:1px solid var(--line); background:var(--panel); border-radius:6px; padding:2px 8px; font-size:11px; letter-spacing:.04em; color:#c8d0de; }
-  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:12px; }
-  .label { color:var(--mute); font-size:11px; letter-spacing:.08em; text-transform:uppercase; margin-bottom:8px; display:flex; justify-content:space-between; }
-  .live { color:var(--ok); } .live::before { content:"● "; }
-  input, textarea, select, button { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
-  input, textarea { width:100%; } textarea { min-height:84px; resize:vertical; }
-  button { cursor:pointer; background:#1d2330; } button.primary { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:600; } button:disabled { opacity:.45; cursor:not-allowed; }
-  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; } .row > input { flex:1 1 220px; width:auto; }
-  .hint { color:var(--mute); font-size:12px; margin-top:6px; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui, sans-serif; }
+  main { max-width:860px; margin:0 auto; padding:16px; }
+  h1 { font-size:22px; margin:4px 0 2px; }
+  .sub { color:var(--mute); margin:0 0 16px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:14px; }
+  h2 { font-size:15px; margin:0 0 10px; text-transform:uppercase; letter-spacing:.05em; color:var(--mute); }
+  input[type=password], input[type=text], textarea { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:10px; font:inherit; }
+  textarea { min-height:90px; resize:vertical; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:10px 16px; font:inherit; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); padding:6px 12px; }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .row > * { margin:2px 0; }
+  #key { flex:1; min-width:200px; }
+  .status { color:var(--mute); font-size:14px; }
+  .group h3 { font-size:13px; color:var(--warn); margin:14px 0 6px; text-transform:uppercase; letter-spacing:.05em; }
+  label.model { display:flex; gap:10px; align-items:flex-start; padding:7px 8px; border-radius:8px; cursor:pointer; }
+  label.model:hover { background:#1c2129; }
+  label.model input { margin-top:4px; width:18px; height:18px; flex:none; }
+  .mid { font-family:ui-monospace, monospace; font-size:14px; word-break:break-all; }
+  .dname { color:var(--mute); font-size:13px; }
+  .tag { font-size:11px; border:1px solid var(--warn); color:var(--warn); border-radius:20px; padding:0 7px; margin-left:6px; white-space:nowrap; }
+  .modes label { display:inline-flex; gap:6px; align-items:center; margin-right:16px; cursor:pointer; }
+  #send { width:100%; padding:14px; font-size:17px; font-weight:600; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:12px; }
+  .card .head { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
+  .card .meta { color:var(--mute); font-size:13px; }
+  .card .body { white-space:pre-wrap; word-break:break-word; }
+  .card img { max-width:100%; border-radius:8px; margin:8px 0; display:block; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .wait { color:var(--warn); }
+  .err { color:var(--bad); white-space:pre-wrap; word-break:break-word; font-family:ui-monospace, monospace; font-size:13px; }
+  #log { font-family:ui-monospace, monospace; font-size:13px; color:var(--mute); white-space:pre-wrap; }
   details summary { cursor:pointer; color:var(--mute); }
-  .map { display:grid; grid-template-columns:minmax(120px,200px) 1fr; gap:6px 10px; margin-top:8px; align-items:center; } .map select { width:100%; }
-  .flow { display:flex; flex-direction:column; align-items:center; gap:8px; }
-  .arrow { color:var(--mute); font-size:12px; }
-  .node { width:100%; border:1px solid var(--line); background:var(--panel2); border-radius:12px; padding:10px 12px; transition:box-shadow .2s,border-color .2s; }
-  .node.lead { max-width:560px; } .node h3 { margin:0 0 2px; font-size:14px; } .tag { font-size:10px; color:var(--blue); letter-spacing:.08em; }
-  .node.working { border-color:var(--blue); box-shadow:0 0 0 2px #4c8dff55, 0 0 22px #4c8dff44; animation:pulse 1s infinite; }
-  .node.limited { border-color:var(--warn); } .node.done { border-color:#2b6b50; } .node.off { opacity:.55; }
-  @keyframes pulse { 50% { box-shadow:0 0 0 3px #4c8dff33, 0 0 30px #4c8dff22; } }
-  .workers { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:8px; width:100%; }
-  .st { font-size:12px; margin-top:4px; } .st.working { color:var(--blue); } .st.limited { color:var(--warn); } .st.done { color:var(--ok); } .st.err { color:var(--bad); }
-  .bar { height:4px; background:#222836; border-radius:3px; margin-top:6px; overflow:hidden; } .bar i { display:block; height:100%; background:var(--ok); width:0; transition:width .3s; }
-  .q { color:var(--mute); font-size:11px; margin-top:3px; }
-  .now { margin-top:10px; font-size:13px; } .now b { color:var(--blue); letter-spacing:.06em; font-size:11px; margin-right:6px; }
-  .gate { margin-top:6px; color:var(--mute); font-size:12px; } .gate b { color:var(--text); }
-  #log { max-height:260px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; }
-  #log div { padding:1px 0; border-bottom:1px solid #1a1e27; } #log .t { color:var(--mute); } #log .rethink { color:var(--blue); } #log .rate_limited,#log .skipped,#log .stalled,#log .overloaded,#log .category_unavailable,#log .pick_rejected,#log .followup_blocked { color:var(--warn); } #log .error,#log .task_failed,#log .rejected,#log .not_json { color:var(--bad); } #log .worker_result,#log .job_finished { color:var(--ok); }
-  .res { border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin-top:8px; background:var(--panel2); } .res h4 { margin:0 0 4px; font-size:13px; } .res pre { margin:0; white-space:pre-wrap; word-break:break-word; font:12px/1.5 inherit; } .res small { color:var(--mute); }
-  .badge { display:inline-block; padding:1px 8px; border-radius:10px; font-size:11px; border:1px solid var(--line); } .badge.partial { color:var(--warn); } .badge.blocked { color:var(--bad); }
 </style>
 </head>
 <body>
-<div class="top"><span>Gemini Hub · Agent Ops</span><span>free tier · read-only</span></div>
-<h1>The Gemini <span>Hub</span></h1>
-<p class="sub">One lead model plans and reviews. Cheaper models do the work. You prompt it and watch it run.</p>
-<div class="chips"><span class="chip" id="chip-pool">1 LEAD + 4 WORKERS</span><span class="chip">READ-ONLY</span><span class="chip">NEVER POSTS FOR YOU</span><span class="chip">NOT VERIFIED UNTIL YOU CHECK</span></div>
+<main>
+  <h1>Gemini Gatherer</h1>
+  <p class="sub">Many Gemini models, one prompt. Tick models, send, read exactly what each one returns. Nothing is filtered, reformatted or locked out — if the API refuses, its own error is shown.</p>
 
-<div class="panel">
-  <div class="label"><span>Gemini API key</span><span id="keystate">no key</span></div>
-  <div class="row">
-    <input id="key" type="password" placeholder="Paste your Gemini API key" autocomplete="off">
-    <button id="savekey">Save</button><button id="loadmodels">Load models</button><button id="forget">Forget key</button>
-  </div>
-  <div class="hint">Stays in this browser (localStorage) and is sent only to Google. Never committed, never shown on the page. Free-tier prompts may be used by Google to improve its products: don't enter secrets or private data.</div>
-  <details style="margin-top:8px"><summary>Probe models</summary>
-    <div class="row" style="margin-top:6px"><button id="probe">Probe all models</button><label class="hint"><input type="checkbox" id="probesearch" checked style="width:auto"> also test web search</label></div>
-    <div id="probestatus" class="hint"></div><div id="proberesult"></div>
-    <div class="hint">Sends one tiny test call (about 10 tokens) to every Gemini and Gemma model your key can see, then shows which work, which are refused and Google's reason. Uses a little of each model's free daily quota. Models that are refused or missing on your tier are switched off for the factory; web search is turned off for models that refuse it.</div>
-  </details>
-  <details style="margin-top:8px"><summary>Model mapping</summary><div class="map" id="map"></div><div class="hint">Auto-matched from your key's model list. Fix any wrong match; an unmatched model is skipped. Untick "use" for any model your tier doesn't include. A model that returns 403/404 is switched off automatically until you press Load models.</div></details>
-</div>
+  <section>
+    <h2>1 · API key</h2>
+    <div class="row">
+      <input type="password" id="key" placeholder="Paste Gemini API key" autocomplete="off">
+      <button id="savekey">Save key</button>
+      <button id="forget" class="ghost">Forget</button>
+    </div>
+    <p class="status" id="keystate">no key</p>
+  </section>
 
-<div class="panel">
-  <div class="label"><span>Prompt the lead</span></div>
-  <textarea id="goal" placeholder="Describe the goal. The lead splits it into read-only tasks for the workers."></textarea>
-  <div class="row" style="margin-top:8px"><button id="run" class="primary">Run</button><button id="stop" disabled>Stop</button><button id="selftest" title="Runs one small fixed job and checks every stage, query to result">Self-test</button><span id="status" class="hint"></span></div>
-</div>
+  <section>
+    <h2>2 · Models</h2>
+    <div class="row">
+      <button id="loadmodels">Load models from API</button>
+      <button id="selall" class="ghost">Select all</button>
+      <button id="selnone" class="ghost">Select none</button>
+      <span class="status" id="tickcount"></span>
+    </div>
+    <p class="status" id="modelstatus">Models come straight from your key's model list. The API id is the identity — no mapping.</p>
+    <input type="text" id="filter" placeholder="Filter models…" style="margin-top:8px">
+    <div id="models"></div>
+  </section>
 
-<div class="panel">
-  <div class="label"><span>Orchestration</span><span class="live" id="livetag">idle</span></div>
-  <div class="flow">
-    <div class="node" id="you"><span class="tag">YOU</span><h3>Goal and rules</h3><div class="q">read-only · evidence required · you verify</div></div>
-    <div class="arrow">↓ prompt</div>
-    <div class="node lead" id="n-lead"></div>
-    <div class="arrow">↓ tasks · ↑ results</div>
-    <div class="workers" id="workers"></div>
-  </div>
-  <div class="now"><b>NOW</b><span id="now">Waiting for a prompt.</span></div>
-  <div class="gate"><b>LEAD CHAIN</b> plan: Hydrogen → 3.5 Flash Lite → 3.1 Flash Lite → Gemma 31B → Gemma 26B · review and rethink: Flash Lite first, Hydrogen last (it only has 20 calls a day) · if a lead is down the next one takes over</div>
-  <div class="gate"><b>QUALITY GATE</b> every worker answer must carry evidence · the lead cannot mark PASS · only you can verify</div>
-</div>
+  <section>
+    <h2>3 · Prompt</h2>
+    <textarea id="prompt" placeholder="Ask once. Every ticked model gets exactly this, word for word."></textarea>
+    <div class="modes" style="margin:12px 0">
+      <label><input type="radio" name="mode" value="broadcast" checked> <b>Broadcast</b> — all ticked models at once</label>
+      <label><input type="radio" name="mode" value="conveyor"> <b>Conveyor</b> — in order, first answer wins</label>
+    </div>
+    <label style="display:flex;gap:8px;align-items:center;margin-bottom:12px;cursor:pointer">
+      <input type="checkbox" id="imageout" style="width:18px;height:18px">
+      Image output (image models always get this; tick to ask text models for a picture too)
+    </label>
+    <button id="send">Send</button>
+    <p class="status" id="sendstatus"></p>
+  </section>
 
-<div class="panel"><div class="label"><span>Live log</span></div><div id="log"></div></div>
-<div class="panel"><div class="label"><span>Result</span><span id="final"></span></div><div id="results" class="hint">Nothing yet.</div></div>
+  <div id="results"></div>
+
+  <section>
+    <details>
+      <summary>Log</summary>
+      <div id="log"></div>
+    </details>
+  </section>
+</main>
 
 <script>
 "use strict";
 const API = "https://generativelanguage.googleapis.com/v1beta/";
-const LIMITS = { maxRounds: 2, maxTasks: 6, maxWorkerCalls: 16, maxRethinks: 2, wallClockMs: 300000, maxWaitMs: new URLSearchParams(location.search).has("maxwait") ? Number(new URLSearchParams(location.search).get("maxwait")) : 65000, maxWaits: 6, outputReserve: 1000,
-  callTimeoutOverride: Number(new URLSearchParams(location.search).get("timeout")) || 0 };
-// A model that has not answered by its timeout is a stall: lead 30 s, workers 20 s (set per model in MODELS; ?timeout=ms overrides for tests).
-const timeoutFor = (m) => LIMITS.callTimeoutOverride || (m && m.timeoutMs) || 30000;
-// Limits read from the AI Studio free-tier page (Default Gemini Project, 2026-12-11).
-const MODELS = [
-  { name: "Gemini 4 Hydrogen", role: "lead", tag: "LEAD", search: true, timeoutMs: 30000, rpm: 5, tpm: 250000, rpd: 20, share: 1 },
-  { name: "Gemma 4 26B", role: "worker", group: "A", tag: "SMALL", timeoutMs: 20000, tiers: ["small"], rpm: 30, tpm: 16000, rpd: 14400, maxIn: 12000, share: 1 },
-  { name: "Gemma 4 31B", role: "worker", group: "A", tag: "SMALL", timeoutMs: 20000, tiers: ["small"], rpm: 30, tpm: 16000, rpd: 14400, maxIn: 12000, share: 1 },
-  // Gemini 2.5 Flash Lite removed: the API returns 404 "no longer available to new users" for this account.
-  // The two Flash Lite models are shared with the harness (half share) and are the fallback for small tasks.
-  { name: "Gemini 3.1 Flash Lite", role: "worker", group: "B", tag: "MID", timeoutMs: 20000, search: true, tiers: ["small", "mid"], rpm: 15, tpm: 250000, rpd: 500, share: 0.5 },
-  { name: "Gemini 3.5 Flash Lite", role: "worker", group: "B", tag: "MID", timeoutMs: 20000, search: true, tiers: ["small", "mid"], rpm: 15, tpm: 250000, rpd: 500, share: 0.5 },
-];
-const LEAD = MODELS[0], WORKERS = MODELS.slice(1);
-// If the lead is down the next model takes over. Order is a judgement call (strongest first); edit it here.
-const LEAD_CHAIN = ["Gemini 4 Hydrogen", "Gemini 3.5 Flash Lite", "Gemini 3.1 Flash Lite", "Gemma 4 31B", "Gemma 4 26B"].map((n) => MODELS.find((m) => m.name === n));
 const $ = (id) => document.getElementById(id);
-const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch { return d; } }, set(k, v) { localStorage.setItem(k, JSON.stringify(v)); } };
-const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
-function el(tag, text, cls) { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; }
 
-/* ---------- discovered models: every model the probe finds working joins the pool ---------- */
-// Google does not publish rate limits through the API, so unknown limits are not guessed: extras get no client-side cap and rely on
-// the 429 handling (reason logged, per-day refusals park the model until midnight Pacific). Known small quotas are listed here.
-const MAX_EXTRAS = 80;
-const isImg = (id) => /gemini[^/]*image/i.test(id) && !/live|tts|imagen/i.test(id);
-function extraModel(x, taken) {
-  let name = x.displayName || x.id; if (taken.has(name)) name = name + " (" + x.id + ")"; taken.add(name);
-  if (x.img) return { name, apiId: x.id, extra: true, role: "worker", group: "I", tag: "IMAGE", kind: "image", timeoutMs: 60000, search: false, tiers: ["image"], rpm: 5, tpm: 250000, rpd: 1000, share: 1 };
-  const gemma = /gemma/i.test(x.id), small = /gemini-3\.[678]-flash$/.test(x.id);
-  return { name, apiId: x.id, extra: true, role: "worker", group: "C", tag: "EXTRA", timeoutMs: 25000, search: !gemma && x.search !== false,
-    tiers: ["small", "mid"], rpm: small ? 5 : 1000, tpm: small ? 250000 : 10000000, rpd: small ? 20 : 1000000, share: small ? 0.5 : 1, ...(gemma ? { maxIn: 12000 } : {}) };
+/*PURE — pure helpers, unit-tested in tests/factory_page/test16.cjs*/
+const isImagen = (id) => /^imagen/i.test(id);
+const isImageModel = (id) => /gemini[^/]*image/i.test(id) && !/live|tts/i.test(id);
+function groupOf(id) { return isImagen(id) ? "Imagen" : isImageModel(id) ? "Image models" : "Text & other models"; }
+function usableModels(list) { // generateContent models, plus Imagen (listed and tried honestly, never silently dropped)
+  return (list || []).filter((m) => {
+    const id = String(m.name || "").replace(/^models\//, ""), methods = m.supportedGenerationMethods || [];
+    return id && (methods.includes("generateContent") || isImagen(id));
+  }).map((m) => ({ id: String(m.name).replace(/^models\//, ""), displayName: m.displayName || "", methods: m.supportedGenerationMethods || [] }));
 }
-function setExtras(list) { // replace the discovered models in the live pool
-  for (const arr of [MODELS, WORKERS, LEAD_CHAIN]) for (let i = arr.length - 1; i >= 0; i--) if (arr[i].extra) arr.splice(i, 1);
-  const taken = new Set(MODELS.map((m) => m.name));
-  const ordered = [...list.filter((x) => x.img), ...list.filter((x) => !x.img)]; // image models are slow to probe: never let the speed-sorted cap slice them out
-  let extraLeads = 0;
-  for (const x of ordered.slice(0, MAX_EXTRAS)) { const m = extraModel(x, taken); MODELS.push(m); WORKERS.push(m); if (m.kind !== "image" && extraLeads++ < 3) LEAD_CHAIN.push(m); } // a few extras are last-resort leads; all 80 trying to lead burns quota and floods skipped logs
+function defaultTicks(models) { // a small sensible set: up to 3 flash text models + first image model
+  const text = models.filter((m) => groupOf(m.id) === "Text & other models" && /flash/i.test(m.id) && !/live|tts|audio|embed/i.test(m.id)).slice(0, 3);
+  const img = models.filter((m) => isImageModel(m.id)).slice(0, 1);
+  const picked = [...text, ...img].map((m) => m.id);
+  return picked.length ? picked : models.slice(0, 3).map((m) => m.id);
 }
-setExtras(store.get("hub.extra", []));
-
-/* ---------- quota limiter (per model: RPM, TPM, RPD, cooldown) ---------- */
-const win = {}, cool = {};
-function msToPacificMidnight() {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date()).map((x) => [x.type, x.value]));
-  return (86400 - (Number(p.hour) * 3600 + Number(p.minute) * 60 + Number(p.second))) * 1000;
+function requestBody(prompt, imageOut) { // the prompt exactly as typed; no prefix, no format demand, no temperature
+  const body = { contents: [{ parts: [{ text: prompt }] }] };
+  if (imageOut) body.generationConfig = { responseModalities: ["TEXT", "IMAGE"] };
+  return body;
 }
-const day = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date()); // reset time unverified
-const daily = (n) => { const e = store.get("hub.daily", {})[n]; return e && e[0] === day() ? e[1] : 0; };
-const bump = (n) => { const d = store.get("hub.daily", {}); d[n] = [day(), daily(n) + 1]; store.set("hub.daily", d); };
-const lim = (m, k) => Math.max(1, Math.floor(m[k] * m.share));
-function used(m) { const now = Date.now(); win[m.name] = (win[m.name] || []).filter((e) => now - e[0] < 60000); return win[m.name]; }
-function acquire(m, est) {
-  const now = Date.now();
-  if ((cool[m.name] || 0) > now) return [null, "cooldown"];
-  const w = used(m);
-  if (est > lim(m, "tpm")) return [null, "too_large"];
-  if (w.length >= lim(m, "rpm")) return [null, "rpm"];
-  if (w.reduce((a, e) => a + e[1], 0) + est > lim(m, "tpm")) return [null, "tpm"];
-  if (daily(m.name) >= lim(m, "rpd")) return [null, "rpd"];
-  const t = [now, est]; w.push(t); bump(m.name); return [t, "ok"];
-}
-
-// Time-bound blocks (cooldown, per-minute windows) clear by themselves. The factory waits for the soonest one
-// instead of giving up; daily limits, dead and turned-off models never clear, so they are not waited for.
-const TIME_BOUND = new Set(["cooldown", "rpm", "tpm", "stalled", "overloaded", "rate_limited"]);
-function readyIn(m) { // ms until this model could take a call; Infinity if it never will on its own
-  const off = store.get("hub.off", {}), dead = deadSet(), map = JSON.parse(localStorage.getItem("hub.map") || "{}");
-  if (!map[m.name] || off[m.name] || dead[m.name] || daily(m.name) >= lim(m, "rpd")) return Infinity;
-  const now = Date.now(); let t = Math.max(0, (cool[m.name] || 0) - now);
-  const w = used(m);
-  if (w.length >= lim(m, "rpm") && w.length) t = Math.max(t, 60000 - (now - w[0][0]));
-  return t;
-}
-function ineligReason(m) { // never-eligible right now: trying these only logs skipped and burns the worker call budget
-  const map = JSON.parse(localStorage.getItem("hub.map") || "{}");
-  if (!map[m.name]) return "not_mapped";
-  if (store.get("hub.off", {})[m.name]) return "disabled";
-  if (deadSet()[m.name]) return "unavailable";
-  if (daily(m.name) >= lim(m, "rpd")) return "rpd";
-  return "";
-}
-let waitsLeft = 0, jobStartedAt = 0;
-// What failed in this job, so a rethink never sends the same prompt back to a worker that already failed it.
-let failedOn = new Map(), jobStalls = {}, failedPicks = new Set(); // tier||model picks that already failed this job: review/rethink may not repeat them
-const failKey = (m, prompt) => m.name + "||" + prompt;
-const failedThis = (m, prompt) => (failedOn.get(failKey(m, prompt)) || 0) >= 2; // a stall counts double (it will stall again); an unreadable reply gets one retry
-const noteFail = (m, prompt, weight) => failedOn.set(failKey(m, prompt), (failedOn.get(failKey(m, prompt)) || 0) + weight);
-async function waitForAny(models, why) { // true if it waited and a retry makes sense
-  if (stopped || waitsLeft <= 0 || Date.now() - jobStartedAt > LIMITS.wallClockMs - LIMITS.maxWaitMs) return false;
-  const t = Math.min(...models.map(readyIn));
-  if (!isFinite(t) || t > LIMITS.maxWaitMs) return false;
-  waitsLeft--; const secs = Math.ceil(t / 1000) + 1;
-  log("factory", "", "waiting", why + ": every usable model is cooling down; next one frees in " + secs + "s");
-  for (let i = secs; i > 0 && !stopped; i--) { now_("waiting " + i + "s for the first model to free up"); await new Promise((r) => setTimeout(r, 1000)); }
-  return !stopped;
-}
-
-/* ---------- UI helpers ---------- */
-const nodes = {};
-function buildNodes() {
-  const mk = (m, parent) => {
-    const n = parent || el("div", undefined, "node");
-    n.replaceChildren(el("span", m.tag, "tag"), el("h3", m.name), el("div", "idle", "st"), el("div", "", "q"), (() => { const b = el("div", undefined, "bar"); b.append(el("i")); return b; })());
-    nodes[m.name] = n; return n;
+function parseResponse(data) { // raw parts out, nothing discarded or reformatted
+  const cand = ((data || {}).candidates || [])[0] || {};
+  const parts = ((cand.content || {}).parts || []);
+  return {
+    text: parts.filter((p) => p.text).map((p) => p.text).join(""),
+    images: parts.filter((p) => p.inlineData && p.inlineData.data).map((p) => ({ mime: p.inlineData.mimeType || "image/png", data: p.inlineData.data })),
+    finish: cand.finishReason || "",
+    tokens: ((data || {}).usageMetadata || {}).totalTokenCount,
+    blocked: ((data || {}).promptFeedback || {}).blockReason || "",
   };
-  mk(LEAD, $("n-lead"));
-  $("workers").replaceChildren(...WORKERS.map((m) => mk(m)));
-  $("chip-pool").textContent = "1 LEAD + " + WORKERS.length + " WORKERS";
-  MODELS.forEach((m) => setState(m.name, "idle"));
 }
-function setState(name, state, text) {
-  const n = nodes[name], m = MODELS.find((x) => x.name === name); if (!n) return;
-  const map = JSON.parse(localStorage.getItem("hub.map") || "{}");
-  const off = !map[name], disabled = !!store.get("hub.off", {})[name];
-  n.className = "node" + (m.role === "lead" ? " lead" : "") + (state === "working" ? " working" : state === "limited" ? " limited" : state === "done" ? " done" : "") + ((off || disabled) && state === "idle" ? " off" : "");
-  const st = n.querySelector(".st");
-  st.textContent = disabled ? "turned off" : text || (off ? "not mapped (skipped)" : state);
-  st.className = "st " + (state === "working" ? "working" : state === "limited" ? "limited" : state === "done" ? "done" : state === "err" ? "err" : "");
-  const r = used(m).length, rl = lim(m, "rpm"), dl = lim(m, "rpd"), d = daily(name);
-  n.querySelector(".q").textContent = "rpm " + r + "/" + rl + " · rpd " + d + "/" + dl;
-  n.querySelector(".bar i").style.width = Math.min(100, Math.round((d / dl) * 100)) + "%";
+async function runConveyor(ids, callOne, onResult) { // in ticked order, first real answer wins, errors never stop the line
+  for (const id of ids) {
+    const r = await callOne(id);
+    if (onResult) onResult(id, r);
+    if (r.ok) return id;
+  }
+  return null;
 }
-function now_(text) { $("now").textContent = text; }
-function log(actor, model, event, detail) {
-  const row = el("div"); const t = new Date().toISOString().slice(11, 19);
-  row.className = event;
-  row.append(el("span", t + " ", "t"), document.createTextNode(actor + (model ? " · " + model : "") + " · " + event + (detail ? " · " + detail : "")));
-  $("log").prepend(row);
-}
+/*ENDPURE*/
 
-/* ---------- Gemini client ---------- */
-let ctl = null, stopped = false;
-class RateLimited extends Error { constructor(s, detail) { super("rate limited"); this.retryAfter = s; this.detail = detail || ""; } }
-class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
-const deadSet = () => { const d = store.get("hub.dead", {}), t = Date.now(); for (const k of Object.keys(d)) if (t - d[k] > 86400000) delete d[k]; return d; };
-const markDead = (n) => { const d = deadSet(); d[n] = Date.now(); store.set("hub.dead", d); };
-const snip = (x) => String(x || "").replace(/\s+/g, " ").slice(0, 160);
-const noSearch = () => store.get("hub.nosearch", {});
-const canSearch = (m) => !!(m && m.search && !noSearch()[m.name]);
-async function generateRaw(apiName, prompt, signal, m, allowSearch) {
-  const key = store.get("hub.key", "");
-  // Every call gets the real clock: a model has no way to know the time otherwise.
-  const full = "Current date and time (user's device): " + new Date().toString() + "\n\n" + prompt;
-  const useSearch = !!allowSearch && canSearch(m); // search only on web tasks: the lead and plain tasks never get the tool
-  const body = { contents: [{ parts: [{ text: full }] }], generationConfig: { temperature: 0.2 } };
-  if (useSearch) body.tools = [{ google_search: {} }];
-  if (m && m.kind === "image") body.generationConfig.responseModalities = ["TEXT", "IMAGE"];
-  const res = await fetch(API + apiName + ":generateContent", {
-    method: "POST", signal,
-    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify(body),
-  });
-  if (res.status === 429) {
-    const txt = await res.text().catch(() => "");
-    // A search-quota refusal is not a model limit: turn search off for this model and ask again without it.
-    if (useSearch && /ground|google_search|search/i.test(txt) && /quota|limit/i.test(txt) && !/generate_content_free_tier_(requests|input_token)/i.test(txt)) {
-      const n = noSearch(); n[m.name] = true; store.set("hub.nosearch", n); log("worker", m.name, "search_off", "search quota not available on this tier; answering without search");
-      return generateRaw(apiName, prompt, signal, m, allowSearch);
-    }
-    let wait = Number(res.headers.get("Retry-After")) || 0;
-    if (!wait) { const mm = /"retryDelay":\s*"(\d+(?:\.\d+)?)s"/.exec(txt); wait = mm ? Number(mm[1]) : 60; }
-    // Say WHY Google refused: which quota (per minute / per day / per project) and its own message. Without this a 429 is unexplainable.
-    const detail = reasonOf(txt);
-    throw new RateLimited(wait, detail);
-  }
-  if (useSearch && (res.status === 400 || res.status === 403)) {
-    const t = await res.clone().text().catch(() => "");
-    if (/search|ground|tool/i.test(t)) { const n = noSearch(); n[m.name] = true; store.set("hub.nosearch", n); log("worker", m.name, "search_off", "search tool refused (HTTP " + res.status + "); answering without search"); return generateRaw(apiName, prompt, signal, m, allowSearch); }
-  }
-  if (!res.ok) { const b = await res.json().catch(() => ({})); throw new HttpError(res.status, "HTTP " + res.status + (b.error && b.error.message ? ": " + String(b.error.message).slice(0, 300) : "")); }
-  const data = await res.json();
-  const cand = (data.candidates || [])[0] || {};
-  const parts = (cand.content || {}).parts || [];
-  const text = parts.filter((p) => !p.thought).map((p) => p.text || "").join("");
-  const images = parts.filter((p) => p.inlineData && p.inlineData.data).map((p) => ({ mime: p.inlineData.mimeType || "image/png", data: p.inlineData.data }));
-  const tokens = (data.usageMetadata && data.usageMetadata.totalTokenCount) || Math.floor((prompt.length + text.length) / 4);
-  return { text, images, tokens, finish: cand.finishReason || "", searches: ((cand.groundingMetadata || {}).webSearchQueries || []).length, searchOn: useSearch };
+/* ---------- key: same hub.key slot as the old page, so a saved key carries over ---------- */
+function getKey() {
+  try { const v = JSON.parse(localStorage.getItem("hub.key")); return typeof v === "string" ? v : ""; }
+  catch { return localStorage.getItem("hub.key") || ""; }
 }
-function repairJson(str) { // escape raw newlines/tabs that models put inside JSON strings
-  let out = "", inStr = false, esc = false;
-  for (const ch of str) {
-    if (!inStr) { if (ch === '"') inStr = true; out += ch; continue; }
-    if (esc) { out += ch; esc = false; }
-    else if (ch === "\\") { out += ch; esc = true; }
-    else if (ch === '"') { out += ch; inStr = false; }
-    else if (ch === "\n") out += "\\n";
-    else if (ch === "\t") out += "\\t";
-    else if (ch !== "\r") out += ch;
-  }
-  return out;
-}
-class Stalled extends Error {}
-function reasonOf(txt) { // Google's own words for a refusal: quota id(s) + message
-  try {
-    const e = JSON.parse(txt).error || {}, v = [];
-    for (const d of e.details || []) for (const x of d.violations || []) v.push(x.quotaId || x.quotaMetric || "");
-    return (v.filter(Boolean).join(",") + " " + String(e.message || "")).replace(/\s+/g, " ").trim().slice(0, 220);
-  } catch (_) { return snip(txt); }
-}
-async function listModels(key) {
-  let list = [], token = "";
-  do {
-    const res = await fetch(API + "models?pageSize=200" + (token ? "&pageToken=" + token : ""), { headers: { "x-goog-api-key": key } });
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    const data = await res.json();
-    list = list.concat((data.models || []).filter((x) => (x.supportedGenerationMethods || []).includes("generateContent")));
-    token = data.nextPageToken || "";
-  } while (token);
-  return list;
-}
-async function generate(apiName, prompt, m, allowSearch) { // a worker that never answers is a stall, not a hang
-  const c = new AbortController(); let timedOut = false;
-  const onAbort = () => c.abort(); ctl.signal.addEventListener("abort", onAbort);
-  const t = setTimeout(() => { timedOut = true; c.abort(); }, timeoutFor(m));
-  try { return await generateRaw(apiName, prompt, c.signal, m, allowSearch); }
-  catch (e) { if (timedOut && e.name === "AbortError") throw new Stalled("no reply in " + Math.round(timeoutFor(m) / 1000) + "s"); throw e; }
-  finally { clearTimeout(t); ctl.signal.removeEventListener("abort", onAbort); }
-}
-function extractJson(text) {
-  const t = String(text || "").trim().replace(/^```[a-zA-Z]*\n?/, "").replace(/\n?```\s*$/, "");
-  const obj = (x) => { try { const v = JSON.parse(x); return v && typeof v === "object" ? v : null; } catch { return null; } }; // bare task arrays are valid plans too
-  const tryParse = (x) => obj(x) || obj(repairJson(x));
-  const direct = tryParse(t); if (direct) return direct;
-  const a = t.indexOf("{"), b = t.lastIndexOf("}");
-  return a >= 0 && b > a ? tryParse(t.slice(a, b + 1)) : null;
-}
-// Workers answer in plain labelled text (small models break JSON with quotes and newlines).
-function parseWork(text) {
-  const t = String(text || "").trim().replace(/^```[a-zA-Z]*\n?/, "").replace(/\n?```\s*$/, "");
-  const a = /^[ \t#*>_]*ANSWER[ \t*_]*:[ \t*_]*/im.exec(t), e = /^[ \t#*>_]*EVIDENCE[ \t*_]*:[ \t*_]*/im.exec(t);
-  if (!a || !e || e.index < a.index) return null;
-  const answer = t.slice(a.index + a[0].length, e.index).trim();
-  const evidence = t.slice(e.index + e[0].length).split("\n").map((l) => l.replace(/^\s*(?:[-*\u2022]|\d+[.)])\s*/, "").trim()).filter(Boolean);
-  return answer && evidence.length ? { answer, evidence } : null;
-}
+function keyUi() { $("keystate").textContent = getKey() ? "key saved in this browser" : "no key"; }
+$("savekey").onclick = () => {
+  const v = $("key").value.trim(); if (!v) return;
+  localStorage.setItem("hub.key", JSON.stringify(v)); $("key").value = ""; keyUi(); loadModels();
+};
+$("forget").onclick = () => { localStorage.removeItem("hub.key"); keyUi(); };
 
-/* ---------- engine: lead plans, workers run, lead reviews ---------- */
-// The lead picks specific models, so it sees the live eligible pool at plan time: one compact line per model.
-// Eligible means mapped, ticked use, not dead and not out of daily quota; cooldown models are shown with their state.
-function modelCats(m) { const cats = [...(m.tiers || [])]; if (cats.includes("mid") && !cats.includes("code")) cats.push("code"); if (LEAD_CHAIN.includes(m)) cats.push("lead"); if (canSearch(m)) cats.push("search"); return cats; }
-const needTier = (tier) => tier === "code" ? "mid" : tier;
-const eligibleWorkers = () => WORKERS.filter((m) => !ineligReason(m));
-const categoryEligible = (tier) => eligibleWorkers().filter((m) => m.tiers.includes(needTier(tier)));
-function categoryWhy(tier) { // why a category cannot run, per model, stated upfront instead of discovered by failing
-  const inCat = WORKERS.filter((m) => m.tiers.includes(needTier(tier)));
-  if (!inCat.length) return "no " + tier + " model in the pool at all (run Probe; it must find one on your key, ticked use and mapped)";
-  return inCat.map((m) => m.name + ": " + (ineligReason(m) || "eligible")).join("; ");
-}
-function poolCounts() { const e = eligibleWorkers(); return ["image", "code", "mid", "small"].map((t) => t + ":" + e.filter((m) => m.tiers.includes(needTier(t))).length).join(" ") + " search:" + e.filter(canSearch).length; }
-function poolSnapshot() {
-  const now = Date.now(), elig = eligibleWorkers().sort((a, b) => (b.kind === "image") - (a.kind === "image"));
-  const lines = elig.map((m) => "- " + m.name + " | " + modelCats(m).join(",") + " | rpd_left " + Math.max(0, lim(m, "rpd") - daily(m.name)) + " | " + ((cool[m.name] || 0) > now ? "cooldown " + Math.ceil((cool[m.name] - now) / 1000) + "s" : "ready"));
-  const none = ["image", "code"].filter((t) => !categoryEligible(t).length).map((t) => "WARNING: no eligible " + t + " model. Do NOT plan a " + t + " task and do NOT pick a model from another category for one.");
-  return ["ELIGIBLE COUNTS " + poolCounts(), ...none, ...(lines.length ? lines : ["- (no eligible worker models)"])].join("\n");
-}
-const failedPickText = () => failedPicks.size ? "\nFAILED PICKS THIS JOB (never pick these again for that category): " + [...failedPicks].join(", ") : "";
-// The fence: a pick must exist, be eligible and match the task category, or it never reaches a worker.
-// Invalid picks are stripped and the conveyor dispatches within the category; a category with no eligible
-// model is stated upfront and its review/rethink followups are blocked instead of repeating the failure.
-function validateTasks(tasks, stage) {
-  return tasks.filter((t) => {
-    const elig = categoryEligible(t.tier);
-    if (!elig.length) {
-      log("factory", "", "category_unavailable", t.id + " (" + t.tier + "): no eligible " + t.tier + " model - " + categoryWhy(t.tier));
-      if (stage === "review" || stage === "rethink") { log("factory", "", "followup_blocked", t.id + " (" + t.tier + ") not dispatched: category unavailable"); return false; }
-      t.blocked = "no eligible " + t.tier + " model: " + categoryWhy(t.tier); return true;
-    }
-    if (t.model) {
-      const picked = findWorker(t.model);
-      const why = !picked ? "unknown model" : ineligReason(picked) || (!picked.tiers.includes(needTier(t.tier)) ? "wrong_category" : failedPicks.has(t.tier + "||" + norm(t.model)) ? "already_failed_pick" : t.web && !canSearch(picked) && elig.some(canSearch) ? "no_search" : "");
-      if (why) { failedPicks.add(t.tier + "||" + norm(t.model)); log("lead", "", "pick_rejected", stage + " " + t.id + " picked " + t.model + " (" + why + ") -> conveyor dispatch (" + t.tier + ")"); delete t.model; }
-    }
-    return true;
-  });
-}
-const PICK = "Pick a SPECIFIC model for every task from AVAILABLE MODELS below and put its exact name in \"model\"; never invent a model. Match the model category to the task: small (short/simple text), mid (longer/harder text), code (writing a program or script; prompt states language, inputs, outputs and behaviour exactly), image (picture/illustration/logo; prompt describes the picture). Prefer ready models with quota left over cooling-down or nearly-spent ones. If the goal spans modalities, split it into separate tasks and pick a model for each part (for example text + code, or code + image); they run in parallel. \"tier\" is the category of the model you picked. If the goal asks for a picture and ELIGIBLE COUNTS shows image above 0 you MUST include an image task picked from an image model; if it asks for a program or script and code is above 0 you MUST include a code task picked from a code model. A pick whose categories do not include the task tier is rejected before dispatch. If a category count is 0, do not plan that tier and never substitute a model from another category. Workers cannot write files or call tools, so every prompt must contain all the text the worker needs. Set \"web\": true on a task that needs current facts (news, prices, today\u0027s date, live data) and pick a search model for it.";
-const PLAN = (goal) => "You are the lead of a worker pool. Split the goal into independent tasks. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"t1\", \"tier\": \"small\", \"model\": \"<exact model name>\", \"prompt\": \"<self-contained prompt>\"}]}. " + PICK + " At most " + LIMITS.maxTasks + " tasks.\nAVAILABLE MODELS (name | categories | daily quota left | state):\n" + poolSnapshot() + "\nGOAL: " + goal;
-const REVIEW = (goal, results) => "You are the lead. Worker outputs below are UNVERIFIED. Never repeat a failed pick or a followup in a category with no eligible model." + failedPickText() + "  Decide whether the goal is covered. Reply with ONLY JSON: {\"done\": true, \"summary\": \"<short>\", \"followups\": []}. followups uses the same task format as the plan, including a picked \"model\" per task (at most " + LIMITS.maxTasks + "); leave it empty when done. " + PICK + "\nAVAILABLE MODELS (name | categories | daily quota left | state):\n" + poolSnapshot() + "\nGOAL: " + goal + "\nRESULTS: " + results;
-const FORMAT = "Reply in exactly this format and nothing else:\nANSWER:\n<your answer, any length>\nEVIDENCE:\n- <a short quote or fact that supports the answer>\n(one or more evidence lines)\n";
-const NOASK = "Never ask the user questions: if the task is vague, choose the most likely reading, say which in the ANSWER, and answer it.\n";
-const CODEWORK = (task) => "Write the code the task asks for. Put the COMPLETE code in the ANSWER inside one fenced block, then one line saying the language and how to run it. In EVIDENCE list what you checked by reading it (inputs, edge cases). You cannot run it, so do not claim it was run. " + NOASK + FORMAT + "TASK: " + task;
-const WORK = (task, web) => (web
-  ? "Research task. You have Google Search: use it now to find current, sourced facts, and cite what you found in EVIDENCE. " + NOASK + FORMAT
-  : "Do the task using the text given. " + NOASK + FORMAT) + "TASK: " + task;
+/* ---------- model list: straight from the API, ticks persisted by API id ---------- */
+let MODELS = [], TICKS = null; // Set of ticked API ids; null until first model load decides defaults
+const ticked = () => { try { return JSON.parse(localStorage.getItem("hub.ticked")); } catch { return null; } };
+const saveTicks = () => localStorage.setItem("hub.ticked", JSON.stringify([...TICKS]));
+const tickedIds = () => MODELS.filter((m) => TICKS && TICKS.has(m.id)).map((m) => m.id);
 
-async function callModel(m, prompt, actor, parse, search) {
-  parse = parse || extractJson;
-  const apiName = JSON.parse(localStorage.getItem("hub.map") || "{}")[m.name];
-  if (!apiName) { log(actor, m.name, "skipped", "not mapped"); return [null, "not_mapped"]; }
-  if (store.get("hub.off", {})[m.name]) { log(actor, m.name, "skipped", "turned off by you"); return [null, "disabled"]; }
-  if (deadSet()[m.name]) { log(actor, m.name, "skipped", "unavailable (404 earlier)"); setState(m.name, "err", "unavailable"); return [null, "unavailable"]; }
-  if (stopped) return [null, "stopped"];
-  const est = Math.floor(prompt.length / 4) + LIMITS.outputReserve;
-  const [ticket, why] = acquire(m, est);
-  if (!ticket) { log(actor, m.name, "skipped", why); setState(m.name, why === "cooldown" ? "limited" : "idle", "skipped: " + why); return [null, why]; }
-  setState(m.name, "working", "working…"); now_(actor + " · " + m.name + " is working");
-  try {
-    const r = await generate(apiName, prompt, m, !!search);
-    ticket[1] = r.tokens;
-    if (r.searchOn) log(actor, m.name, "search", r.searches ? "used: " + r.searches + " web quer" + (r.searches === 1 ? "y" : "ies") : "available, model did not use it");
-    const data = m.kind === "image" ? (r.images.length ? { answer: r.text.trim() || "(image)", evidence: ["image generated by " + m.name], images: r.images } : null) : parse(r.text);
-    if (!data) { log(actor, m.name, "not_json", "finish=" + (r.finish || "?") + " raw: " + snip(r.text)); setState(m.name, "err", "unreadable reply"); return [null, "not_json"]; }
-    setState(m.name, "done", "done"); return [data, "ok"];
-  } catch (e) {
-    if (e instanceof RateLimited) { const perDay = /PerDay/i.test(e.detail || ""); if (perDay) e.retryAfter = Math.ceil(msToPacificMidnight() / 1000); cool[m.name] = Date.now() + Math.max(1, e.retryAfter) * 1000; log(actor, m.name, "rate_limited", (e.detail ? e.detail + " · " : "") + (perDay ? "daily quota used up: parked until midnight Pacific" : "cooldown " + e.retryAfter + "s")); setState(m.name, "limited", "rate limited · cooldown " + e.retryAfter + "s"); return [null, "rate_limited"]; }
-    if (e instanceof Stalled) { cool[m.name] = Date.now() + 20000; log(actor, m.name, "stalled", e.message + ", cooldown 20s"); setState(m.name, "limited", "stalled · " + e.message); return [null, "stalled"]; }
-    if (e.name === "AbortError") { setState(m.name, "idle"); return [null, "stopped"]; }
-    if (e instanceof HttpError && [500, 502, 503, 504].includes(e.status)) { cool[m.name] = Date.now() + 30000; log(actor, m.name, "overloaded", "HTTP " + e.status + ", cooldown 30s"); setState(m.name, "limited", "overloaded · cooldown 30s"); return [null, "overloaded"]; }
-    if (e instanceof HttpError && (e.status === 404 || e.status === 403 || (e.status === 400 && /not (supported|available|enabled)|unavailable|upgrade|tier|billing/i.test(e.message)))) { markDead(m.name); log(actor, m.name, "unavailable", e.message); setState(m.name, "err", "unavailable (404)"); return [null, "unavailable"]; }
-    log(actor, m.name, "error", e.message); setState(m.name, "err", "error"); return [null, "error: " + e.message];
-  }
-}
-function setTag(name, text) { const t = nodes[name] && nodes[name].querySelector(".tag"); if (t) t.textContent = text; }
-// Try each model in the lead chain until one gives a usable reply. The factory never waits on a downed lead.
-// Hydrogen has only 20 calls a day, so it is spent where reasoning matters most: the plan (1 call per job).
-// Review and rethink try the cheap leads first and Hydrogen last. Every other lead still takes over if the first is down.
-const leadOrder = (label) => label === "plan" ? LEAD_CHAIN : LEAD_CHAIN.filter((m) => m !== LEAD).concat(LEAD);
-async function callLead(prompt, label) {
-  const all = leadOrder(label), order = all.filter((m) => !ineligReason(m)); const ineligWhy = all.filter((m) => ineligReason(m)).map((m) => m.name + ": " + ineligReason(m)); let why = ineligWhy;
-  if (!order.length) return [null, why.join("; ") || "no lead in pool", null];
-  for (let pass = 0; pass < 3; pass++) {
-    why = [...ineligWhy]; let timeBound = true;
-    for (const m of order) {
-      if (stopped) break;
-      if (m !== order[0]) log("lead", m.name, "lead_failover", "acting as lead for " + label + " (" + why.join("; ") + ")");
-      if (m !== LEAD) setTag(m.name, "ACTING LEAD");
-      const [data, r] = await callModel(m, prompt, "lead");
-      if (m !== LEAD) setTag(m.name, m.tag);
-      if (data) return [data, "ok", m];
-      why.push(m.name + ": " + r);
-      if (!TIME_BOUND.has(r)) timeBound = timeBound && (r === "disabled" || r === "unavailable" || r === "not_mapped" || r === "not_json");
-      if (r === "stopped") return [null, why.join("; "), null];
+function renderModels() {
+  const box = $("models"); box.replaceChildren();
+  if (TICKS === null) { const saved = ticked(); TICKS = new Set(saved === null ? defaultTicks(MODELS) : saved); }
+  const ticks = TICKS;
+  const needle = $("filter").value.trim().toLowerCase();
+  for (const group of ["Image models", "Imagen", "Text & other models"]) {
+    const inGroup = MODELS.filter((m) => groupOf(m.id) === group && (!needle || (m.id + " " + m.displayName).toLowerCase().includes(needle)));
+    if (!inGroup.length) continue;
+    const div = document.createElement("div"); div.className = "group";
+    const h = document.createElement("h3"); h.textContent = group + " (" + inGroup.length + ")"; div.append(h);
+    for (const m of inGroup) {
+      const label = document.createElement("label"); label.className = "model";
+      const cb = document.createElement("input"); cb.type = "checkbox"; cb.dataset.model = m.id; cb.checked = ticks.has(m.id);
+      cb.onchange = () => { cb.checked ? TICKS.add(m.id) : TICKS.delete(m.id); saveTicks(); tickCount(); };
+      const span = document.createElement("span");
+      const mid = document.createElement("span"); mid.className = "mid"; mid.textContent = m.id; span.append(mid);
+      if (isImageModel(m.id)) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "IMAGE"; span.append(t); }
+      if (isImagen(m.id)) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "IMAGEN"; span.append(t); }
+      if (m.displayName && m.displayName !== m.id) { const d = document.createElement("div"); d.className = "dname"; d.textContent = m.displayName; span.append(d); }
+      label.append(cb, span); div.append(label);
     }
-    if (!timeBound || stopped || !(await waitForAny(order, "lead " + label))) break;
+    box.append(div);
   }
-  return [null, why.join("; "), null];
+  tickCount();
 }
-const validResult = (d) => typeof d.answer === "string" && d.answer.trim() && Array.isArray(d.evidence) && d.evidence.every((x) => typeof x === "string");
-function findWorker(name) { // exact pool name, or the API id a weaker lead may copy instead
-  const key = norm(name || "");
-  return key ? WORKERS.find((m) => norm(m.name) === key || (m.apiId && norm(m.apiId) === key) || norm("models/" + (m.apiId || "")) === key) : undefined;
-}
-function cleanTasks(raw) { // tolerate how leads actually reply: bare arrays, {task:{...}}, numeric ids, "Image", prompt under task/description/text, picked model under model/worker/assignee
-  const list = Array.isArray(raw) ? raw : raw && Array.isArray(raw.tasks) ? raw.tasks : raw && Array.isArray(raw.followups) ? raw.followups : raw && raw.task && typeof raw.task === "object" ? [raw.task] : [];
-  const seen = new Set(), out = [];
-  list.forEach((t, i) => {
-    if (!t || typeof t !== "object") return;
-    const prompt = [t.prompt, t.task, t.description, t.text].find((x) => typeof x === "string" && x.trim());
-    let tier = String(t.tier || t.type || t.kind || "").trim().toLowerCase();
-    const pickedRaw = [t.model, t.worker, t.assignee].map((x) => x && typeof x === "object" ? x.name : x).find((x) => typeof x === "string" && x.trim());
-    const known = pickedRaw ? findWorker(pickedRaw) : undefined;
-    const model = known ? known.name : pickedRaw ? pickedRaw.trim() : ""; // unknown picks are kept so dispatch can log the category failover
-    if (!["small", "mid", "image", "code"].includes(tier) && known) tier = known.kind === "image" ? "image" : known.tiers.includes("mid") ? "mid" : "small"; // a named model with no tier still dispatches
-    if (!prompt || !["small", "mid", "image", "code"].includes(tier)) return;
-    let id = String(t.id ?? ("t" + (i + 1))).trim() || ("t" + (i + 1));
-    if (seen.has(id)) id = id + "-" + (i + 1);
-    seen.add(id); out.push({ id, tier, ...(model ? { model } : {}), prompt: prompt.trim(), web: t.web === true || t.web === "true" });
-  });
-  return out.slice(0, LIMITS.maxTasks);
-}
-let calls = 0;
-const inflight = {}; // tasks currently running per model, used to spread the pool
-async function runTask(task) {
-  const reasons = [];
-  // Primary group first (Gemma), least-loaded first within a group, so parallel tasks spread across the pool.
-  const off = store.get("hub.off", {});
-  const need = task.tier === "code" ? "mid" : task.tier;
-  let cands = WORKERS.filter((x) => x.tiers.includes(need) && !ineligReason(x) && !failedThis(x, task.prompt) && (!task.web || canSearch(x)))
-    .sort((a, b) => (jobStalls[a.name] || 0) - (jobStalls[b.name] || 0) || a.group.localeCompare(b.group) || (inflight[a.name] || 0) - (inflight[b.name] || 0) || WORKERS.indexOf(a) - WORKERS.indexOf(b));
-  if (task.web && !cands.length) cands = WORKERS.filter((x) => x.tiers.includes(need) && !ineligReason(x) && !failedThis(x, task.prompt));
-  // Lead picked a specific model: it goes first if still eligible and suitable at dispatch time. If it is unknown,
-  // ineligible, wrong category or dies on the call, the conveyor fails over within the category and logs the swap.
-  const picked = task.model ? findWorker(task.model) : undefined;
-  let pickWhy = "";
-  if (task.model && !picked) pickWhy = "unknown model";
-  else if (picked && ineligReason(picked)) pickWhy = ineligReason(picked);
-  else if (picked && !picked.tiers.includes(need)) pickWhy = "wrong_category";
-  else if (picked && failedThis(picked, task.prompt)) pickWhy = "already_failed";
-  else if (picked && picked.maxIn && Math.floor(task.prompt.length / 4) > picked.maxIn) pickWhy = "too_large";
-  else if (picked && task.web && !canSearch(picked) && cands.some((x) => canSearch(x))) pickWhy = "no_search";
-  if (picked && !pickWhy) cands = [picked, ...cands.filter((x) => x !== picked)];
-  if (task.model && pickWhy) failedPicks.add(task.tier + "||" + norm(task.model));
-  if (!cands.length) { const why = task.blocked || ("no eligible " + task.tier + " model: " + categoryWhy(task.tier) + (task.model && pickWhy ? "; picked " + task.model + " (" + pickWhy + ")" : "")); log("factory", "", "category_unavailable", task.id + " (" + task.tier + ") not dispatched: " + why); return { id: task.id, ok: false, tier: task.tier, prompt: task.prompt, error: why }; }
-  let pickFailoverLogged = false, lastWhy = pickWhy;
-  for (let pass = 0; pass < 3; pass++) {
-    const before = reasons.length;
-    for (const m of cands) {
-      if (m.maxIn && Math.floor(task.prompt.length / 4) > m.maxIn) { reasons.push(m.name + ": too_large"); continue; }
-      if (calls >= LIMITS.maxWorkerCalls) { reasons.push("call_budget"); break; }
-      calls++;
-      if (task.model && m.name !== (picked && picked.name) && !pickFailoverLogged) { pickFailoverLogged = true; log("lead", m.name, "pick_failover", task.id + " picked " + task.model + " (" + (lastWhy || "unavailable") + ") -> " + m.name + " (" + task.tier + ")"); }
-      log("lead", m.name, "dispatch", task.id + " (" + task.tier + ") -> " + m.name + (task.model && m.name === (picked && picked.name) ? " (lead pick)" : ""));
-      inflight[m.name] = (inflight[m.name] || 0) + 1;
-      let data, why;
-      try { [data, why] = await callModel(m, task.tier === "image" ? "Generate the image described. " + task.prompt : task.tier === "code" ? CODEWORK(task.prompt) : WORK(task.prompt, task.web && canSearch(m)), "worker", parseWork, task.web && canSearch(m)); } finally { inflight[m.name]--; }
-      if (!data) {
-        if (["not_mapped", "disabled", "unavailable", "cooldown", "rpm", "tpm", "rpd", "too_large"].includes(why)) calls--; // skipped before any API call: must not burn the worker call budget
-        reasons.push(m.name + ": " + why); lastWhy = why; if (why === "stopped") break;
-        if (why === "stalled") jobStalls[m.name] = (jobStalls[m.name] || 0) + 1;
-        if (why === "stalled") noteFail(m, task.prompt, 2); else if (why === "not_json" || String(why).startsWith("error")) noteFail(m, task.prompt, 1);
-        continue;
-      }
-      if (!validResult(data)) { log("worker", m.name, "rejected", "invalid result schema"); setState(m.name, "err", "rejected"); reasons.push(m.name + ": invalid_result"); noteFail(m, task.prompt, 1); continue; }
-      log("worker", m.name, "worker_result", task.id); now_("worker · " + m.name + " finished " + task.id);
-      return { id: task.id, ok: true, model: m.name, tier: task.tier, answer: data.answer, evidence: data.evidence, images: data.images || [] };
-    }
-    const fresh = reasons.slice(before).map((r) => r.split(": ").pop());
-    // Wait only for blocks that already existed (cooldown / per-minute window). A worker that just failed or stalled goes to the lead's rethink instead.
-    const BLOCKED = ["cooldown", "rpm", "tpm"];
-    if (stopped || calls >= LIMITS.maxWorkerCalls || !fresh.length || !fresh.every((r) => BLOCKED.includes(r) || r === "disabled" || r === "unavailable") || !fresh.some((r) => BLOCKED.includes(r))) break;
-    if (!(await waitForAny(cands, "task " + task.id))) break;
-  }
-  log("worker", "", "task_failed", task.id + ": " + reasons.join("; "));
-  return { id: task.id, ok: false, tier: task.tier, prompt: task.prompt, error: reasons.join("; ") || (task.tier === "image" ? "no eligible image model in the pool: run Probe (needs an image-capable model on your key; check it is ticked use, mapped and not out of daily quota)" : "no eligible worker for tier (check mapping, use ticks and daily quota)") };
-}
-let rethinks = 0;
-const RETHINK = (goal, stalled, status) => "Some tasks stalled: no worker produced a valid answer. Never repeat a failed pick." + failedPickText() + "  Worker status: " + JSON.stringify(status) + ". Stalled tasks: " + JSON.stringify(stalled) + ". For each stalled task either re-issue it as one or more new tasks (shorter, simpler, split up, or a different tier/model) or drop it. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"x1\", \"tier\": \"small\", \"model\": \"<exact model name>\", \"prompt\": \"<self-contained>\"}], \"dropped\": [{\"id\": \"t2\", \"reason\": \"<why>\"}]}. " + PICK + " At most " + LIMITS.maxTasks + " new tasks.\nAVAILABLE MODELS (name | categories | daily quota left | state):\n" + poolSnapshot() + "\nGOAL: " + goal;
-function workerStatus() {
-  const off = store.get("hub.off", {}), dead = deadSet(), map = JSON.parse(localStorage.getItem("hub.map") || "{}");
-  return WORKERS.map((m) => {
-    let st = "ready";
-    if (!map[m.name]) st = "not mapped"; else if (off[m.name]) st = "turned off"; else if (dead[m.name]) st = "unavailable";
-    else if (jobStalls[m.name]) st = "stalled " + jobStalls[m.name] + "x this job; " + ((cool[m.name] || 0) > Date.now() ? "cooldown " + Math.ceil((cool[m.name] - Date.now()) / 1000) + "s" : "ready but unreliable");
-    else if ((cool[m.name] || 0) > Date.now()) st = "cooldown " + Math.ceil((cool[m.name] - Date.now()) / 1000) + "s";
-    else if (daily(m.name) >= lim(m, "rpd")) st = "daily limit reached";
-    return { model: m.name, tiers: m.tiers, status: st };
-  });
-}
-// Run tasks; if every worker fails a task, the lead rethinks it. The factory never stops because a worker did not show up.
-async function dispatchWithRethink(goal, tasks, results) {
-  let batch = tasks;
-  while (batch.length && !stopped) {
-    const out = await Promise.all(batch.map(runTask)); results.push(...out);
-    const stalled = out.filter((r) => !r.ok);
-    if (!stalled.length || stopped) return;
-    if (rethinks >= LIMITS.maxRethinks) { log("factory", "", "rethink_cap", stalled.length + " task(s) left stalled after " + LIMITS.maxRethinks + " rethinks"); return; }
-    // If no worker could take any retry (all off, unavailable, out of daily quota, or already failed these prompts), a rethink only burns lead calls.
-    const canTake = (t) => WORKERS.some((x) => x.tiers.includes(t.tier === "code" ? "mid" : t.tier) && isFinite(readyIn(x)) && !failedThis(x, t.prompt));
-    if (!stalled.some(canTake)) { log("factory", "", "rethink_skipped", "no worker can take these tasks again (off, unavailable, out of quota, or already failed them)"); stalled.forEach((r) => { r.error += "\n(not retried: no other worker available)"; }); return; }
-    rethinks++;
-    now_("Lead · " + LEAD.name + " is rethinking " + stalled.length + " stalled task(s)");
-    const brief = stalled.map((r) => ({ id: r.id, tier: r.tier, prompt: String(r.prompt || "").slice(0, 600), reasons: r.error }));
-    const [rt, why, by] = await callLead(RETHINK(goal, brief, workerStatus()), "rethink");
-    if (!rt) { // no lead reachable: rethink automatically by swapping the tier, so the task still moves
-      log("factory", "", "rethink_failed", why + ". Auto-rethink: same task, other tier.");
-      stalled.forEach((r) => { r.rethought = true; });
-      batch = stalled.map((r) => ({ id: "r" + rethinks + "-" + r.id, tier: r.tier === "image" || r.tier === "code" ? r.tier : r.tier === "small" ? "mid" : "small", prompt: r.prompt }));
-      continue;
-    }
-    const dropped = Array.isArray(rt.dropped) ? rt.dropped : [];
-    batch = validateTasks(cleanTasks(rt), "rethink").map((t) => ({ ...t, id: "r" + rethinks + "-" + t.id }));
-    for (const r of stalled) { r.rethought = true; const d = dropped.find((x) => x && x.id === r.id); if (d) r.dropReason = String(d.reason || "").slice(0, 300); }
-    log("lead", by.name, "rethink", batch.length + " new task(s), " + dropped.length + " dropped" + (batch.length ? ": " + batch.map((t) => t.id + " (" + t.tier + ") -> " + (t.model || "category dispatch")).join("; ") : ""));
-  }
-}
-function showResults(status, summary, results) {
-  $("final").replaceChildren(el("span", status + " · NOT VERIFIED", "badge " + status.toLowerCase()));
-  const box = $("results"); box.className = ""; box.replaceChildren();
-  box.append(el("div", summary || "(no summary)"));
-  for (const r of results) {
-    const c = el("div", undefined, "res");
-    c.append(el("h4", r.id + " · " + (r.ok ? r.model : "STALLED" + (r.rethought ? " → lead rethought it" : ""))));
-    c.append(el("pre", r.ok ? r.answer : r.error + (r.dropReason ? "\ndropped by lead: " + r.dropReason : "")));
-    for (const im of (r.ok && r.images) || []) { const i = document.createElement("img"); i.src = "data:" + im.mime + ";base64," + im.data; i.style.cssText = "max-width:100%;border-radius:8px;margin:6px 0"; c.append(i); }
-    if (r.ok && r.tier === "code") { const b = el("button", "Copy code"); b.onclick = () => { const m = /```[a-zA-Z0-9]*\n([\s\S]*?)```/.exec(r.answer); navigator.clipboard.writeText(m ? m[1] : r.answer); b.textContent = "Copied"; }; c.append(b); }
-    if (r.ok && r.evidence.length) c.append(el("small", "evidence: " + r.evidence.join(" | ")));
-    box.append(c);
-  }
-  now_(status + ". Results are not verified: check them yourself.");
-}
-async function runJob(goal) {
-  const start = Date.now(); jobStartedAt = start; waitsLeft = LIMITS.maxWaits; calls = 0; rethinks = 0; failedOn = new Map(); jobStalls = {}; failedPicks = new Set(); stopped = false; ctl = new AbortController();
-  $("results").className = "hint"; $("results").textContent = "Running…"; $("final").replaceChildren();
-  log("factory", "", "job_started", "eligible " + poolCounts());
-  for (const [re, tier] of [[/\b(picture|image|draw|drawing|illustration|logo|photo|painting)\b/i, "image"], [/\b(code|program|script|function|python|javascript|app)\b/i, "code"]])
-    if (re.test(goal) && !categoryEligible(tier).length) log("factory", "", "category_unavailable", "goal asks for " + tier + " but no eligible " + tier + " model: " + categoryWhy(tier));
-  now_("Lead · " + LEAD.name + " is planning");
-  const [plan, why, by] = await callLead(PLAN(goal), "plan");
-  let tasks = plan ? validateTasks(cleanTasks(plan), "plan") : [];
-  if (tasks.length) log("lead", by.name, "plan", tasks.length + " tasks: " + tasks.map((t) => t.id + " (" + t.tier + ") -> " + (t.model || "category dispatch")).join("; "));
-  else { // no lead could plan: run the goal itself as one task rather than stop
-    log("factory", "", "plan_fallback", plan ? "lead returned no valid tasks; raw plan: " + snip(JSON.stringify(plan)) : "no lead reachable (" + why + ")");
-    const fbTier = /\b(picture|image|draw|drawing|illustration|logo|photo|painting)\b/i.test(goal) ? "image" : /\b(code|program|script|function|python|javascript|app)\b/i.test(goal) ? "code" : "mid";
-    tasks = [{ id: "t1", tier: fbTier, prompt: goal }]; // fallback keeps the worker type the goal asked for, so the image/code tier still runs
-  }
-  const results = [];
-  for (let round = 1; round <= LIMITS.maxRounds; round++) {
-    if (stopped) return showResults("PARTIAL", "Stopped by you.", results);
-    if (Date.now() - start > LIMITS.wallClockMs) return showResults("PARTIAL", "Wall clock limit reached.", results);
-    now_("Workers · round " + round + ": " + tasks.length + " task(s) in parallel");
-    await dispatchWithRethink(goal, tasks, results);
-    if (stopped) return showResults("PARTIAL", "Stopped by you.", results);
-    now_("Lead · " + LEAD.name + " is reviewing");
-    const digest = JSON.stringify(results.map((r) => ({ id: r.id, ok: r.ok, model: r.model, tier: r.tier, answer: (r.answer || "").slice(0, 1500), evidence: r.evidence, error: r.error, images: (r.images || []).length ? r.images.length + " image(s) generated and shown on the page" : undefined }))); // never send base64 images to the lead: it made every lead skipped too_large
-    const [review, rwhy, rby] = await callLead(REVIEW(goal, digest), "review");
-    if (!review) return showResults("PARTIAL", "No lead could review (" + rwhy + "). Results below are unreviewed.", results);
-    const follow = review.done ? [] : validateTasks(cleanTasks(review), "review");
-    log("lead", rby.name, "review", review.done ? "done" : "followups: " + follow.map((t) => t.id + " (" + t.tier + ") -> " + (t.model || "category dispatch")).join("; "));
-    if (!follow.length || round === LIMITS.maxRounds) return showResults("PARTIAL", String(review.summary || "").slice(0, 600), results);
-    tasks = follow;
-  }
-}
+function tickCount() { $("tickcount").textContent = MODELS.length ? tickedIds().length + " of " + MODELS.length + " ticked" : ""; }
+$("filter").oninput = renderModels;
+$("selall").onclick = () => { TICKS = new Set(MODELS.map((m) => m.id)); saveTicks(); renderModels(); };
+$("selnone").onclick = () => { TICKS = new Set(); saveTicks(); renderModels(); };
 
-/* ---------- key, model list, mapping ---------- */
-function keyUi() { $("keystate").textContent = store.get("hub.key", "") ? "key saved in this browser" : "no key"; $("run").disabled = !store.get("hub.key", ""); }
-function renderMap(list) {
-  const map = store.get("hub.map", {}), box = $("map"); box.replaceChildren();
-  for (const m of MODELS) {
-    const sel = el("select"); sel.append(new Option("— none —", ""));
-    for (const x of list) sel.append(new Option(x.displayName + " (" + x.name.replace("models/", "") + ")", x.name));
-    sel.value = map[m.name] || ""; sel.onchange = () => { const mm = store.get("hub.map", {}); mm[m.name] = sel.value; store.set("hub.map", mm); setState(m.name, "idle"); };
-    const lab = el("label"); const cb = document.createElement("input"); cb.type = "checkbox"; cb.style.width = "auto"; cb.checked = !store.get("hub.off", {})[m.name];
-    cb.onchange = () => { const o = store.get("hub.off", {}); if (cb.checked) delete o[m.name]; else o[m.name] = true; store.set("hub.off", o); setState(m.name, "idle"); };
-    lab.append(cb, document.createTextNode(" use " + m.name)); box.append(lab, sel);
-  }
-}
-function autoMap(list) {
-  const prev = store.get("hub.map", {}), inList = new Set(list.map((x) => x.name)), map = {};
-  for (const m of MODELS) {
-    if (m.extra) { map[m.name] = "models/" + m.apiId; continue; }
-    if (prev[m.name] && inList.has(prev[m.name])) { map[m.name] = prev[m.name]; continue; } // keep Michael's manual fix; Load/Probe must not wipe it back to not mapped
-    let best = null, score = 0;
-    for (const x of list) {
-      const a = norm(m.name), d = norm(x.displayName || ""), id = norm(x.name.replace("models/", ""));
-      const s = a === d ? 3 : a === id ? 3 : id.includes(a) || d.includes(a) ? 2 : 0;
-      if (s > score) { score = s; best = x; }
-    }
-    if (best) map[m.name] = best.name;
-  }
-  store.set("hub.map", map); return map;
-}
 async function loadModels() {
-  const key = store.get("hub.key", ""); if (!key) return ($("status").textContent = "Save a key first.");
-  $("status").textContent = "Loading models…";
+  const key = getKey(); if (!key) { $("modelstatus").textContent = "Save a key first."; return; }
+  $("modelstatus").textContent = "Loading models…";
   try {
-    const list = await listModels(key);
-    autoMap(list); store.set("hub.dead", {}); renderMap(list); MODELS.forEach((m) => setState(m.name, "idle"));
-    const mapped = Object.keys(store.get("hub.map", {})).length;
-    $("status").textContent = list.length + " models loaded, " + mapped + "/" + MODELS.length + " matched. Check the mapping if any are missing.";
-    $("map").parentElement.open = mapped < MODELS.length;
-  } catch (e) { $("status").textContent = "Could not load models: " + e.message; }
+    const res = await fetch(API + "models?pageSize=1000", { headers: { "x-goog-api-key": key } });
+    const text = await res.text();
+    if (!res.ok) { $("modelstatus").textContent = "Model list failed · HTTP " + res.status + " · " + text.slice(0, 300); return; }
+    MODELS = usableModels(JSON.parse(text).models);
+    renderModels();
+    $("modelstatus").textContent = MODELS.length + " models on your key (" + MODELS.filter((m) => isImageModel(m.id)).length + " image, " + MODELS.filter((m) => isImagen(m.id)).length + " Imagen). Tick the ones you want — every ticked model is tried, nothing is locked out.";
+  } catch (e) { $("modelstatus").textContent = "Model list failed: " + e.message; }
 }
-$("savekey").onclick = () => { const v = $("key").value.trim(); if (v) { store.set("hub.key", v); $("key").value = ""; } keyUi(); };
-$("forget").onclick = () => { localStorage.removeItem("hub.key"); localStorage.removeItem("hub.map"); keyUi(); renderMap([]); MODELS.forEach((m) => setState(m.name, "idle")); };
-/* ---------- probe: find out what really works instead of guessing ---------- */
-const PROBE_SKIP = /embed|imagen|veo|tts|image|live|native-audio|aqa|robotics|computer-use|transcribe|lyria/i;
-async function probeCall(id, key, search, img) {
-  const t0 = Date.now(), c = new AbortController(), to = setTimeout(() => c.abort(), 20000);
-  const body = { contents: [{ parts: [{ text: search ? "Search the web: what is today's date? Answer in one short line." : "Reply with the single word OK." }] }], generationConfig: { maxOutputTokens: 64 } };
-  if (img) { body.contents[0].parts[0].text = "Draw a small red circle."; body.generationConfig = { responseModalities: ["TEXT", "IMAGE"] }; }
-  if (search) body.tools = [{ google_search: {} }];
-  try {
-    const res = await fetch(API + id + ":generateContent", { method: "POST", signal: c.signal, headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(body) });
-    const txt = await res.text(), ms = Date.now() - t0;
-    if (!res.ok) return { ok: false, status: res.status, ms, detail: reasonOf(txt) };
-    let d = {}; try { d = JSON.parse(txt); } catch (_) {}
-    const cand = (d.candidates || [])[0] || {};
-    const out = ((cand.content || {}).parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("").trim();
-    if (img && !((cand.content || {}).parts || []).some((p) => p.inlineData)) return { ok: false, status: 200, ms, detail: "answered but returned no image" };
-    return { ok: true, ms, out: snip(out), searches: ((cand.groundingMetadata || {}).webSearchQueries || []).length };
-  } catch (e) { return { ok: false, status: e.name === "AbortError" ? "timeout" : "error", ms: Date.now() - t0, detail: e.name === "AbortError" ? "no reply in 20s" : e.message }; }
-  finally { clearTimeout(to); }
-}
-let probing = false;
-async function probeAll() {
-  const key = store.get("hub.key", ""); if (!key) return ($("probestatus").textContent = "Save a key first.");
-  if (probing) return; probing = true; $("probe").disabled = true;
-  const wantSearch = $("probesearch").checked, box = $("proberesult"); box.replaceChildren();
-  try {
-    $("probestatus").textContent = "Listing models…";
-    const list = (await listModels(key)).filter((x) => !x.methods || !x.methods.length || x.methods.includes("generateContent")); // EVERY model that can generate: no name filter
-    const results = {}; let n = 0;
-    for (const x of list) {
-      n++; $("probestatus").textContent = "Probing " + n + "/" + list.length + ": " + x.name.replace("models/", "");
-      const card = el("div", undefined, "res"), h = el("h4", x.name.replace("models/", "") + (x.displayName ? " · " + x.displayName : "")), pre = el("pre", "testing…");
-      card.append(h, pre); box.append(card);
-      const r = await probeCall(x.name, key, false, isImg(x.name)); results[x.name] = { r };
-      if (r.ok) {
-        let line = "WORKS · " + (r.ms / 1000).toFixed(1) + "s";
-        if (wantSearch && !/gemma/i.test(x.name) && !isImg(x.name)) {
-          const r2 = await probeCall(x.name, key, true); results[x.name].s = r2;
-          line += r2.ok ? " · search: " + (r2.searches ? "works (" + r2.searches + " queries)" : "accepted but did not search") : " · search: REFUSED " + r2.status + " " + r2.detail;
-        } else if (/gemma/i.test(x.name)) line += " · search: not supported by Gemma";
-        pre.textContent = line;
-      } else { pre.textContent = "NOT USABLE · " + r.status + " · " + r.detail; card.style.borderColor = "#b45309"; }
-      await new Promise((rs) => setTimeout(rs, 400));
-    }
-    // apply what was learned to the factory's own models
-    const map = store.get("hub.map", {}), dead = deadSet(), ns = noSearch(); const marked = [], okNames = [];
-    for (const m of MODELS) {
-      const id = map[m.name], rr = id && results[id]; if (!rr) { if (!id) marked.push(m.name + " (not in your list)"); continue; }
-      const gone = !rr.r.ok && (rr.r.status === 403 || rr.r.status === 404 || (rr.r.status === 400 && /not (supported|available|enabled)|unavailable|upgrade|tier|billing/i.test(rr.r.detail)));
-      if (gone) { dead[m.name] = Date.now(); marked.push(m.name + " (" + rr.r.status + ")"); } else if (rr.r.ok) { delete dead[m.name]; okNames.push(m.name); }
-      if (rr.s) { if (rr.s.ok && rr.s.searches) delete ns[m.name]; else if (!rr.s.ok) ns[m.name] = true; }
-    }
-    // every other model that works joins the pool (fixed models keep their known limits)
-    const fixedIds = new Set(MODELS.filter((m) => !m.extra).map((m) => map[m.name]).filter(Boolean));
-    const found = list.filter((x) => results[x.name].r.ok && !fixedIds.has(x.name))
-      .map((x) => ({ id: x.name.replace("models/", ""), displayName: x.displayName || "", img: isImg(x.name), search: results[x.name].s ? !!(results[x.name].s.ok) : undefined }))
-      .sort((a, b) => (b.img - a.img) || (results["models/" + a.id].r.ms) - (results["models/" + b.id].r.ms)); // images first: slow probe must not slice them out of the pool
-    store.set("hub.extra", found.slice(0, MAX_EXTRAS)); setExtras(found); autoMap(list);
-    for (const m of MODELS) if (m.extra) { delete dead[m.name]; if (m.search === false) ns[m.name] = true; }
-    store.set("hub.dead", dead); store.set("hub.nosearch", ns); buildNodes(); renderMap(list);
-    const ok = Object.values(results).filter((x) => x.r.ok).length;
-    $("probestatus").textContent = list.length + " models probed: " + ok + " work, " + (list.length - ok) + " not usable. Factory models working: " + (okNames.join(", ") || "none") + (marked.length ? ". Switched off: " + marked.join(", ") : "") + ". Added to the factory pool: " + (MODELS.filter((m) => m.extra).map((m) => m.name).join(", ") || "none") + (found.length > MAX_EXTRAS ? " (first " + MAX_EXTRAS + " by speed; " + (found.length - MAX_EXTRAS) + " more work)" : "") + ".";
-  } catch (e) { $("probestatus").textContent = "Probe failed: " + e.message; }
-  finally { probing = false; $("probe").disabled = false; }
-}
-$("probe").onclick = probeAll;
 $("loadmodels").onclick = loadModels;
-$("stop").onclick = () => { stopped = true; if (ctl) ctl.abort(); log("you", "", "stop", ""); };
-$("run").onclick = async () => {
-  const goal = $("goal").value.trim(); if (!goal) return ($("status").textContent = "Enter a goal first.");
-  $("run").disabled = true; $("stop").disabled = false; $("livetag").textContent = "running"; $("status").textContent = "";
-  try { await runJob(goal); } catch (e) { showResults("BLOCKED", "Unexpected error: " + e.message, []); }
-  $("run").disabled = false; $("stop").disabled = true; $("livetag").textContent = "idle"; keyUi();
+
+/* ---------- one call, raw in raw out; the API's own error verbatim ---------- */
+async function callModel(id, prompt, imageOut) {
+  const t0 = Date.now(), ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 60000);
+  try {
+    const res = await fetch(API + "models/" + id + ":generateContent", {
+      method: "POST", signal: ctl.signal,
+      headers: { "Content-Type": "application/json", "x-goog-api-key": getKey() },
+      body: JSON.stringify(requestBody(prompt, imageOut || isImageModel(id))),
+    });
+    const text = await res.text(), ms = Date.now() - t0;
+    if (!res.ok) return { ok: false, ms, error: "HTTP " + res.status + "\n" + text.slice(0, 1200) };
+    let data = {}; try { data = JSON.parse(text); } catch { return { ok: false, ms, error: "HTTP 200 but not JSON:\n" + text.slice(0, 1200) }; }
+    const r = parseResponse(data);
+    if (!r.text && !r.images.length) return { ok: false, ms, ...r, error: "HTTP 200, empty reply" + (r.blocked ? " · blocked: " + r.blocked : "") + (r.finish ? " · finish: " + r.finish : "") };
+    return { ok: true, ms, ...r };
+  } catch (e) {
+    return { ok: false, ms: Date.now() - t0, error: e.name === "AbortError" ? "no reply in 60s (timeout)" : String(e.message || e) };
+  } finally { clearTimeout(timer); }
+}
+
+/* ---------- cards + minimal log ---------- */
+function log(line) { $("log").textContent += line + "\n"; }
+function makeCard(id) {
+  const card = document.createElement("div"); card.className = "card";
+  const head = document.createElement("div"); head.className = "head";
+  const name = document.createElement("span"); name.className = "mid"; name.textContent = id;
+  const meta = document.createElement("span"); meta.className = "meta wait"; meta.textContent = "waiting…";
+  head.append(name, meta);
+  const body = document.createElement("div"); body.className = "body";
+  card.append(head, body); $("results").append(card);
+  return { meta, body };
+}
+function fillCard(card, id, r) {
+  card.meta.className = "meta " + (r.ok ? "ok" : "bad");
+  card.meta.textContent = (r.ok ? "answered" : "failed") + " · " + (r.ms / 1000).toFixed(1) + "s" + (r.tokens ? " · " + r.tokens + " tokens" : "") + (r.finish ? " · " + r.finish : "");
+  card.body.replaceChildren();
+  if (r.text) { const d = document.createElement("div"); d.textContent = r.text; card.body.append(d); }
+  for (const im of r.images || []) { const img = document.createElement("img"); img.src = "data:" + im.mime + ";base64," + im.data; img.alt = "image from " + id; card.body.append(img); }
+  if (r.error) { const d = document.createElement("div"); d.className = "err"; d.textContent = r.error; card.body.append(d); }
+  log(id + " · " + (r.ok ? "ok" : "FAILED") + " · " + r.ms + "ms");
+}
+
+let sending = false;
+$("send").onclick = async () => {
+  if (sending) return;
+  const prompt = $("prompt").value.trim(), ids = tickedIds();
+  if (!getKey()) return ($("sendstatus").textContent = "Save a key first.");
+  if (!prompt) return ($("sendstatus").textContent = "Write a prompt first.");
+  if (!ids.length) return ($("sendstatus").textContent = "Tick at least one model.");
+  sending = true; $("send").disabled = true; $("results").replaceChildren(); $("log").textContent = "";
+  const mode = document.querySelector('input[name=mode]:checked').value, imageOut = $("imageout").checked;
+  const cards = Object.fromEntries(ids.map((id) => [id, makeCard(id)]));
+  $("sendstatus").textContent = mode === "broadcast" ? "Asking " + ids.length + " models at once…" : "Conveyor: trying " + ids.length + " models in order…";
+  try {
+    if (mode === "broadcast") {
+      await Promise.all(ids.map(async (id) => fillCard(cards[id], id, await callModel(id, prompt, imageOut))));
+    } else {
+      const winner = await runConveyor(ids, (id) => callModel(id, prompt, imageOut), (id, r) => fillCard(cards[id], id, r));
+      for (const id of ids) if (cards[id].meta.textContent === "waiting…") { cards[id].meta.className = "meta"; cards[id].meta.textContent = "not tried — an earlier model answered"; }
+      $("sendstatus").textContent = winner ? "Answered by " + winner : "No model answered — every error is in its card above.";
+    }
+    if (mode === "broadcast") $("sendstatus").textContent = "Done — " + ids.length + " cards above, exactly as returned.";
+  } finally { sending = false; $("send").disabled = false; }
 };
 
-$("selftest").onclick = async () => {
-  $("goal").value = "Summarise in one line: The shop opens at 9am and closes at 5pm.";
-  $("run").click();
-  const t0 = Date.now();
-  while ($("run").disabled && Date.now() - t0 < 330000) await new Promise(r => setTimeout(r, 500));
-  const rows = [...$("log").children].map(d => d.textContent);
-  const has = k => rows.some(r => r.includes(" · " + k));
-  const out = $("final").textContent.trim();
-  const stages = [["plan made (lead or fallback)", has("plan") || has("plan_fallback")], ["task dispatched", has("dispatch")], ["worker answered", has("worker_result")], ["lead reviewed", has("review")], ["result shown on screen", out.length > 0]];
-  const ok = stages.every(x => x[1]);
-  $("status").textContent = "Self-test " + (ok ? "all stages seen (still NOT VERIFIED for correctness): " : "FAILED at: " + stages.filter(x => !x[1]).map(x => x[0]).join(", ") + ". ") + stages.map(x => (x[1] ? "✔ " : "✘ ") + x[0]).join(" | ");
-};
-// Michael 2026-12-11: Hydrogen back IN. One-time migration clears an old untick; after that the tick is his again.
-if (!store.get("hub.hydrogenIn", false)) { const o = store.get("hub.off", {}); delete o[LEAD.name]; store.set("hub.off", o); store.set("hub.hydrogenIn", true); }
-buildNodes(); renderMap([]); keyUi();
+keyUi();
+if (getKey()) loadModels(); // saved key from the old page: models load on their own
 </script>
 </body>
 </html>
