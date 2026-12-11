@@ -56,7 +56,7 @@
     <button id="savekey">Save</button><button id="loadmodels">Load models</button><button id="forget">Forget key</button>
   </div>
   <div class="hint">Stays in this browser (localStorage) and is sent only to Google. Never committed, never shown on the page. Free-tier prompts may be used by Google to improve its products: don't enter secrets or private data.</div>
-  <details style="margin-top:8px"><summary>Model mapping</summary><div class="map" id="map"></div><div class="hint">Auto-matched from your key's model list. Fix any wrong match; an unmatched model is skipped.</div></details>
+  <details style="margin-top:8px"><summary>Model mapping</summary><div class="map" id="map"></div><div class="hint">Auto-matched from your key's model list. Fix any wrong match; an unmatched model is skipped. Untick "use" for any model your tier doesn't include. A model that returns 403/404 is switched off automatically until you press Load models.</div></details>
 </div>
 
 <div class="panel">
@@ -134,10 +134,10 @@ function buildNodes() {
 function setState(name, state, text) {
   const n = nodes[name], m = MODELS.find((x) => x.name === name); if (!n) return;
   const map = JSON.parse(localStorage.getItem("hub.map") || "{}");
-  const off = !map[name];
-  n.className = "node" + (m.role === "lead" ? " lead" : "") + (state === "working" ? " working" : state === "limited" ? " limited" : state === "done" ? " done" : "") + (off && state === "idle" ? " off" : "");
+  const off = !map[name], disabled = !!store.get("hub.off", {})[name];
+  n.className = "node" + (m.role === "lead" ? " lead" : "") + (state === "working" ? " working" : state === "limited" ? " limited" : state === "done" ? " done" : "") + ((off || disabled) && state === "idle" ? " off" : "");
   const st = n.querySelector(".st");
-  st.textContent = text || (off ? "not mapped (skipped)" : state);
+  st.textContent = disabled ? "turned off" : text || (off ? "not mapped (skipped)" : state);
   st.className = "st " + (state === "working" ? "working" : state === "limited" ? "limited" : state === "done" ? "done" : state === "err" ? "err" : "");
   const r = used(m).length, rl = lim(m, "rpm"), dl = lim(m, "rpd"), d = daily(name);
   n.querySelector(".q").textContent = "rpm " + r + "/" + rl + " · rpd " + d + "/" + dl;
@@ -218,6 +218,7 @@ async function callModel(m, prompt, actor, parse) {
   parse = parse || extractJson;
   const apiName = JSON.parse(localStorage.getItem("hub.map") || "{}")[m.name];
   if (!apiName) { log(actor, m.name, "skipped", "not mapped"); return [null, "not_mapped"]; }
+  if (store.get("hub.off", {})[m.name]) { log(actor, m.name, "skipped", "turned off by you"); return [null, "disabled"]; }
   if (deadSet()[m.name]) { log(actor, m.name, "skipped", "unavailable (404 earlier)"); setState(m.name, "err", "unavailable"); return [null, "unavailable"]; }
   if (stopped) return [null, "stopped"];
   const est = Math.floor(prompt.length / 4) + LIMITS.outputReserve;
@@ -234,7 +235,7 @@ async function callModel(m, prompt, actor, parse) {
     if (e instanceof RateLimited) { cool[m.name] = Date.now() + Math.max(1, e.retryAfter) * 1000; log(actor, m.name, "rate_limited", "cooldown " + e.retryAfter + "s"); setState(m.name, "limited", "rate limited · cooldown " + e.retryAfter + "s"); return [null, "rate_limited"]; }
     if (e.name === "AbortError") { setState(m.name, "idle"); return [null, "stopped"]; }
     if (e instanceof HttpError && [500, 502, 503, 504].includes(e.status)) { cool[m.name] = Date.now() + 30000; log(actor, m.name, "overloaded", "HTTP " + e.status + ", cooldown 30s"); setState(m.name, "limited", "overloaded · cooldown 30s"); return [null, "overloaded"]; }
-    if (e instanceof HttpError && e.status === 404) { markDead(m.name); log(actor, m.name, "unavailable", e.message); setState(m.name, "err", "unavailable (404)"); return [null, "unavailable"]; }
+    if (e instanceof HttpError && (e.status === 404 || e.status === 403 || (e.status === 400 && /not (supported|available|enabled)|unavailable|upgrade|tier|billing/i.test(e.message)))) { markDead(m.name); log(actor, m.name, "unavailable", e.message); setState(m.name, "err", "unavailable (404)"); return [null, "unavailable"]; }
     log(actor, m.name, "error", e.message); setState(m.name, "err", "error"); return [null, "error: " + e.message];
   }
 }
@@ -252,7 +253,8 @@ const inflight = {}; // tasks currently running per model, used to spread the po
 async function runTask(task) {
   const reasons = [];
   // Primary group first (Gemma), least-loaded first within a group, so parallel tasks spread across the pool.
-  const cands = WORKERS.filter((x) => x.tiers.includes(task.tier))
+  const off = store.get("hub.off", {});
+  const cands = WORKERS.filter((x) => x.tiers.includes(task.tier) && !off[x.name])
     .sort((a, b) => a.group.localeCompare(b.group) || (inflight[a.name] || 0) - (inflight[b.name] || 0) || WORKERS.indexOf(a) - WORKERS.indexOf(b));
   for (const m of cands) {
     if (m.maxIn && Math.floor(task.prompt.length / 4) > m.maxIn) { reasons.push(m.name + ": too_large"); continue; }
@@ -319,7 +321,9 @@ function renderMap(list) {
     const sel = el("select"); sel.append(new Option("— none —", ""));
     for (const x of list) sel.append(new Option(x.displayName + " (" + x.name.replace("models/", "") + ")", x.name));
     sel.value = map[m.name] || ""; sel.onchange = () => { const mm = store.get("hub.map", {}); mm[m.name] = sel.value; store.set("hub.map", mm); setState(m.name, "idle"); };
-    box.append(el("div", m.name), sel);
+    const lab = el("label"); const cb = document.createElement("input"); cb.type = "checkbox"; cb.style.width = "auto"; cb.checked = !store.get("hub.off", {})[m.name];
+    cb.onchange = () => { const o = store.get("hub.off", {}); if (cb.checked) delete o[m.name]; else o[m.name] = true; store.set("hub.off", o); setState(m.name, "idle"); };
+    lab.append(cb, document.createTextNode(" use " + m.name)); box.append(lab, sel);
   }
 }
 function autoMap(list) {
