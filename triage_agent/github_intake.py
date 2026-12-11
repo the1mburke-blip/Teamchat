@@ -444,6 +444,8 @@ def attach_route(record: dict[str, Any], route: dict[str, Any] | None) -> dict[s
     record["inference"] = route.get("inference")
     record["inference_error"] = route.get("inference_error")
     record["route"] = route_fields(route)
+    if route.get("rebalanced_from"):
+        record["rebalanced_from"] = route["rebalanced_from"]
     return record
 
 
@@ -844,6 +846,7 @@ def main() -> None:
         except Exception as error:
             records.append(error_record(number, error))
 
+    backlog_routes: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for issue in backlog:
         number = int(issue["number"])
         if backlog_actions >= backlog_batch:
@@ -851,7 +854,6 @@ def main() -> None:
                             "status": "DEFERRED", "assigned_to": None,
                             "blocker": "backlog batch full"})
             continue
-        route = None
         try:
             status, actor = state_for_task(issue)
             if status in LIVE_STATES:
@@ -860,7 +862,15 @@ def main() -> None:
                                 "actions": ["skipped re-pick of live delegation"]})
                 continue
             backlog_actions += 1
-            route = gemini_route.decide(issue, agents)
+            backlog_routes.append((issue, gemini_route.decide(issue, agents)))
+        except Exception as error:
+            records.append(error_record(number, error))
+
+    # Backstop: a batch that Gemini sent 100% to one chair is re-split first.
+    gemini_route.rebalance_batch(backlog_routes, agents)
+    for issue, route in backlog_routes:
+        number = int(issue["number"])
+        try:
             record = route_existing_wrapper(issue, route)
             records.append(record)
             if record["status"] == "ROUTED":
@@ -883,16 +893,24 @@ def main() -> None:
             records.append(error_record(number, error))
 
     created_attempts = 0
+    handoff_routes: list[tuple[dict[str, Any], dict[str, Any], str | None, dict[str, Any] | None]] = []
     for issue, recipe, attempt in needs_handoff:
         number = int(issue["number"])
         if created_attempts >= candidate_batch:
             records.append({"source_issue": number, "status": "DEFERRED", "assigned_to": None,
                             "blocker": "candidate batch full"})
             continue
-        route = None
         try:
             created_attempts += 1
-            route = gemini_route.decide(issue, agents)
+            handoff_routes.append((issue, gemini_route.decide(issue, agents), recipe, attempt))
+        except Exception as error:
+            records.append(error_record(number, error))
+
+    # Backstop: a batch that Gemini sent 100% to one chair is re-split first.
+    gemini_route.rebalance_batch([(issue, route) for issue, route, _r, _a in handoff_routes], agents)
+    for issue, route, recipe, attempt in handoff_routes:
+        number = int(issue["number"])
+        try:
             task_record = create_handoff(issue, route, recipe, attempt)
             if attempt:
                 task_record["attempt"] = attempt
@@ -949,6 +967,7 @@ def main() -> None:
         "inference_gemini": inference_counts["gemini"],
         "inference_skipped": inference_counts["skipped"],
         "inference_failed": inference_counts["failed"],
+        "routes_rebalanced": sum(bool(record.get("rebalanced_from")) for record in records),
         "resolution_claimed": cleared > 0,
         "source_issues_closed": cleared,
         "errors": sum(record.get("status") == "ERROR" for record in records),
@@ -975,6 +994,7 @@ def main() -> None:
             out.write(f"- Deferred to the next run: **{report['deferred_to_next_run']}**\n")
             out.write(f"- Gemini routes: **{inference_counts['gemini']}** "
                       f"(skipped {inference_counts['skipped']}, failed {inference_counts['failed']})\n")
+            out.write(f"- Routes re-split by the one-chair backstop: **{report['routes_rebalanced']}**\n")
             out.write(f"- Issues cleared by recorded fix (self-checked): **{cleared}**\n")
             out.write(f"- Recorded-fix failures: **{report['recipe_failures']}**\n")
             out.write(f"- Issues that errored: **{report['errors']}**\n\n")

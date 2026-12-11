@@ -244,6 +244,77 @@ def _note_reason(route: dict[str, Any], note: str | None) -> None:
         route["reason"] = scrub(str(route.get("reason") or ""), max(0, 400 - len(suffix))).rstrip() + suffix
 
 
+_EXPLICIT_TO = re.compile(r"\[TO\]\s*\[\s*(CLAUDE|GROK)\s*\]", re.IGNORECASE)
+_ROUTE_MARKER_TO = re.compile(r"<!--\s*triage-agent-route:v1\b[^>]*?\bto=(CLAUDE|GROK)\b", re.IGNORECASE)
+
+
+def pinned_chairs(issue: dict[str, Any]) -> set[str]:
+    """Chairs the issue itself names with ``[TO] [CHAIR]`` or a triage route marker.
+
+    Quoted or code-formatted mentions do not count, same as the independence rule.
+    """
+    text = f"{issue.get('title') or ''}\n{issue.get('body') or ''}"
+    text = _QUOTED.sub(" ", text)
+    found = {name.upper() for name in _EXPLICIT_TO.findall(text)}
+    found |= {name.upper() for name in _ROUTE_MARKER_TO.findall(text)}
+    return found
+
+
+def rebalance_batch(
+    batch: list[tuple[dict[str, Any], dict[str, Any]]],
+    agents: tuple[str, ...] | None = None,
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Backstop: if every route in one batch lands on one chair, re-split it.
+
+    ``batch`` is ``[(issue, route), ...]`` after ``decide``. Nothing changes
+    unless the batch has at least two issues, both chairs are allowed, and all
+    routes name the same chair. Then each movable issue goes to
+    ``agents[number % len(agents)]`` (issue-number parity, the same rotation the
+    deterministic fallback uses). Left alone: an issue that names its own chair
+    with ``[TO] [CHAIR]`` or a route marker, and any issue the independence rule
+    bars from the target chair. If parity leaves the batch on one chair (all
+    movable numbers share a parity), movable issues alternate in number order so
+    the other chair still gets a share. Routes are changed in place and returned.
+    """
+    chairs = tuple(agents or allowed_agents())
+    if len(chairs) < 2 or len(batch) < 2:
+        return batch
+    if len({route.get("to") for _issue, route in batch}) != 1:
+        return batch
+    original = str(batch[0][1].get("to"))
+    movable = [
+        (issue, route) for issue, route in batch
+        if not pinned_chairs(issue)
+    ]
+    movable.sort(key=lambda pair: int(pair[0]["number"]))
+
+    def eligible(issue: dict[str, Any]) -> tuple[str, ...]:
+        return independent_agents(issue, chairs)
+
+    targets: dict[int, str] = {}
+    for issue, _route in movable:
+        want = chairs[int(issue["number"]) % len(chairs)]
+        targets[int(issue["number"])] = want if want in eligible(issue) else original
+    how = "issue-number parity"
+    pinned_final = {original} if len(movable) < len(batch) else set()
+    if len(set(targets.values()) | pinned_final) < 2:
+        # Parity left the batch on one chair (movable numbers share a parity).
+        # Alternate in number order, giving the other chair the first issue.
+        cycle = [chair for chair in chairs if chair != original] + [original]
+        for position, (issue, _route) in enumerate(movable):
+            want = cycle[position % len(cycle)]
+            targets[int(issue["number"])] = want if want in eligible(issue) else original
+        how = "alternating issue order (numbers share one parity)"
+    for issue, route in movable:
+        want = targets[int(issue["number"])]
+        if want == original:
+            continue
+        route["rebalanced_from"] = original
+        route["to"] = want
+        _note_reason(route, f"rebalanced: batch routed 100% to {original}; re-split by {how}")
+    return batch
+
+
 def decide(issue: dict[str, Any], agents: tuple[str, ...] | None = None) -> dict[str, Any]:
     """Always return a usable route. Failures are recorded, never dropped."""
     offered = agents or allowed_agents()
