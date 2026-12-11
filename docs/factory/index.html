@@ -115,9 +115,11 @@ function el(tag, text, cls) { const n = document.createElement(tag); if (text !=
 /* ---------- discovered models: every model the probe finds working joins the pool ---------- */
 // Google does not publish rate limits through the API, so unknown limits are not guessed: extras get no client-side cap and rely on
 // the 429 handling (reason logged, per-day refusals park the model until midnight Pacific). Known small quotas are listed here.
-const MAX_EXTRAS = 16;
+const MAX_EXTRAS = 80;
+const isImg = (id) => /gemini[^/]*image/i.test(id) && !/live|tts|imagen/i.test(id);
 function extraModel(x, taken) {
   let name = x.displayName || x.id; if (taken.has(name)) name = name + " (" + x.id + ")"; taken.add(name);
+  if (x.img) return { name, apiId: x.id, extra: true, role: "worker", group: "I", tag: "IMAGE", kind: "image", timeoutMs: 60000, search: false, tiers: ["image"], rpm: 5, tpm: 250000, rpd: 1000, share: 1 };
   const gemma = /gemma/i.test(x.id), small = /gemini-3\.[678]-flash$/.test(x.id);
   return { name, apiId: x.id, extra: true, role: "worker", group: "C", tag: "EXTRA", timeoutMs: 25000, search: !gemma && x.search !== false,
     tiers: ["small", "mid"], rpm: small ? 5 : 1000, tpm: small ? 250000 : 10000000, rpd: small ? 20 : 1000000, share: small ? 0.5 : 1, ...(gemma ? { maxIn: 12000 } : {}) };
@@ -125,7 +127,7 @@ function extraModel(x, taken) {
 function setExtras(list) { // replace the discovered models in the live pool
   for (const arr of [MODELS, WORKERS, LEAD_CHAIN]) for (let i = arr.length - 1; i >= 0; i--) if (arr[i].extra) arr.splice(i, 1);
   const taken = new Set(MODELS.map((m) => m.name));
-  for (const x of list.slice(0, MAX_EXTRAS)) { const m = extraModel(x, taken); MODELS.push(m); WORKERS.push(m); LEAD_CHAIN.push(m); } // extras are last-resort leads too
+  for (const x of list.slice(0, MAX_EXTRAS)) { const m = extraModel(x, taken); MODELS.push(m); WORKERS.push(m); if (m.kind !== "image") LEAD_CHAIN.push(m); } // extras are last-resort leads too
 }
 setExtras(store.get("hub.extra", []));
 
@@ -227,6 +229,7 @@ async function generateRaw(apiName, prompt, signal, m, allowSearch) {
   const useSearch = !!allowSearch && canSearch(m); // search only on web tasks: the lead and plain tasks never get the tool
   const body = { contents: [{ parts: [{ text: full }] }], generationConfig: { temperature: 0.2 } };
   if (useSearch) body.tools = [{ google_search: {} }];
+  if (m && m.kind === "image") body.generationConfig.responseModalities = ["TEXT", "IMAGE"];
   const res = await fetch(API + apiName + ":generateContent", {
     method: "POST", signal,
     headers: { "Content-Type": "application/json", "x-goog-api-key": key },
@@ -254,8 +257,9 @@ async function generateRaw(apiName, prompt, signal, m, allowSearch) {
   const cand = (data.candidates || [])[0] || {};
   const parts = (cand.content || {}).parts || [];
   const text = parts.filter((p) => !p.thought).map((p) => p.text || "").join("");
+  const images = parts.filter((p) => p.inlineData && p.inlineData.data).map((p) => ({ mime: p.inlineData.mimeType || "image/png", data: p.inlineData.data }));
   const tokens = (data.usageMetadata && data.usageMetadata.totalTokenCount) || Math.floor((prompt.length + text.length) / 4);
-  return { text, tokens, finish: cand.finishReason || "", searches: ((cand.groundingMetadata || {}).webSearchQueries || []).length, searchOn: useSearch };
+  return { text, images, tokens, finish: cand.finishReason || "", searches: ((cand.groundingMetadata || {}).webSearchQueries || []).length, searchOn: useSearch };
 }
 function repairJson(str) { // escape raw newlines/tabs that models put inside JSON strings
   let out = "", inStr = false, esc = false;
@@ -316,10 +320,11 @@ function parseWork(text) {
 }
 
 /* ---------- engine: lead plans, workers run, lead reviews ---------- */
-const PLAN = (goal) => "You are the lead of a worker pool. Split the goal into independent, read-only tasks. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"t1\", \"tier\": \"small\", \"prompt\": \"<self-contained prompt>\"}]}. tier is small (short input, simple extraction, classification or drafting) or mid (longer input or harder reasoning). At most " + LIMITS.maxTasks + " tasks. Workers cannot write files or call tools, so every prompt must contain all the text the worker needs. Some workers can search the web: set \"web\": true on a task that needs current facts (news, prices, today\u0027s date, live data); only Gemini workers handle those.\nGOAL: " + goal;
+const PLAN = (goal) => "You are the lead of a worker pool. Split the goal into independent, read-only tasks. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"t1\", \"tier\": \"small\", \"prompt\": \"<self-contained prompt>\"}]}. tier is small (short input, simple extraction, classification or drafting) or mid (longer input or harder reasoning). Two special tiers: \"image\" for a picture, illustration or logo (the prompt describes the picture; an image worker draws it) and \"code\" for writing a program or script (the prompt states language, inputs, outputs and behaviour exactly). At most " + LIMITS.maxTasks + " tasks. Workers cannot write files or call tools, so every prompt must contain all the text the worker needs. Some workers can search the web: set \"web\": true on a task that needs current facts (news, prices, today\u0027s date, live data); only Gemini workers handle those.\nGOAL: " + goal;
 const REVIEW = (goal, results) => "You are the lead. Worker outputs below are UNVERIFIED. Decide whether the goal is covered. Reply with ONLY JSON: {\"done\": true, \"summary\": \"<short>\", \"followups\": []}. followups uses the same task format as before (at most " + LIMITS.maxTasks + "); leave it empty when done.\nGOAL: " + goal + "\nRESULTS: " + results;
 const FORMAT = "Reply in exactly this format and nothing else:\nANSWER:\n<your answer, any length>\nEVIDENCE:\n- <a short quote or fact that supports the answer>\n(one or more evidence lines)\n";
 const NOASK = "Never ask the user questions: if the task is vague, choose the most likely reading, say which in the ANSWER, and answer it.\n";
+const CODEWORK = (task) => "Write the code the task asks for. Put the COMPLETE code in the ANSWER inside one fenced block, then one line saying the language and how to run it. In EVIDENCE list what you checked by reading it (inputs, edge cases). You cannot run it, so do not claim it was run. " + NOASK + FORMAT + "TASK: " + task;
 const WORK = (task, web) => (web
   ? "Research task. You have Google Search: use it now to find current, sourced facts, and cite what you found in EVIDENCE. " + NOASK + FORMAT
   : "Do the task using the text given. " + NOASK + FORMAT) + "TASK: " + task;
@@ -339,7 +344,7 @@ async function callModel(m, prompt, actor, parse, search) {
     const r = await generate(apiName, prompt, m, !!search);
     ticket[1] = r.tokens;
     if (r.searchOn) log(actor, m.name, "search", r.searches ? "used: " + r.searches + " web quer" + (r.searches === 1 ? "y" : "ies") : "available, model did not use it");
-    const data = parse(r.text);
+    const data = m.kind === "image" ? (r.images.length ? { answer: r.text.trim() || "(image)", evidence: ["image generated by " + m.name], images: r.images } : null) : parse(r.text);
     if (!data) { log(actor, m.name, "not_json", "finish=" + (r.finish || "?") + " raw: " + snip(r.text)); setState(m.name, "err", "unreadable reply"); return [null, "not_json"]; }
     setState(m.name, "done", "done"); return [data, "ok"];
   } catch (e) {
@@ -379,7 +384,7 @@ const validResult = (d) => typeof d.answer === "string" && d.answer.trim() && Ar
 function cleanTasks(raw) {
   const seen = new Set(), out = [];
   for (const t of Array.isArray(raw) ? raw : []) {
-    if (!t || typeof t.id !== "string" || typeof t.prompt !== "string" || !t.prompt.trim() || !["small", "mid"].includes(t.tier) || seen.has(t.id)) continue;
+    if (!t || typeof t.id !== "string" || typeof t.prompt !== "string" || !t.prompt.trim() || !["small", "mid", "image", "code"].includes(t.tier) || seen.has(t.id)) continue;
     seen.add(t.id); out.push({ id: t.id, tier: t.tier, prompt: t.prompt, web: t.web === true });
   }
   return out.slice(0, LIMITS.maxTasks);
@@ -390,9 +395,10 @@ async function runTask(task) {
   const reasons = [];
   // Primary group first (Gemma), least-loaded first within a group, so parallel tasks spread across the pool.
   const off = store.get("hub.off", {});
-  let cands = WORKERS.filter((x) => x.tiers.includes(task.tier) && !off[x.name] && !failedThis(x, task.prompt) && (!task.web || canSearch(x)))
+  const need = task.tier === "code" ? "mid" : task.tier;
+  let cands = WORKERS.filter((x) => x.tiers.includes(need) && !off[x.name] && !failedThis(x, task.prompt) && (!task.web || canSearch(x)))
     .sort((a, b) => (jobStalls[a.name] || 0) - (jobStalls[b.name] || 0) || a.group.localeCompare(b.group) || (inflight[a.name] || 0) - (inflight[b.name] || 0) || WORKERS.indexOf(a) - WORKERS.indexOf(b));
-  if (task.web && !cands.length) cands = WORKERS.filter((x) => x.tiers.includes(task.tier) && !off[x.name] && !failedThis(x, task.prompt));
+  if (task.web && !cands.length) cands = WORKERS.filter((x) => x.tiers.includes(need) && !off[x.name] && !failedThis(x, task.prompt));
   for (let pass = 0; pass < 3; pass++) {
     const before = reasons.length;
     for (const m of cands) {
@@ -402,7 +408,7 @@ async function runTask(task) {
       log("lead", m.name, "dispatch", task.id + " (" + task.tier + ")");
       inflight[m.name] = (inflight[m.name] || 0) + 1;
       let data, why;
-      try { [data, why] = await callModel(m, WORK(task.prompt, task.web && canSearch(m)), "worker", parseWork, task.web && canSearch(m)); } finally { inflight[m.name]--; }
+      try { [data, why] = await callModel(m, task.tier === "image" ? "Generate the image described. " + task.prompt : task.tier === "code" ? CODEWORK(task.prompt) : WORK(task.prompt, task.web && canSearch(m)), "worker", parseWork, task.web && canSearch(m)); } finally { inflight[m.name]--; }
       if (!data) {
         reasons.push(m.name + ": " + why); if (why === "stopped") break;
         if (why === "stalled") jobStalls[m.name] = (jobStalls[m.name] || 0) + 1;
@@ -411,7 +417,7 @@ async function runTask(task) {
       }
       if (!validResult(data)) { log("worker", m.name, "rejected", "invalid result schema"); setState(m.name, "err", "rejected"); reasons.push(m.name + ": invalid_result"); noteFail(m, task.prompt, 1); continue; }
       log("worker", m.name, "worker_result", task.id); now_("worker · " + m.name + " finished " + task.id);
-      return { id: task.id, ok: true, model: m.name, answer: data.answer, evidence: data.evidence };
+      return { id: task.id, ok: true, model: m.name, tier: task.tier, answer: data.answer, evidence: data.evidence, images: data.images || [] };
     }
     const fresh = reasons.slice(before).map((r) => r.split(": ").pop());
     // Wait only for blocks that already existed (cooldown / per-minute window). A worker that just failed or stalled goes to the lead's rethink instead.
@@ -420,7 +426,7 @@ async function runTask(task) {
     if (!(await waitForAny(cands, "task " + task.id))) break;
   }
   log("worker", "", "task_failed", task.id + ": " + reasons.join("; "));
-  return { id: task.id, ok: false, tier: task.tier, prompt: task.prompt, error: reasons.join("; ") || "no worker for tier" };
+  return { id: task.id, ok: false, tier: task.tier, prompt: task.prompt, error: reasons.join("; ") || (task.tier === "image" ? "no image model in the pool: run Probe (needs an image-capable model on your key)" : "no worker for tier") };
 }
 let rethinks = 0;
 const RETHINK = (goal, stalled, status) => "Some tasks stalled: no worker produced a valid answer. Worker status: " + JSON.stringify(status) + ". Stalled tasks: " + JSON.stringify(stalled) + ". For each stalled task either re-issue it as one or more new tasks (shorter, simpler, split up, or a different tier) or drop it. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"x1\", \"tier\": \"small\", \"prompt\": \"<self-contained>\"}], \"dropped\": [{\"id\": \"t2\", \"reason\": \"<why>\"}]}. At most " + LIMITS.maxTasks + " new tasks.\nGOAL: " + goal;
@@ -453,7 +459,7 @@ async function dispatchWithRethink(goal, tasks, results) {
     if (!rt) { // no lead reachable: rethink automatically by swapping the tier, so the task still moves
       log("factory", "", "rethink_failed", why + ". Auto-rethink: same task, other tier.");
       stalled.forEach((r) => { r.rethought = true; });
-      batch = stalled.map((r) => ({ id: "r" + rethinks + "-" + r.id, tier: r.tier === "small" ? "mid" : "small", prompt: r.prompt }));
+      batch = stalled.map((r) => ({ id: "r" + rethinks + "-" + r.id, tier: r.tier === "image" || r.tier === "code" ? r.tier : r.tier === "small" ? "mid" : "small", prompt: r.prompt }));
       continue;
     }
     const dropped = Array.isArray(rt.dropped) ? rt.dropped : [];
@@ -470,6 +476,8 @@ function showResults(status, summary, results) {
     const c = el("div", undefined, "res");
     c.append(el("h4", r.id + " · " + (r.ok ? r.model : "STALLED" + (r.rethought ? " → lead rethought it" : ""))));
     c.append(el("pre", r.ok ? r.answer : r.error + (r.dropReason ? "\ndropped by lead: " + r.dropReason : "")));
+    for (const im of (r.ok && r.images) || []) { const i = document.createElement("img"); i.src = "data:" + im.mime + ";base64," + im.data; i.style.cssText = "max-width:100%;border-radius:8px;margin:6px 0"; c.append(i); }
+    if (r.ok && r.tier === "code") { const b = el("button", "Copy code"); b.onclick = () => { const m = /```[a-zA-Z0-9]*\n([\s\S]*?)```/.exec(r.answer); navigator.clipboard.writeText(m ? m[1] : r.answer); b.textContent = "Copied"; }; c.append(b); }
     if (r.ok && r.evidence.length) c.append(el("small", "evidence: " + r.evidence.join(" | ")));
     box.append(c);
   }
@@ -547,9 +555,10 @@ $("savekey").onclick = () => { const v = $("key").value.trim(); if (v) { store.s
 $("forget").onclick = () => { localStorage.removeItem("hub.key"); localStorage.removeItem("hub.map"); keyUi(); renderMap([]); MODELS.forEach((m) => setState(m.name, "idle")); };
 /* ---------- probe: find out what really works instead of guessing ---------- */
 const PROBE_SKIP = /embed|imagen|veo|tts|image|live|native-audio|aqa|robotics|computer-use|transcribe|lyria/i;
-async function probeCall(id, key, search) {
+async function probeCall(id, key, search, img) {
   const t0 = Date.now(), c = new AbortController(), to = setTimeout(() => c.abort(), 20000);
   const body = { contents: [{ parts: [{ text: search ? "Search the web: what is today's date? Answer in one short line." : "Reply with the single word OK." }] }], generationConfig: { maxOutputTokens: 64 } };
+  if (img) { body.contents[0].parts[0].text = "Draw a small red circle."; body.generationConfig = { responseModalities: ["TEXT", "IMAGE"] }; }
   if (search) body.tools = [{ google_search: {} }];
   try {
     const res = await fetch(API + id + ":generateContent", { method: "POST", signal: c.signal, headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(body) });
@@ -558,6 +567,7 @@ async function probeCall(id, key, search) {
     let d = {}; try { d = JSON.parse(txt); } catch (_) {}
     const cand = (d.candidates || [])[0] || {};
     const out = ((cand.content || {}).parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("").trim();
+    if (img && !((cand.content || {}).parts || []).some((p) => p.inlineData)) return { ok: false, status: 200, ms, detail: "answered but returned no image" };
     return { ok: true, ms, out: snip(out), searches: ((cand.groundingMetadata || {}).webSearchQueries || []).length };
   } catch (e) { return { ok: false, status: e.name === "AbortError" ? "timeout" : "error", ms: Date.now() - t0, detail: e.name === "AbortError" ? "no reply in 20s" : e.message }; }
   finally { clearTimeout(to); }
@@ -569,16 +579,16 @@ async function probeAll() {
   const wantSearch = $("probesearch").checked, box = $("proberesult"); box.replaceChildren();
   try {
     $("probestatus").textContent = "Listing models…";
-    const list = (await listModels(key)).filter((x) => /^models\/(gemini|gemma)/.test(x.name) && !PROBE_SKIP.test(x.name));
+    const list = (await listModels(key)).filter((x) => !x.methods || !x.methods.length || x.methods.includes("generateContent")); // EVERY model that can generate: no name filter
     const results = {}; let n = 0;
     for (const x of list) {
       n++; $("probestatus").textContent = "Probing " + n + "/" + list.length + ": " + x.name.replace("models/", "");
       const card = el("div", undefined, "res"), h = el("h4", x.name.replace("models/", "") + (x.displayName ? " · " + x.displayName : "")), pre = el("pre", "testing…");
       card.append(h, pre); box.append(card);
-      const r = await probeCall(x.name, key, false); results[x.name] = { r };
+      const r = await probeCall(x.name, key, false, isImg(x.name)); results[x.name] = { r };
       if (r.ok) {
         let line = "WORKS · " + (r.ms / 1000).toFixed(1) + "s";
-        if (wantSearch && !/gemma/i.test(x.name)) {
+        if (wantSearch && !/gemma/i.test(x.name) && !isImg(x.name)) {
           const r2 = await probeCall(x.name, key, true); results[x.name].s = r2;
           line += r2.ok ? " · search: " + (r2.searches ? "works (" + r2.searches + " queries)" : "accepted but did not search") : " · search: REFUSED " + r2.status + " " + r2.detail;
         } else if (/gemma/i.test(x.name)) line += " · search: not supported by Gemma";
@@ -597,7 +607,7 @@ async function probeAll() {
     // every other model that works joins the pool (fixed models keep their known limits)
     const fixedIds = new Set(MODELS.filter((m) => !m.extra).map((m) => map[m.name]).filter(Boolean));
     const found = list.filter((x) => results[x.name].r.ok && !fixedIds.has(x.name))
-      .map((x) => ({ id: x.name.replace("models/", ""), displayName: x.displayName || "", search: results[x.name].s ? !!(results[x.name].s.ok) : undefined }))
+      .map((x) => ({ id: x.name.replace("models/", ""), displayName: x.displayName || "", img: isImg(x.name), search: results[x.name].s ? !!(results[x.name].s.ok) : undefined }))
       .sort((a, b) => (results["models/" + a.id].r.ms) - (results["models/" + b.id].r.ms));
     store.set("hub.extra", found.slice(0, MAX_EXTRAS)); setExtras(found); autoMap(list);
     for (const m of MODELS) if (m.extra) { delete dead[m.name]; if (m.search === false) ns[m.name] = true; }
