@@ -32,6 +32,8 @@ const done = JSON.stringify({ done: true, summary: 'ok', followups: [] });
   const work = global.reqs.filter(r => !r.body.includes('Split the goal') && !r.body.includes('UNVERIFIED'));
   check(work.length >= 1 && work.every(r => !r.id.startsWith('gemma')) && work.every(r => r.tools && r.tools[0].google_search), 'G: web task went to a Gemini worker with google_search tool ' + JSON.stringify(work.map(r => r.id)));
   check(work.every(r => /^Current date and time/.test(r.body)), 'G: clock header sent');
+  check(work.every(r => r.body.includes('Research task') && !r.body.includes('using the text given') && r.body.includes('Never ask the user')), 'G: web worker gets research prompt, no using-the-text, no-ask rule');
+  check(s.log.includes('available, model did not use it'), 'G: log says search was available but not used');
   await s.ctx.close();
   global.reqs = [];
   s = await scenario(b, file, (id, kind, body, n, raw) => kind === 'plan' ? { text: webplan } : kind === 'review' ? { text: done } : raw.tools ? { status: 400, msg: 'google_search tool is not supported for this model' } : { text: FMT('no search', 'e') });
