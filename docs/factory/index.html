@@ -85,7 +85,7 @@
 <script>
 "use strict";
 const API = "https://generativelanguage.googleapis.com/v1beta/";
-const LIMITS = { maxRounds: 2, maxTasks: 6, maxWorkerCalls: 16, maxRethinks: 2, wallClockMs: 300000, maxWaitMs: new URLSearchParams(location.search).has("maxwait") ? Number(new URLSearchParams(location.search).get("maxwait")) : 45000, maxWaits: 6, outputReserve: 1000,
+const LIMITS = { maxRounds: 2, maxTasks: 6, maxWorkerCalls: 16, maxRethinks: 2, wallClockMs: 300000, maxWaitMs: new URLSearchParams(location.search).has("maxwait") ? Number(new URLSearchParams(location.search).get("maxwait")) : 65000, maxWaits: 6, outputReserve: 1000,
   callTimeoutOverride: Number(new URLSearchParams(location.search).get("timeout")) || 0 };
 // A model that has not answered by its timeout is a stall: lead 30 s, workers 20 s (set per model in MODELS; ?timeout=ms overrides for tests).
 const timeoutFor = (m) => LIMITS.callTimeoutOverride || (m && m.timeoutMs) || 30000;
@@ -186,7 +186,7 @@ function log(actor, model, event, detail) {
 
 /* ---------- Gemini client ---------- */
 let ctl = null, stopped = false;
-class RateLimited extends Error { constructor(s) { super("rate limited"); this.retryAfter = s; } }
+class RateLimited extends Error { constructor(s, detail) { super("rate limited"); this.retryAfter = s; this.detail = detail || ""; } }
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const deadSet = () => { const d = store.get("hub.dead", {}), t = Date.now(); for (const k of Object.keys(d)) if (t - d[k] > 86400000) delete d[k]; return d; };
 const markDead = (n) => { const d = deadSet(); d[n] = Date.now(); store.set("hub.dead", d); };
@@ -214,7 +214,14 @@ async function generateRaw(apiName, prompt, signal, m, allowSearch) {
     }
     let wait = Number(res.headers.get("Retry-After")) || 0;
     if (!wait) { const mm = /"retryDelay":\s*"(\d+(?:\.\d+)?)s"/.exec(txt); wait = mm ? Number(mm[1]) : 60; }
-    throw new RateLimited(wait);
+    // Say WHY Google refused: which quota (per minute / per day / per project) and its own message. Without this a 429 is unexplainable.
+    let detail = "";
+    try {
+      const e = JSON.parse(txt).error || {}, v = [];
+      for (const d of e.details || []) for (const x of d.violations || []) v.push(x.quotaId || x.quotaMetric || "");
+      detail = (v.filter(Boolean).join(",") + " " + String(e.message || "")).replace(/\s+/g, " ").trim().slice(0, 220);
+    } catch (_) { detail = snip(txt); }
+    throw new RateLimited(wait, detail);
   }
   if (useSearch && (res.status === 400 || res.status === 403)) {
     const t = await res.clone().text().catch(() => "");
@@ -296,7 +303,7 @@ async function callModel(m, prompt, actor, parse, search) {
     if (!data) { log(actor, m.name, "not_json", "finish=" + (r.finish || "?") + " raw: " + snip(r.text)); setState(m.name, "err", "unreadable reply"); return [null, "not_json"]; }
     setState(m.name, "done", "done"); return [data, "ok"];
   } catch (e) {
-    if (e instanceof RateLimited) { cool[m.name] = Date.now() + Math.max(1, e.retryAfter) * 1000; log(actor, m.name, "rate_limited", "cooldown " + e.retryAfter + "s"); setState(m.name, "limited", "rate limited · cooldown " + e.retryAfter + "s"); return [null, "rate_limited"]; }
+    if (e instanceof RateLimited) { cool[m.name] = Date.now() + Math.max(1, e.retryAfter) * 1000; log(actor, m.name, "rate_limited", (e.detail ? e.detail + " · " : "") + "cooldown " + e.retryAfter + "s"); setState(m.name, "limited", "rate limited · cooldown " + e.retryAfter + "s"); return [null, "rate_limited"]; }
     if (e instanceof Stalled) { cool[m.name] = Date.now() + 20000; log(actor, m.name, "stalled", e.message + ", cooldown 20s"); setState(m.name, "limited", "stalled · " + e.message); return [null, "stalled"]; }
     if (e.name === "AbortError") { setState(m.name, "idle"); return [null, "stopped"]; }
     if (e instanceof HttpError && [500, 502, 503, 504].includes(e.status)) { cool[m.name] = Date.now() + 30000; log(actor, m.name, "overloaded", "HTTP " + e.status + ", cooldown 30s"); setState(m.name, "limited", "overloaded · cooldown 30s"); return [null, "overloaded"]; }
