@@ -127,7 +127,9 @@ function extraModel(x, taken) {
 function setExtras(list) { // replace the discovered models in the live pool
   for (const arr of [MODELS, WORKERS, LEAD_CHAIN]) for (let i = arr.length - 1; i >= 0; i--) if (arr[i].extra) arr.splice(i, 1);
   const taken = new Set(MODELS.map((m) => m.name));
-  for (const x of list.slice(0, MAX_EXTRAS)) { const m = extraModel(x, taken); MODELS.push(m); WORKERS.push(m); if (m.kind !== "image") LEAD_CHAIN.push(m); } // extras are last-resort leads too
+  const ordered = [...list.filter((x) => x.img), ...list.filter((x) => !x.img)]; // image models are slow to probe: never let the speed-sorted cap slice them out
+  let extraLeads = 0;
+  for (const x of ordered.slice(0, MAX_EXTRAS)) { const m = extraModel(x, taken); MODELS.push(m); WORKERS.push(m); if (m.kind !== "image" && extraLeads++ < 3) LEAD_CHAIN.push(m); } // a few extras are last-resort leads; all 80 trying to lead burns quota and floods skipped logs
 }
 setExtras(store.get("hub.extra", []));
 
@@ -163,6 +165,14 @@ function readyIn(m) { // ms until this model could take a call; Infinity if it n
   const w = used(m);
   if (w.length >= lim(m, "rpm") && w.length) t = Math.max(t, 60000 - (now - w[0][0]));
   return t;
+}
+function ineligReason(m) { // never-eligible right now: trying these only logs skipped and burns the worker call budget
+  const map = JSON.parse(localStorage.getItem("hub.map") || "{}");
+  if (!map[m.name]) return "not_mapped";
+  if (store.get("hub.off", {})[m.name]) return "disabled";
+  if (deadSet()[m.name]) return "unavailable";
+  if (daily(m.name) >= lim(m, "rpd")) return "rpd";
+  return "";
 }
 let waitsLeft = 0, jobStartedAt = 0;
 // What failed in this job, so a rethink never sends the same prompt back to a worker that already failed it.
@@ -303,7 +313,7 @@ async function generate(apiName, prompt, m, allowSearch) { // a worker that neve
 }
 function extractJson(text) {
   const t = String(text || "").trim().replace(/^```[a-zA-Z]*\n?/, "").replace(/\n?```\s*$/, "");
-  const obj = (x) => { try { const v = JSON.parse(x); return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch { return null; } };
+  const obj = (x) => { try { const v = JSON.parse(x); return v && typeof v === "object" ? v : null; } catch { return null; } }; // bare task arrays are valid plans too
   const tryParse = (x) => obj(x) || obj(repairJson(x));
   const direct = tryParse(t); if (direct) return direct;
   const a = t.indexOf("{"), b = t.lastIndexOf("}");
@@ -320,7 +330,7 @@ function parseWork(text) {
 }
 
 /* ---------- engine: lead plans, workers run, lead reviews ---------- */
-const PLAN = (goal) => "You are the lead of a worker pool. Split the goal into independent, read-only tasks. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"t1\", \"tier\": \"small\", \"prompt\": \"<self-contained prompt>\"}]}. tier is small (short input, simple extraction, classification or drafting) or mid (longer input or harder reasoning). Two special tiers: \"image\" for a picture, illustration or logo (the prompt describes the picture; an image worker draws it) and \"code\" for writing a program or script (the prompt states language, inputs, outputs and behaviour exactly). At most " + LIMITS.maxTasks + " tasks. Workers cannot write files or call tools, so every prompt must contain all the text the worker needs. Some workers can search the web: set \"web\": true on a task that needs current facts (news, prices, today\u0027s date, live data); only Gemini workers handle those.\nGOAL: " + goal;
+const PLAN = (goal) => "You are the lead of a worker pool. Split the goal into independent tasks. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"t1\", \"tier\": \"small\", \"prompt\": \"<self-contained prompt>\"}]}. tier is small (short input, simple extraction, classification or drafting) or mid (longer input or harder reasoning). If the goal asks for a picture, illustration or logo you MUST include an \"image\" task; if it asks for a program or script you MUST include a \"code\" task. Do not refuse or substitute a text description for either. Two special tiers: \"image\" for a picture, illustration or logo (the prompt describes the picture; an image worker draws it) and \"code\" for writing a program or script (the prompt states language, inputs, outputs and behaviour exactly). At most " + LIMITS.maxTasks + " tasks. Workers cannot write files or call tools, so every prompt must contain all the text the worker needs. Some workers can search the web: set \"web\": true on a task that needs current facts (news, prices, today\u0027s date, live data); only Gemini workers handle those.\nGOAL: " + goal;
 const REVIEW = (goal, results) => "You are the lead. Worker outputs below are UNVERIFIED. Decide whether the goal is covered. Reply with ONLY JSON: {\"done\": true, \"summary\": \"<short>\", \"followups\": []}. followups uses the same task format as before (at most " + LIMITS.maxTasks + "); leave it empty when done.\nGOAL: " + goal + "\nRESULTS: " + results;
 const FORMAT = "Reply in exactly this format and nothing else:\nANSWER:\n<your answer, any length>\nEVIDENCE:\n- <a short quote or fact that supports the answer>\n(one or more evidence lines)\n";
 const NOASK = "Never ask the user questions: if the task is vague, choose the most likely reading, say which in the ANSWER, and answer it.\n";
@@ -362,9 +372,10 @@ function setTag(name, text) { const t = nodes[name] && nodes[name].querySelector
 // Review and rethink try the cheap leads first and Hydrogen last. Every other lead still takes over if the first is down.
 const leadOrder = (label) => label === "plan" ? LEAD_CHAIN : LEAD_CHAIN.filter((m) => m !== LEAD).concat(LEAD);
 async function callLead(prompt, label) {
-  const order = leadOrder(label); let why = [];
+  const all = leadOrder(label), order = all.filter((m) => !ineligReason(m)); const ineligWhy = all.filter((m) => ineligReason(m)).map((m) => m.name + ": " + ineligReason(m)); let why = ineligWhy;
+  if (!order.length) return [null, why.join("; ") || "no lead in pool", null];
   for (let pass = 0; pass < 3; pass++) {
-    why = []; let timeBound = true;
+    why = [...ineligWhy]; let timeBound = true;
     for (const m of order) {
       if (stopped) break;
       if (m !== order[0]) log("lead", m.name, "lead_failover", "acting as lead for " + label + " (" + why.join("; ") + ")");
@@ -381,12 +392,18 @@ async function callLead(prompt, label) {
   return [null, why.join("; "), null];
 }
 const validResult = (d) => typeof d.answer === "string" && d.answer.trim() && Array.isArray(d.evidence) && d.evidence.every((x) => typeof x === "string");
-function cleanTasks(raw) {
+function cleanTasks(raw) { // tolerate how leads actually reply: bare arrays, {task:{...}}, numeric ids, "Image", prompt under task/description/text
+  const list = Array.isArray(raw) ? raw : raw && Array.isArray(raw.tasks) ? raw.tasks : raw && Array.isArray(raw.followups) ? raw.followups : raw && raw.task && typeof raw.task === "object" ? [raw.task] : [];
   const seen = new Set(), out = [];
-  for (const t of Array.isArray(raw) ? raw : []) {
-    if (!t || typeof t.id !== "string" || typeof t.prompt !== "string" || !t.prompt.trim() || !["small", "mid", "image", "code"].includes(t.tier) || seen.has(t.id)) continue;
-    seen.add(t.id); out.push({ id: t.id, tier: t.tier, prompt: t.prompt, web: t.web === true });
-  }
+  list.forEach((t, i) => {
+    if (!t || typeof t !== "object") return;
+    const prompt = [t.prompt, t.task, t.description, t.text].find((x) => typeof x === "string" && x.trim());
+    const tier = String(t.tier || t.type || t.kind || "").trim().toLowerCase();
+    if (!prompt || !["small", "mid", "image", "code"].includes(tier)) return;
+    let id = String(t.id ?? ("t" + (i + 1))).trim() || ("t" + (i + 1));
+    if (seen.has(id)) id = id + "-" + (i + 1);
+    seen.add(id); out.push({ id, tier, prompt: prompt.trim(), web: t.web === true || t.web === "true" });
+  });
   return out.slice(0, LIMITS.maxTasks);
 }
 let calls = 0;
@@ -396,9 +413,9 @@ async function runTask(task) {
   // Primary group first (Gemma), least-loaded first within a group, so parallel tasks spread across the pool.
   const off = store.get("hub.off", {});
   const need = task.tier === "code" ? "mid" : task.tier;
-  let cands = WORKERS.filter((x) => x.tiers.includes(need) && !off[x.name] && !failedThis(x, task.prompt) && (!task.web || canSearch(x)))
+  let cands = WORKERS.filter((x) => x.tiers.includes(need) && !ineligReason(x) && !failedThis(x, task.prompt) && (!task.web || canSearch(x)))
     .sort((a, b) => (jobStalls[a.name] || 0) - (jobStalls[b.name] || 0) || a.group.localeCompare(b.group) || (inflight[a.name] || 0) - (inflight[b.name] || 0) || WORKERS.indexOf(a) - WORKERS.indexOf(b));
-  if (task.web && !cands.length) cands = WORKERS.filter((x) => x.tiers.includes(need) && !off[x.name] && !failedThis(x, task.prompt));
+  if (task.web && !cands.length) cands = WORKERS.filter((x) => x.tiers.includes(need) && !ineligReason(x) && !failedThis(x, task.prompt));
   for (let pass = 0; pass < 3; pass++) {
     const before = reasons.length;
     for (const m of cands) {
@@ -410,6 +427,7 @@ async function runTask(task) {
       let data, why;
       try { [data, why] = await callModel(m, task.tier === "image" ? "Generate the image described. " + task.prompt : task.tier === "code" ? CODEWORK(task.prompt) : WORK(task.prompt, task.web && canSearch(m)), "worker", parseWork, task.web && canSearch(m)); } finally { inflight[m.name]--; }
       if (!data) {
+        if (["not_mapped", "disabled", "unavailable", "cooldown", "rpm", "tpm", "rpd", "too_large"].includes(why)) calls--; // skipped before any API call: must not burn the worker call budget
         reasons.push(m.name + ": " + why); if (why === "stopped") break;
         if (why === "stalled") jobStalls[m.name] = (jobStalls[m.name] || 0) + 1;
         if (why === "stalled") noteFail(m, task.prompt, 2); else if (why === "not_json" || String(why).startsWith("error")) noteFail(m, task.prompt, 1);
@@ -426,7 +444,7 @@ async function runTask(task) {
     if (!(await waitForAny(cands, "task " + task.id))) break;
   }
   log("worker", "", "task_failed", task.id + ": " + reasons.join("; "));
-  return { id: task.id, ok: false, tier: task.tier, prompt: task.prompt, error: reasons.join("; ") || (task.tier === "image" ? "no image model in the pool: run Probe (needs an image-capable model on your key)" : "no worker for tier") };
+  return { id: task.id, ok: false, tier: task.tier, prompt: task.prompt, error: reasons.join("; ") || (task.tier === "image" ? "no eligible image model in the pool: run Probe (needs an image-capable model on your key; check it is ticked use, mapped and not out of daily quota)" : "no eligible worker for tier (check mapping, use ticks and daily quota)") };
 }
 let rethinks = 0;
 const RETHINK = (goal, stalled, status) => "Some tasks stalled: no worker produced a valid answer. Worker status: " + JSON.stringify(status) + ". Stalled tasks: " + JSON.stringify(stalled) + ". For each stalled task either re-issue it as one or more new tasks (shorter, simpler, split up, or a different tier) or drop it. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"x1\", \"tier\": \"small\", \"prompt\": \"<self-contained>\"}], \"dropped\": [{\"id\": \"t2\", \"reason\": \"<why>\"}]}. At most " + LIMITS.maxTasks + " new tasks.\nGOAL: " + goal;
@@ -450,7 +468,7 @@ async function dispatchWithRethink(goal, tasks, results) {
     if (!stalled.length || stopped) return;
     if (rethinks >= LIMITS.maxRethinks) { log("factory", "", "rethink_cap", stalled.length + " task(s) left stalled after " + LIMITS.maxRethinks + " rethinks"); return; }
     // If no worker could take any retry (all off, unavailable, out of daily quota, or already failed these prompts), a rethink only burns lead calls.
-    const canTake = (t) => WORKERS.some((x) => (x.tiers.includes("small") || x.tiers.includes("mid")) && isFinite(readyIn(x)) && !failedThis(x, t.prompt));
+    const canTake = (t) => WORKERS.some((x) => x.tiers.includes(t.tier === "code" ? "mid" : t.tier) && isFinite(readyIn(x)) && !failedThis(x, t.prompt));
     if (!stalled.some(canTake)) { log("factory", "", "rethink_skipped", "no worker can take these tasks again (off, unavailable, out of quota, or already failed them)"); stalled.forEach((r) => { r.error += "\n(not retried: no other worker available)"; }); return; }
     rethinks++;
     now_("Lead · " + LEAD.name + " is rethinking " + stalled.length + " stalled task(s)");
@@ -463,7 +481,7 @@ async function dispatchWithRethink(goal, tasks, results) {
       continue;
     }
     const dropped = Array.isArray(rt.dropped) ? rt.dropped : [];
-    batch = cleanTasks(rt.tasks).map((t) => ({ ...t, id: "r" + rethinks + "-" + t.id }));
+    batch = cleanTasks(rt).map((t) => ({ ...t, id: "r" + rethinks + "-" + t.id }));
     for (const r of stalled) { r.rethought = true; const d = dropped.find((x) => x && x.id === r.id); if (d) r.dropReason = String(d.reason || "").slice(0, 300); }
     log("lead", by.name, "rethink", batch.length + " new task(s), " + dropped.length + " dropped");
   }
@@ -489,11 +507,12 @@ async function runJob(goal) {
   log("factory", "", "job_started", "");
   now_("Lead · " + LEAD.name + " is planning");
   const [plan, why, by] = await callLead(PLAN(goal), "plan");
-  let tasks = plan ? cleanTasks(plan.tasks) : [];
+  let tasks = plan ? cleanTasks(plan) : [];
   if (tasks.length) log("lead", by.name, "plan", tasks.length + " tasks");
   else { // no lead could plan: run the goal itself as one task rather than stop
-    log("factory", "", "plan_fallback", plan ? "lead returned no valid tasks" : "no lead reachable (" + why + ")");
-    tasks = [{ id: "t1", tier: "mid", prompt: goal }];
+    log("factory", "", "plan_fallback", plan ? "lead returned no valid tasks; raw plan: " + snip(JSON.stringify(plan)) : "no lead reachable (" + why + ")");
+    const fbTier = /\b(picture|image|draw|drawing|illustration|logo|photo|painting)\b/i.test(goal) ? "image" : /\b(code|program|script|function|python|javascript|app)\b/i.test(goal) ? "code" : "mid";
+    tasks = [{ id: "t1", tier: fbTier, prompt: goal }]; // fallback keeps the worker type the goal asked for, so the image/code tier still runs
   }
   const results = [];
   for (let round = 1; round <= LIMITS.maxRounds; round++) {
@@ -503,11 +522,11 @@ async function runJob(goal) {
     await dispatchWithRethink(goal, tasks, results);
     if (stopped) return showResults("PARTIAL", "Stopped by you.", results);
     now_("Lead · " + LEAD.name + " is reviewing");
-    const digest = JSON.stringify(results.map((r) => ({ ...r, answer: (r.answer || "").slice(0, 1500) })));
+    const digest = JSON.stringify(results.map((r) => ({ id: r.id, ok: r.ok, model: r.model, tier: r.tier, answer: (r.answer || "").slice(0, 1500), evidence: r.evidence, error: r.error, images: (r.images || []).length ? r.images.length + " image(s) generated and shown on the page" : undefined }))); // never send base64 images to the lead: it made every lead skipped too_large
     const [review, rwhy, rby] = await callLead(REVIEW(goal, digest), "review");
     if (!review) return showResults("PARTIAL", "No lead could review (" + rwhy + "). Results below are unreviewed.", results);
     log("lead", rby.name, "review", review.done ? "done" : "followups");
-    const follow = review.done ? [] : cleanTasks(review.followups);
+    const follow = review.done ? [] : cleanTasks(review);
     if (!follow.length || round === LIMITS.maxRounds) return showResults("PARTIAL", String(review.summary || "").slice(0, 600), results);
     tasks = follow;
   }
@@ -527,9 +546,10 @@ function renderMap(list) {
   }
 }
 function autoMap(list) {
-  const map = {};
+  const prev = store.get("hub.map", {}), inList = new Set(list.map((x) => x.name)), map = {};
   for (const m of MODELS) {
     if (m.extra) { map[m.name] = "models/" + m.apiId; continue; }
+    if (prev[m.name] && inList.has(prev[m.name])) { map[m.name] = prev[m.name]; continue; } // keep Michael's manual fix; Load/Probe must not wipe it back to not mapped
     let best = null, score = 0;
     for (const x of list) {
       const a = norm(m.name), d = norm(x.displayName || ""), id = norm(x.name.replace("models/", ""));
@@ -608,7 +628,7 @@ async function probeAll() {
     const fixedIds = new Set(MODELS.filter((m) => !m.extra).map((m) => map[m.name]).filter(Boolean));
     const found = list.filter((x) => results[x.name].r.ok && !fixedIds.has(x.name))
       .map((x) => ({ id: x.name.replace("models/", ""), displayName: x.displayName || "", img: isImg(x.name), search: results[x.name].s ? !!(results[x.name].s.ok) : undefined }))
-      .sort((a, b) => (results["models/" + a.id].r.ms) - (results["models/" + b.id].r.ms));
+      .sort((a, b) => (b.img - a.img) || (results["models/" + a.id].r.ms) - (results["models/" + b.id].r.ms)); // images first: slow probe must not slice them out of the pool
     store.set("hub.extra", found.slice(0, MAX_EXTRAS)); setExtras(found); autoMap(list);
     for (const m of MODELS) if (m.extra) { delete dead[m.name]; if (m.search === false) ns[m.name] = true; }
     store.set("hub.dead", dead); store.set("hub.nosearch", ns); buildNodes(); renderMap(list);
@@ -639,6 +659,8 @@ $("selftest").onclick = async () => {
   const ok = stages.every(x => x[1]);
   $("status").textContent = "Self-test " + (ok ? "all stages seen (still NOT VERIFIED for correctness): " : "FAILED at: " + stages.filter(x => !x[1]).map(x => x[0]).join(", ") + ". ") + stages.map(x => (x[1] ? "✔ " : "✘ ") + x[0]).join(" | ");
 };
+// Michael 2026-12-11: Hydrogen back IN. One-time migration clears an old untick; after that the tick is his again.
+if (!store.get("hub.hydrogenIn", false)) { const o = store.get("hub.off", {}); delete o[LEAD.name]; store.set("hub.off", o); store.set("hub.hydrogenIn", true); }
 buildNodes(); renderMap([]); keyUi();
 </script>
 </body>
