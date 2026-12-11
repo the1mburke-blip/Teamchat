@@ -234,3 +234,16 @@ def test_http_client_maps_429_and_never_leaks_key():
 def test_missing_api_id_is_a_clear_error():
     with pytest.raises(ClientError, match="api_id not set"):
         HttpGeminiClient("k").generate({"name": "m"}, "p")
+
+
+def test_publish_sanitize_strips_goal_and_free_text():
+    from factory.publish import sanitize
+    events = [
+        {"ts": "t", "job": "j", "actor": "factory", "model": None, "event": "job_started", "detail": "secret goal"},
+        {"ts": "t", "job": "j", "actor": "worker", "model": "G26", "event": "error", "detail": "HTTP body with text"},
+        {"ts": "t", "job": "j", "actor": "worker", "model": "G26", "event": "rate_limited", "detail": "cooldown 60s"},
+        {"ts": "t", "job": "j", "actor": "factory", "model": None, "event": "job_finished", "detail": "PARTIAL: private summary"},
+    ]
+    out = sanitize(events)
+    assert [e["detail"] for e in out] == ["", "", "cooldown 60s", "PARTIAL"]
+    assert "secret" not in json.dumps(out) and "private" not in json.dumps(out)

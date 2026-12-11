@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gemini Factory feed</title>
+<style>
+  :root { color-scheme: dark; --bg:#0e1116; --panel:#161b22; --line:#262c36; --text:#e6edf3; --mute:#8b949e; --ok:#3fb950; --warn:#d29922; --bad:#f85149; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, sans-serif; padding:16px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .sub { color:var(--mute); margin-bottom:12px; }
+  .banner { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 12px; margin-bottom:12px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px; margin-bottom:12px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 12px; }
+  .card b { display:block; margin-bottom:4px; }
+  .pill { display:inline-block; padding:0 6px; margin:1px 2px 1px 0; border-radius:10px; font-size:12px; background:#222a35; }
+  .pill.ok { color:var(--ok); } .pill.warn { color:var(--warn); } .pill.bad { color:var(--bad); }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mute); font-weight:500; }
+  td.ev-worker_result { color:var(--ok); } td.ev-rate_limited, td.ev-skipped { color:var(--warn); } td.ev-error, td.ev-task_failed, td.ev-rejected, td.ev-not_json { color:var(--bad); }
+  .wrap { overflow-x:auto; }
+  .err { color:var(--bad); }
+</style>
+</head>
+<body>
+<h1>Gemini Factory feed</h1>
+<div class="sub">Read-only activity log. Results shown here are <b>not verified</b>; they need an independent check.</div>
+<div class="banner" id="status">Loading…</div>
+<div class="cards" id="cards"></div>
+<div class="wrap"><table>
+  <thead><tr><th>Time (UTC)</th><th>Job</th><th>Actor</th><th>Model</th><th>Event</th><th>Detail</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table></div>
+<script>
+// Feed source. Override with ?src=<url> (for example a local file while testing).
+const DEFAULT_SRC = "https://raw.githubusercontent.com/the1mburke-blip/teamchat/factory-feed/feed.json";
+const src = new URLSearchParams(location.search).get("src") || DEFAULT_SRC;
+const REFRESH_MS = 30000;
+const GOOD = new Set(["worker_result", "job_finished"]);
+const WARN = new Set(["rate_limited", "skipped"]);
+
+function el(tag, text, cls) { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; }
+
+function render(events) {
+  const status = document.getElementById("status");
+  const cards = document.getElementById("cards");
+  const rows = document.getElementById("rows");
+  cards.replaceChildren(); rows.replaceChildren();
+  if (!Array.isArray(events) || events.length === 0) { status.textContent = "Feed is empty. Source: " + src; return; }
+  const last = events[events.length - 1];
+  status.textContent = events.length + " events. Last: " + last.ts + " (" + (last.event || "") + "). Refreshes every 30 s. Source: " + src;
+  const byModel = {};
+  for (const e of events) {
+    if (!e.model) continue;
+    (byModel[e.model] ||= {})[e.event] = ((byModel[e.model] || {})[e.event] || 0) + 1;
+  }
+  for (const [model, counts] of Object.entries(byModel).sort()) {
+    const card = el("div", undefined, "card");
+    card.append(el("b", model));
+    for (const [ev, n] of Object.entries(counts).sort()) {
+      card.append(el("span", ev + " " + n, "pill " + (GOOD.has(ev) ? "ok" : WARN.has(ev) ? "warn" : "bad")));
+    }
+    cards.append(card);
+  }
+  for (const e of events.slice().reverse().slice(0, 100)) {
+    const tr = document.createElement("tr");
+    tr.append(el("td", (e.ts || "").replace("T", " ").replace("+00:00", "")), el("td", e.job || ""), el("td", e.actor || ""),
+              el("td", e.model || ""), el("td", e.event || "", "ev-" + (e.event || "")), el("td", e.detail || ""));
+    rows.append(tr);
+  }
+}
+
+async function load() {
+  try {
+    const res = await fetch(src + (src.includes("?") ? "&" : "?") + "t=" + Date.now(), { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    render(await res.json());
+  } catch (err) {
+    const s = document.getElementById("status");
+    s.textContent = "Could not load feed (" + err.message + "). Source: " + src;
+    s.className = "banner err";
+  }
+}
+load(); setInterval(load, REFRESH_MS);
+</script>
+</body>
+</html>
