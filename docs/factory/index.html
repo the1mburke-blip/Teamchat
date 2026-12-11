@@ -86,16 +86,18 @@
 "use strict";
 const API = "https://generativelanguage.googleapis.com/v1beta/";
 const LIMITS = { maxRounds: 2, maxTasks: 6, maxWorkerCalls: 16, maxRethinks: 2, wallClockMs: 300000, outputReserve: 1000,
-  callTimeoutMs: Number(new URLSearchParams(location.search).get("timeout")) || 60000 };
+  callTimeoutOverride: Number(new URLSearchParams(location.search).get("timeout")) || 0 };
+// A model that has not answered by its timeout is a stall: lead 30 s, workers 20 s (set per model in MODELS; ?timeout=ms overrides for tests).
+const timeoutFor = (m) => LIMITS.callTimeoutOverride || (m && m.timeoutMs) || 30000;
 // Limits read from the AI Studio free-tier page (Default Gemini Project, 2026-12-11).
 const MODELS = [
-  { name: "Gemini 4 Hydrogen", role: "lead", tag: "LEAD", search: true, rpm: 5, tpm: 250000, rpd: 20, share: 1 },
-  { name: "Gemma 4 26B", role: "worker", group: "A", tag: "SMALL", tiers: ["small"], rpm: 30, tpm: 16000, rpd: 14400, maxIn: 12000, share: 1 },
-  { name: "Gemma 4 31B", role: "worker", group: "A", tag: "SMALL", tiers: ["small"], rpm: 30, tpm: 16000, rpd: 14400, maxIn: 12000, share: 1 },
+  { name: "Gemini 4 Hydrogen", role: "lead", tag: "LEAD", search: true, timeoutMs: 30000, rpm: 5, tpm: 250000, rpd: 20, share: 1 },
+  { name: "Gemma 4 26B", role: "worker", group: "A", tag: "SMALL", timeoutMs: 20000, tiers: ["small"], rpm: 30, tpm: 16000, rpd: 14400, maxIn: 12000, share: 1 },
+  { name: "Gemma 4 31B", role: "worker", group: "A", tag: "SMALL", timeoutMs: 20000, tiers: ["small"], rpm: 30, tpm: 16000, rpd: 14400, maxIn: 12000, share: 1 },
   // Gemini 2.5 Flash Lite removed: the API returns 404 "no longer available to new users" for this account.
   // The two Flash Lite models are shared with the harness (half share) and are the fallback for small tasks.
-  { name: "Gemini 3.1 Flash Lite", role: "worker", group: "B", tag: "MID", search: true, tiers: ["small", "mid"], rpm: 15, tpm: 250000, rpd: 500, share: 0.5 },
-  { name: "Gemini 3.5 Flash Lite", role: "worker", group: "B", tag: "MID", search: true, tiers: ["small", "mid"], rpm: 15, tpm: 250000, rpd: 500, share: 0.5 },
+  { name: "Gemini 3.1 Flash Lite", role: "worker", group: "B", tag: "MID", timeoutMs: 20000, search: true, tiers: ["small", "mid"], rpm: 15, tpm: 250000, rpd: 500, share: 0.5 },
+  { name: "Gemini 3.5 Flash Lite", role: "worker", group: "B", tag: "MID", timeoutMs: 20000, search: true, tiers: ["small", "mid"], rpm: 15, tpm: 250000, rpd: 500, share: 0.5 },
 ];
 const LEAD = MODELS[0], WORKERS = MODELS.slice(1);
 // If the lead is down the next model takes over. Order is a judgement call (strongest first); edit it here.
@@ -216,9 +218,9 @@ class Stalled extends Error {}
 async function generate(apiName, prompt, m) { // a worker that never answers is a stall, not a hang
   const c = new AbortController(); let timedOut = false;
   const onAbort = () => c.abort(); ctl.signal.addEventListener("abort", onAbort);
-  const t = setTimeout(() => { timedOut = true; c.abort(); }, LIMITS.callTimeoutMs);
+  const t = setTimeout(() => { timedOut = true; c.abort(); }, timeoutFor(m));
   try { return await generateRaw(apiName, prompt, c.signal, m); }
-  catch (e) { if (timedOut && e.name === "AbortError") throw new Stalled("no reply in " + Math.round(LIMITS.callTimeoutMs / 1000) + "s"); throw e; }
+  catch (e) { if (timedOut && e.name === "AbortError") throw new Stalled("no reply in " + Math.round(timeoutFor(m) / 1000) + "s"); throw e; }
   finally { clearTimeout(t); ctl.signal.removeEventListener("abort", onAbort); }
 }
 function extractJson(text) {
