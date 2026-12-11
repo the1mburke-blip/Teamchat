@@ -47,7 +47,7 @@
 <div class="top"><span>Gemini Hub · Agent Ops</span><span>free tier · read-only</span></div>
 <h1>The Gemini <span>Hub</span></h1>
 <p class="sub">One lead model plans and reviews. Cheaper models do the work. You prompt it and watch it run.</p>
-<div class="chips"><span class="chip">1 LEAD + 4 WORKERS</span><span class="chip">READ-ONLY</span><span class="chip">NEVER POSTS FOR YOU</span><span class="chip">NOT VERIFIED UNTIL YOU CHECK</span></div>
+<div class="chips"><span class="chip" id="chip-pool">1 LEAD + 4 WORKERS</span><span class="chip">READ-ONLY</span><span class="chip">NEVER POSTS FOR YOU</span><span class="chip">NOT VERIFIED UNTIL YOU CHECK</span></div>
 
 <div class="panel">
   <div class="label"><span>Gemini API key</span><span id="keystate">no key</span></div>
@@ -67,7 +67,7 @@
 <div class="panel">
   <div class="label"><span>Prompt the lead</span></div>
   <textarea id="goal" placeholder="Describe the goal. The lead splits it into read-only tasks for the workers."></textarea>
-  <div class="row" style="margin-top:8px"><button id="run" class="primary">Run</button><button id="stop" disabled>Stop</button><span id="status" class="hint"></span></div>
+  <div class="row" style="margin-top:8px"><button id="run" class="primary">Run</button><button id="stop" disabled>Stop</button><button id="selftest" title="Runs one small fixed job and checks every stage, query to result">Self-test</button><span id="status" class="hint"></span></div>
 </div>
 
 <div class="panel">
@@ -112,8 +112,29 @@ const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k));
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
 function el(tag, text, cls) { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; }
 
+/* ---------- discovered models: every model the probe finds working joins the pool ---------- */
+// Google does not publish rate limits through the API, so unknown limits are not guessed: extras get no client-side cap and rely on
+// the 429 handling (reason logged, per-day refusals park the model until midnight Pacific). Known small quotas are listed here.
+const MAX_EXTRAS = 16;
+function extraModel(x, taken) {
+  let name = x.displayName || x.id; if (taken.has(name)) name = name + " (" + x.id + ")"; taken.add(name);
+  const gemma = /gemma/i.test(x.id), small = /gemini-3\.[678]-flash$/.test(x.id);
+  return { name, apiId: x.id, extra: true, role: "worker", group: "C", tag: "EXTRA", timeoutMs: 25000, search: !gemma && x.search !== false,
+    tiers: ["small", "mid"], rpm: small ? 5 : 1000, tpm: small ? 250000 : 10000000, rpd: small ? 20 : 1000000, share: small ? 0.5 : 1, ...(gemma ? { maxIn: 12000 } : {}) };
+}
+function setExtras(list) { // replace the discovered models in the live pool
+  for (const arr of [MODELS, WORKERS, LEAD_CHAIN]) for (let i = arr.length - 1; i >= 0; i--) if (arr[i].extra) arr.splice(i, 1);
+  const taken = new Set(MODELS.map((m) => m.name));
+  for (const x of list.slice(0, MAX_EXTRAS)) { const m = extraModel(x, taken); MODELS.push(m); WORKERS.push(m); LEAD_CHAIN.push(m); } // extras are last-resort leads too
+}
+setExtras(store.get("hub.extra", []));
+
 /* ---------- quota limiter (per model: RPM, TPM, RPD, cooldown) ---------- */
 const win = {}, cool = {};
+function msToPacificMidnight() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+  return (86400 - (Number(p.hour) * 3600 + Number(p.minute) * 60 + Number(p.second))) * 1000;
+}
 const day = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date()); // reset time unverified
 const daily = (n) => { const e = store.get("hub.daily", {})[n]; return e && e[0] === day() ? e[1] : 0; };
 const bump = (n) => { const d = store.get("hub.daily", {}); d[n] = [day(), daily(n) + 1]; store.set("hub.daily", d); };
@@ -167,6 +188,7 @@ function buildNodes() {
   };
   mk(LEAD, $("n-lead"));
   $("workers").replaceChildren(...WORKERS.map((m) => mk(m)));
+  $("chip-pool").textContent = "1 LEAD + " + WORKERS.length + " WORKERS";
   MODELS.forEach((m) => setState(m.name, "idle"));
 }
 function setState(name, state, text) {
@@ -321,7 +343,7 @@ async function callModel(m, prompt, actor, parse, search) {
     if (!data) { log(actor, m.name, "not_json", "finish=" + (r.finish || "?") + " raw: " + snip(r.text)); setState(m.name, "err", "unreadable reply"); return [null, "not_json"]; }
     setState(m.name, "done", "done"); return [data, "ok"];
   } catch (e) {
-    if (e instanceof RateLimited) { cool[m.name] = Date.now() + Math.max(1, e.retryAfter) * 1000; log(actor, m.name, "rate_limited", (e.detail ? e.detail + " · " : "") + "cooldown " + e.retryAfter + "s"); setState(m.name, "limited", "rate limited · cooldown " + e.retryAfter + "s"); return [null, "rate_limited"]; }
+    if (e instanceof RateLimited) { const perDay = /PerDay/i.test(e.detail || ""); if (perDay) e.retryAfter = Math.ceil(msToPacificMidnight() / 1000); cool[m.name] = Date.now() + Math.max(1, e.retryAfter) * 1000; log(actor, m.name, "rate_limited", (e.detail ? e.detail + " · " : "") + (perDay ? "daily quota used up: parked until midnight Pacific" : "cooldown " + e.retryAfter + "s")); setState(m.name, "limited", "rate limited · cooldown " + e.retryAfter + "s"); return [null, "rate_limited"]; }
     if (e instanceof Stalled) { cool[m.name] = Date.now() + 20000; log(actor, m.name, "stalled", e.message + ", cooldown 20s"); setState(m.name, "limited", "stalled · " + e.message); return [null, "stalled"]; }
     if (e.name === "AbortError") { setState(m.name, "idle"); return [null, "stopped"]; }
     if (e instanceof HttpError && [500, 502, 503, 504].includes(e.status)) { cool[m.name] = Date.now() + 30000; log(actor, m.name, "overloaded", "HTTP " + e.status + ", cooldown 30s"); setState(m.name, "limited", "overloaded · cooldown 30s"); return [null, "overloaded"]; }
@@ -499,6 +521,7 @@ function renderMap(list) {
 function autoMap(list) {
   const map = {};
   for (const m of MODELS) {
+    if (m.extra) { map[m.name] = "models/" + m.apiId; continue; }
     let best = null, score = 0;
     for (const x of list) {
       const a = norm(m.name), d = norm(x.displayName || ""), id = norm(x.name.replace("models/", ""));
@@ -571,10 +594,16 @@ async function probeAll() {
       if (gone) { dead[m.name] = Date.now(); marked.push(m.name + " (" + rr.r.status + ")"); } else if (rr.r.ok) { delete dead[m.name]; okNames.push(m.name); }
       if (rr.s) { if (rr.s.ok && rr.s.searches) delete ns[m.name]; else if (!rr.s.ok) ns[m.name] = true; }
     }
-    store.set("hub.dead", dead); store.set("hub.nosearch", ns);
+    // every other model that works joins the pool (fixed models keep their known limits)
+    const fixedIds = new Set(MODELS.filter((m) => !m.extra).map((m) => map[m.name]).filter(Boolean));
+    const found = list.filter((x) => results[x.name].r.ok && !fixedIds.has(x.name))
+      .map((x) => ({ id: x.name.replace("models/", ""), displayName: x.displayName || "", search: results[x.name].s ? !!(results[x.name].s.ok) : undefined }))
+      .sort((a, b) => (results["models/" + a.id].r.ms) - (results["models/" + b.id].r.ms));
+    store.set("hub.extra", found.slice(0, MAX_EXTRAS)); setExtras(found); autoMap(list);
+    for (const m of MODELS) if (m.extra) { delete dead[m.name]; if (m.search === false) ns[m.name] = true; }
+    store.set("hub.dead", dead); store.set("hub.nosearch", ns); buildNodes(); renderMap(list);
     const ok = Object.values(results).filter((x) => x.r.ok).length;
-    $("probestatus").textContent = list.length + " models probed: " + ok + " work, " + (list.length - ok) + " not usable. Factory models working: " + (okNames.join(", ") || "none") + (marked.length ? ". Switched off: " + marked.join(", ") : "") + ".";
-    MODELS.forEach((m) => setState(m.name, "idle"));
+    $("probestatus").textContent = list.length + " models probed: " + ok + " work, " + (list.length - ok) + " not usable. Factory models working: " + (okNames.join(", ") || "none") + (marked.length ? ". Switched off: " + marked.join(", ") : "") + ". Added to the factory pool: " + (MODELS.filter((m) => m.extra).map((m) => m.name).join(", ") || "none") + (found.length > MAX_EXTRAS ? " (first " + MAX_EXTRAS + " by speed; " + (found.length - MAX_EXTRAS) + " more work)" : "") + ".";
   } catch (e) { $("probestatus").textContent = "Probe failed: " + e.message; }
   finally { probing = false; $("probe").disabled = false; }
 }
@@ -586,6 +615,19 @@ $("run").onclick = async () => {
   $("run").disabled = true; $("stop").disabled = false; $("livetag").textContent = "running"; $("status").textContent = "";
   try { await runJob(goal); } catch (e) { showResults("BLOCKED", "Unexpected error: " + e.message, []); }
   $("run").disabled = false; $("stop").disabled = true; $("livetag").textContent = "idle"; keyUi();
+};
+
+$("selftest").onclick = async () => {
+  $("goal").value = "Summarise in one line: The shop opens at 9am and closes at 5pm.";
+  $("run").click();
+  const t0 = Date.now();
+  while ($("run").disabled && Date.now() - t0 < 330000) await new Promise(r => setTimeout(r, 500));
+  const rows = [...$("log").children].map(d => d.textContent);
+  const has = k => rows.some(r => r.includes(" · " + k));
+  const out = $("final").textContent.trim();
+  const stages = [["plan made (lead or fallback)", has("plan") || has("plan_fallback")], ["task dispatched", has("dispatch")], ["worker answered", has("worker_result")], ["lead reviewed", has("review")], ["result shown on screen", out.length > 0]];
+  const ok = stages.every(x => x[1]);
+  $("status").textContent = "Self-test " + (ok ? "all stages seen (still NOT VERIFIED for correctness): " : "FAILED at: " + stages.filter(x => !x[1]).map(x => x[0]).join(", ") + ". ") + stages.map(x => (x[1] ? "✔ " : "✘ ") + x[0]).join(" | ");
 };
 buildNodes(); renderMap([]); keyUi();
 </script>
