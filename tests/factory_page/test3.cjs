@@ -11,7 +11,7 @@ async function scenario(b, file, worker, lead) {
     const id = url.split('/models/')[1].split(':')[0]; hits[id] = (hits[id] || 0) + 1;
     const body = JSON.parse(r.postData()).contents[0].parts[0].text;
     const ok = (t) => route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ candidates: [{ content: { parts: [{ text: t }] }, finishReason: 'STOP' }], usageMetadata: { totalTokenCount: 40 } }) }).catch(() => {});
-    if (id === 'gemini-4-hydrogen') return ok(lead(body, hits[id]));
+    if (/Split the goal|UNVERIFIED|Some tasks stalled/.test(body)) { global.leadN = (global.leadN || 0) + 1; return ok(lead(body, global.leadN)); }
     const w = worker(id, body);
     if (w.hang) { await new Promise(r => setTimeout(r, 2500)); return route.abort().catch(() => {}); }
     if (w.status) return route.fulfill({ status: w.status, headers: cors, contentType: 'application/json', body: JSON.stringify({ error: { message: w.msg || 'x' } }) });
@@ -35,11 +35,12 @@ const plan = (tasks) => JSON.stringify({ tasks }), done = JSON.stringify({ done:
   check(/stalled · no reply in/.test(s.log) || s.log.includes('stalled'), 'A: hung worker detected as stalled (timeout)');
   check(s.log.includes('rethink'), 'A: lead rethink logged');
   check(s.res.some(r => r.includes('STALLED') && r.includes('rethought')) && s.res.some(r => r.includes('r1-x') && !r.includes('STALLED')), 'A: stalled task marked rethought, replacement succeeded: ' + JSON.stringify(s.res.map(r => r.slice(0, 40))));
-  check(s.hits['gemini-4-hydrogen'] === 3 && s.final.includes('PARTIAL'), 'A: lead calls = plan + rethink + review (' + s.hits['gemini-4-hydrogen'] + '), PARTIAL');
+  check(s.hits['gemini-4-hydrogen'] === 1 && s.final.includes('PARTIAL'), 'A: Hydrogen used for the plan only (' + s.hits['gemini-4-hydrogen'] + '), PARTIAL');
+  global.leadN = 0;
   await s.ctx.close();
   // B: nothing ever works, lead keeps re-issuing -> capped at 2 rethinks, factory still finishes
   s = await scenario(b, file, () => ({ status: 503 }), (body) => body.includes('UNVERIFIED') ? done : body.includes('stalled') ? JSON.stringify({ tasks: [{ id: 'y', tier: 'small', prompt: 'again' }], dropped: [] }) : plan([{ id: 't1', tier: 'small', prompt: 'x' }]));
-  check(s.hits['gemini-4-hydrogen'] === 4 && s.log.includes('rethink_cap') && s.final.includes('PARTIAL'), 'B: rethink cap holds (lead calls=' + s.hits['gemini-4-hydrogen'] + '), finishes PARTIAL');
+  check(s.log.includes('rethink_cap') && s.final.includes('PARTIAL'), 'B: rethink cap holds; Hydrogen only as last resort when every cheap lead is down (' + s.hits['gemini-4-hydrogen'] + '), finishes PARTIAL');
   await s.ctx.close();
   // C: lead drops the task with a reason
   s = await scenario(b, file, () => ({ status: 503 }), (body) => body.includes('UNVERIFIED') ? done : body.includes('stalled') ? JSON.stringify({ tasks: [], dropped: [{ id: 't1', reason: 'workers are all down' }] }) : plan([{ id: 't1', tier: 'small', prompt: 'x' }]));

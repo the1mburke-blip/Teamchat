@@ -12,7 +12,7 @@ async function scenario(b, file, name, behave, tasks, setup) {
     await new Promise(r => setTimeout(r, 150));
     const body = JSON.parse(r.postData()).contents[0].parts[0].text;
     const ok = (t) => route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ candidates: [{ content: { parts: [{ text: t }] }, finishReason: 'STOP' }], usageMetadata: { totalTokenCount: 40 } }) });
-    if (id === 'gemini-4-hydrogen') {
+    if (/Split the goal|UNVERIFIED|Some tasks stalled/.test(body)) {
       if (body.includes('UNVERIFIED')) return ok('{"done": true, "summary": "line one\nline two", "followups": []}');   // raw newline inside a JSON string
       return ok(JSON.stringify({ tasks }));
     }
