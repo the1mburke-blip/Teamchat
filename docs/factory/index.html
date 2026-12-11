@@ -75,7 +75,7 @@
     <div class="workers" id="workers"></div>
   </div>
   <div class="now"><b>NOW</b><span id="now">Waiting for a prompt.</span></div>
-  <div class="gate"><b>LEAD CHAIN</b> Hydrogen → 3.5 Flash Lite → 3.1 Flash Lite → Gemma 31B → Gemma 26B · if the lead is down the next one takes over</div>
+  <div class="gate"><b>LEAD CHAIN</b> plan: Hydrogen → 3.5 Flash Lite → 3.1 Flash Lite → Gemma 31B → Gemma 26B · review and rethink: Flash Lite first, Hydrogen last (it only has 20 calls a day) · if a lead is down the next one takes over</div>
   <div class="gate"><b>QUALITY GATE</b> every worker answer must carry evidence · the lead cannot mark PASS · only you can verify</div>
 </div>
 
@@ -188,11 +188,11 @@ const markDead = (n) => { const d = deadSet(); d[n] = Date.now(); store.set("hub
 const snip = (x) => String(x || "").replace(/\s+/g, " ").slice(0, 160);
 const noSearch = () => store.get("hub.nosearch", {});
 const canSearch = (m) => !!(m && m.search && !noSearch()[m.name]);
-async function generateRaw(apiName, prompt, signal, m) {
+async function generateRaw(apiName, prompt, signal, m, allowSearch) {
   const key = store.get("hub.key", "");
   // Every call gets the real clock: a model has no way to know the time otherwise.
   const full = "Current date and time (user's device): " + new Date().toString() + "\n\n" + prompt;
-  const useSearch = canSearch(m);
+  const useSearch = !!allowSearch && canSearch(m); // search only on web tasks: the lead and plain tasks never get the tool
   const body = { contents: [{ parts: [{ text: full }] }], generationConfig: { temperature: 0.2 } };
   if (useSearch) body.tools = [{ google_search: {} }];
   const res = await fetch(API + apiName + ":generateContent", {
@@ -205,7 +205,7 @@ async function generateRaw(apiName, prompt, signal, m) {
     // A search-quota refusal is not a model limit: turn search off for this model and ask again without it.
     if (useSearch && /ground|google_search|search/i.test(txt) && /quota|limit/i.test(txt) && !/generate_content_free_tier_(requests|input_token)/i.test(txt)) {
       const n = noSearch(); n[m.name] = true; store.set("hub.nosearch", n); log("worker", m.name, "search_off", "search quota not available on this tier; answering without search");
-      return generateRaw(apiName, prompt, signal, m);
+      return generateRaw(apiName, prompt, signal, m, allowSearch);
     }
     let wait = Number(res.headers.get("Retry-After")) || 0;
     if (!wait) { const mm = /"retryDelay":\s*"(\d+(?:\.\d+)?)s"/.exec(txt); wait = mm ? Number(mm[1]) : 60; }
@@ -213,7 +213,7 @@ async function generateRaw(apiName, prompt, signal, m) {
   }
   if (useSearch && (res.status === 400 || res.status === 403)) {
     const t = await res.clone().text().catch(() => "");
-    if (/search|ground|tool/i.test(t)) { const n = noSearch(); n[m.name] = true; store.set("hub.nosearch", n); log("worker", m.name, "search_off", "search tool refused (HTTP " + res.status + "); answering without search"); return generateRaw(apiName, prompt, signal, m); }
+    if (/search|ground|tool/i.test(t)) { const n = noSearch(); n[m.name] = true; store.set("hub.nosearch", n); log("worker", m.name, "search_off", "search tool refused (HTTP " + res.status + "); answering without search"); return generateRaw(apiName, prompt, signal, m, allowSearch); }
   }
   if (!res.ok) { const b = await res.json().catch(() => ({})); throw new HttpError(res.status, "HTTP " + res.status + (b.error && b.error.message ? ": " + String(b.error.message).slice(0, 300) : "")); }
   const data = await res.json();
@@ -237,11 +237,11 @@ function repairJson(str) { // escape raw newlines/tabs that models put inside JS
   return out;
 }
 class Stalled extends Error {}
-async function generate(apiName, prompt, m) { // a worker that never answers is a stall, not a hang
+async function generate(apiName, prompt, m, allowSearch) { // a worker that never answers is a stall, not a hang
   const c = new AbortController(); let timedOut = false;
   const onAbort = () => c.abort(); ctl.signal.addEventListener("abort", onAbort);
   const t = setTimeout(() => { timedOut = true; c.abort(); }, timeoutFor(m));
-  try { return await generateRaw(apiName, prompt, c.signal, m); }
+  try { return await generateRaw(apiName, prompt, c.signal, m, allowSearch); }
   catch (e) { if (timedOut && e.name === "AbortError") throw new Stalled("no reply in " + Math.round(timeoutFor(m) / 1000) + "s"); throw e; }
   finally { clearTimeout(t); ctl.signal.removeEventListener("abort", onAbort); }
 }
@@ -272,7 +272,7 @@ const WORK = (task, web) => (web
   ? "Research task. You have Google Search: use it now to find current, sourced facts, and cite what you found in EVIDENCE. " + NOASK + FORMAT
   : "Do the task using the text given. " + NOASK + FORMAT) + "TASK: " + task;
 
-async function callModel(m, prompt, actor, parse) {
+async function callModel(m, prompt, actor, parse, search) {
   parse = parse || extractJson;
   const apiName = JSON.parse(localStorage.getItem("hub.map") || "{}")[m.name];
   if (!apiName) { log(actor, m.name, "skipped", "not mapped"); return [null, "not_mapped"]; }
@@ -284,7 +284,7 @@ async function callModel(m, prompt, actor, parse) {
   if (!ticket) { log(actor, m.name, "skipped", why); setState(m.name, why === "cooldown" ? "limited" : "idle", "skipped: " + why); return [null, why]; }
   setState(m.name, "working", "working…"); now_(actor + " · " + m.name + " is working");
   try {
-    const r = await generate(apiName, prompt, m);
+    const r = await generate(apiName, prompt, m, !!search);
     ticket[1] = r.tokens;
     if (r.searchOn) log(actor, m.name, "search", r.searches ? "used: " + r.searches + " web quer" + (r.searches === 1 ? "y" : "ies") : "available, model did not use it");
     const data = parse(r.text);
@@ -301,13 +301,17 @@ async function callModel(m, prompt, actor, parse) {
 }
 function setTag(name, text) { const t = nodes[name] && nodes[name].querySelector(".tag"); if (t) t.textContent = text; }
 // Try each model in the lead chain until one gives a usable reply. The factory never waits on a downed lead.
+// Hydrogen has only 20 calls a day, so it is spent where reasoning matters most: the plan (1 call per job).
+// Review and rethink try the cheap leads first and Hydrogen last. Every other lead still takes over if the first is down.
+const leadOrder = (label) => label === "plan" ? LEAD_CHAIN : LEAD_CHAIN.filter((m) => m !== LEAD).concat(LEAD);
 async function callLead(prompt, label) {
-  let why = [];
+  const order = leadOrder(label); let why = [];
   for (let pass = 0; pass < 3; pass++) {
     why = []; let timeBound = true;
-    for (const m of LEAD_CHAIN) {
+    for (const m of order) {
       if (stopped) break;
-      if (m !== LEAD) { log("lead", m.name, "lead_failover", "acting as lead for " + label + (why.length ? " (" + why.join("; ") + ")" : "")); setTag(m.name, "ACTING LEAD"); }
+      if (m !== order[0]) log("lead", m.name, "lead_failover", "acting as lead for " + label + " (" + why.join("; ") + ")");
+      if (m !== LEAD) setTag(m.name, "ACTING LEAD");
       const [data, r] = await callModel(m, prompt, "lead");
       if (m !== LEAD) setTag(m.name, m.tag);
       if (data) return [data, "ok", m];
@@ -315,7 +319,7 @@ async function callLead(prompt, label) {
       if (!TIME_BOUND.has(r)) timeBound = timeBound && (r === "disabled" || r === "unavailable" || r === "not_mapped" || r === "not_json");
       if (r === "stopped") return [null, why.join("; "), null];
     }
-    if (!timeBound || stopped || !(await waitForAny(LEAD_CHAIN, "lead " + label))) break;
+    if (!timeBound || stopped || !(await waitForAny(order, "lead " + label))) break;
   }
   return [null, why.join("; "), null];
 }
@@ -346,7 +350,7 @@ async function runTask(task) {
       log("lead", m.name, "dispatch", task.id + " (" + task.tier + ")");
       inflight[m.name] = (inflight[m.name] || 0) + 1;
       let data, why;
-      try { [data, why] = await callModel(m, WORK(task.prompt, task.web && canSearch(m)), "worker", parseWork); } finally { inflight[m.name]--; }
+      try { [data, why] = await callModel(m, WORK(task.prompt, task.web && canSearch(m)), "worker", parseWork, task.web && canSearch(m)); } finally { inflight[m.name]--; }
       if (!data) { reasons.push(m.name + ": " + why); if (why === "stopped") break; continue; }
       if (!validResult(data)) { log("worker", m.name, "rejected", "invalid result schema"); setState(m.name, "err", "rejected"); reasons.push(m.name + ": invalid_result"); continue; }
       log("worker", m.name, "worker_result", task.id); now_("worker · " + m.name + " finished " + task.id);

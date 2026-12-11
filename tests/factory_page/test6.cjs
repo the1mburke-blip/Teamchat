@@ -34,5 +34,10 @@ const done = JSON.stringify({ done: true, summary: 'ok', followups: [] });
   check(s.log.includes('waiting') && s.res.length === 1 && !s.res[0].includes('STALLED') && !s.log.includes('rethink'), 'I: waited for cooldown, task done, no rethink burned');
   check(!s.log.includes('No lead could'), 'I: lead did not give up');
   check(Date.now() - t0 < 30000, 'I: wait was bounded (' + (Date.now() - t0) + 'ms)');
+  await s.ctx.close();
+  // K: healthy pool, one normal job -> Hydrogen is called exactly once (plan); review went to a Flash Lite model
+  global.pre = '';
+  s = await scenario(b, file, (id, kind) => kind === 'plan' ? { text: one } : kind === 'review' ? { text: done } : { text: FMT('ok', 'e') });
+  check(s.hits['gemini-4-hydrogen'] === 1 && !s.log.includes('lead_failover') && s.log.includes('review'), 'K: Hydrogen called once per job (' + s.hits['gemini-4-hydrogen'] + '), review by a cheaper lead, no failover noise');
   await s.ctx.close(); await b.close(); process.exit(fail ? 1 : 0);
 })();
