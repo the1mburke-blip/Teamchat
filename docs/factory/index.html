@@ -75,6 +75,7 @@
     <div class="workers" id="workers"></div>
   </div>
   <div class="now"><b>NOW</b><span id="now">Waiting for a prompt.</span></div>
+  <div class="gate"><b>LEAD CHAIN</b> Hydrogen → 3.5 Flash Lite → 3.1 Flash Lite → Gemma 31B → Gemma 26B · if the lead is down the next one takes over</div>
   <div class="gate"><b>QUALITY GATE</b> every worker answer must carry evidence · the lead cannot mark PASS · only you can verify</div>
 </div>
 
@@ -97,6 +98,8 @@ const MODELS = [
   { name: "Gemini 3.5 Flash Lite", role: "worker", group: "B", tag: "MID", tiers: ["small", "mid"], rpm: 15, tpm: 250000, rpd: 500, share: 0.5 },
 ];
 const LEAD = MODELS[0], WORKERS = MODELS.slice(1);
+// If the lead is down the next model takes over. Order is a judgement call (strongest first); edit it here.
+const LEAD_CHAIN = ["Gemini 4 Hydrogen", "Gemini 3.5 Flash Lite", "Gemini 3.1 Flash Lite", "Gemma 4 31B", "Gemma 4 26B"].map((n) => MODELS.find((m) => m.name === n));
 const $ = (id) => document.getElementById(id);
 const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch { return d; } }, set(k, v) { localStorage.setItem(k, JSON.stringify(v)); } };
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -250,6 +253,21 @@ async function callModel(m, prompt, actor, parse) {
     log(actor, m.name, "error", e.message); setState(m.name, "err", "error"); return [null, "error: " + e.message];
   }
 }
+function setTag(name, text) { const t = nodes[name] && nodes[name].querySelector(".tag"); if (t) t.textContent = text; }
+// Try each model in the lead chain until one gives a usable reply. The factory never waits on a downed lead.
+async function callLead(prompt, label) {
+  const why = [];
+  for (const m of LEAD_CHAIN) {
+    if (stopped) break;
+    if (m !== LEAD) { log("lead", m.name, "lead_failover", "acting as lead for " + label + " (" + why.join("; ") + ")"); setTag(m.name, "ACTING LEAD"); }
+    const [data, r] = await callModel(m, prompt, "lead");
+    if (m !== LEAD) setTag(m.name, m.tag);
+    if (data) return [data, "ok", m];
+    why.push(m.name + ": " + r);
+    if (r === "stopped") break;
+  }
+  return [null, why.join("; "), null];
+}
 const validResult = (d) => typeof d.answer === "string" && d.answer.trim() && Array.isArray(d.evidence) && d.evidence.every((x) => typeof x === "string");
 function cleanTasks(raw) {
   const seen = new Set(), out = [];
@@ -306,12 +324,17 @@ async function dispatchWithRethink(goal, tasks, results) {
     rethinks++;
     now_("Lead · " + LEAD.name + " is rethinking " + stalled.length + " stalled task(s)");
     const brief = stalled.map((r) => ({ id: r.id, tier: r.tier, prompt: String(r.prompt || "").slice(0, 600), reasons: r.error }));
-    const [rt, why] = await callModel(LEAD, RETHINK(goal, brief, workerStatus()), "lead");
-    if (!rt) { log("lead", LEAD.name, "rethink_failed", why + ". Stalled tasks stay marked stalled."); return; }
+    const [rt, why, by] = await callLead(RETHINK(goal, brief, workerStatus()), "rethink");
+    if (!rt) { // no lead reachable: rethink automatically by swapping the tier, so the task still moves
+      log("factory", "", "rethink_failed", why + ". Auto-rethink: same task, other tier.");
+      stalled.forEach((r) => { r.rethought = true; });
+      batch = stalled.map((r) => ({ id: "r" + rethinks + "-" + r.id, tier: r.tier === "small" ? "mid" : "small", prompt: r.prompt }));
+      continue;
+    }
     const dropped = Array.isArray(rt.dropped) ? rt.dropped : [];
     batch = cleanTasks(rt.tasks).map((t) => ({ ...t, id: "r" + rethinks + "-" + t.id }));
     for (const r of stalled) { r.rethought = true; const d = dropped.find((x) => x && x.id === r.id); if (d) r.dropReason = String(d.reason || "").slice(0, 300); }
-    log("lead", LEAD.name, "rethink", batch.length + " new task(s), " + dropped.length + " dropped");
+    log("lead", by.name, "rethink", batch.length + " new task(s), " + dropped.length + " dropped");
   }
 }
 function showResults(status, summary, results) {
@@ -332,11 +355,13 @@ async function runJob(goal) {
   $("results").className = "hint"; $("results").textContent = "Running…"; $("final").replaceChildren();
   log("factory", "", "job_started", "");
   now_("Lead · " + LEAD.name + " is planning");
-  const [plan, why] = await callModel(LEAD, PLAN(goal), "lead");
-  if (!plan) return showResults("BLOCKED", "Lead unavailable (" + why + "). No worker was called.", []);
-  let tasks = cleanTasks(plan.tasks);
-  if (!tasks.length) return showResults("BLOCKED", "The lead produced no valid tasks.", []);
-  log("lead", LEAD.name, "plan", tasks.length + " tasks");
+  const [plan, why, by] = await callLead(PLAN(goal), "plan");
+  let tasks = plan ? cleanTasks(plan.tasks) : [];
+  if (tasks.length) log("lead", by.name, "plan", tasks.length + " tasks");
+  else { // no lead could plan: run the goal itself as one task rather than stop
+    log("factory", "", "plan_fallback", plan ? "lead returned no valid tasks" : "no lead reachable (" + why + ")");
+    tasks = [{ id: "t1", tier: "mid", prompt: goal }];
+  }
   const results = [];
   for (let round = 1; round <= LIMITS.maxRounds; round++) {
     if (stopped) return showResults("PARTIAL", "Stopped by you.", results);
@@ -346,9 +371,9 @@ async function runJob(goal) {
     if (stopped) return showResults("PARTIAL", "Stopped by you.", results);
     now_("Lead · " + LEAD.name + " is reviewing");
     const digest = JSON.stringify(results.map((r) => ({ ...r, answer: (r.answer || "").slice(0, 1500) })));
-    const [review, rwhy] = await callModel(LEAD, REVIEW(goal, digest), "lead");
-    if (!review) return showResults("PARTIAL", "Lead review unavailable (" + rwhy + ").", results);
-    log("lead", LEAD.name, "review", review.done ? "done" : "followups");
+    const [review, rwhy, rby] = await callLead(REVIEW(goal, digest), "review");
+    if (!review) return showResults("PARTIAL", "No lead could review (" + rwhy + "). Results below are unreviewed.", results);
+    log("lead", rby.name, "review", review.done ? "done" : "followups");
     const follow = review.done ? [] : cleanTasks(review.followups);
     if (!follow.length || round === LIMITS.maxRounds) return showResults("PARTIAL", String(review.summary || "").slice(0, 600), results);
     tasks = follow;
