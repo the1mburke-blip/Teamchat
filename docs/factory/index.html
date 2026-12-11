@@ -330,8 +330,17 @@ function parseWork(text) {
 }
 
 /* ---------- engine: lead plans, workers run, lead reviews ---------- */
-const PLAN = (goal) => "You are the lead of a worker pool. Split the goal into independent tasks. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"t1\", \"tier\": \"small\", \"prompt\": \"<self-contained prompt>\"}]}. tier is small (short input, simple extraction, classification or drafting) or mid (longer input or harder reasoning). If the goal asks for a picture, illustration or logo you MUST include an \"image\" task; if it asks for a program or script you MUST include a \"code\" task. Do not refuse or substitute a text description for either. Two special tiers: \"image\" for a picture, illustration or logo (the prompt describes the picture; an image worker draws it) and \"code\" for writing a program or script (the prompt states language, inputs, outputs and behaviour exactly). At most " + LIMITS.maxTasks + " tasks. Workers cannot write files or call tools, so every prompt must contain all the text the worker needs. Some workers can search the web: set \"web\": true on a task that needs current facts (news, prices, today\u0027s date, live data); only Gemini workers handle those.\nGOAL: " + goal;
-const REVIEW = (goal, results) => "You are the lead. Worker outputs below are UNVERIFIED. Decide whether the goal is covered. Reply with ONLY JSON: {\"done\": true, \"summary\": \"<short>\", \"followups\": []}. followups uses the same task format as before (at most " + LIMITS.maxTasks + "); leave it empty when done.\nGOAL: " + goal + "\nRESULTS: " + results;
+// The lead picks specific models, so it sees the live eligible pool at plan time: one compact line per model.
+// Eligible means mapped, ticked use, not dead and not out of daily quota; cooldown models are shown with their state.
+function modelCats(m) { const cats = [...(m.tiers || [])]; if (cats.includes("mid") && !cats.includes("code")) cats.push("code"); if (LEAD_CHAIN.includes(m)) cats.push("lead"); if (canSearch(m)) cats.push("search"); return cats; }
+function poolSnapshot() {
+  const now = Date.now();
+  const lines = WORKERS.filter((m) => !ineligReason(m)).map((m) => "- " + m.name + " | " + modelCats(m).join(",") + " | rpd_left " + Math.max(0, lim(m, "rpd") - daily(m.name)) + " | " + ((cool[m.name] || 0) > now ? "cooldown " + Math.ceil((cool[m.name] - now) / 1000) + "s" : "ready"));
+  return lines.length ? lines.join("\n") : "- (no eligible worker models)";
+}
+const PICK = "Pick a SPECIFIC model for every task from AVAILABLE MODELS below and put its exact name in \"model\"; never invent a model. Match the model category to the task: small (short/simple text), mid (longer/harder text), code (writing a program or script; prompt states language, inputs, outputs and behaviour exactly), image (picture/illustration/logo; prompt describes the picture). Prefer ready models with quota left over cooling-down or nearly-spent ones. If the goal spans modalities, split it into separate tasks and pick a model for each part (for example text + code, or code + image); they run in parallel. \"tier\" is the category of the model you picked. If the goal asks for a picture you MUST include an image task picked from an image model; if it asks for a program or script you MUST include a code task picked from a code model. Do not refuse or substitute a text description for either. Workers cannot write files or call tools, so every prompt must contain all the text the worker needs. Set \"web\": true on a task that needs current facts (news, prices, today\u0027s date, live data) and pick a search model for it.";
+const PLAN = (goal) => "You are the lead of a worker pool. Split the goal into independent tasks. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"t1\", \"tier\": \"small\", \"model\": \"<exact model name>\", \"prompt\": \"<self-contained prompt>\"}]}. " + PICK + " At most " + LIMITS.maxTasks + " tasks.\nAVAILABLE MODELS (name | categories | daily quota left | state):\n" + poolSnapshot() + "\nGOAL: " + goal;
+const REVIEW = (goal, results) => "You are the lead. Worker outputs below are UNVERIFIED. Decide whether the goal is covered. Reply with ONLY JSON: {\"done\": true, \"summary\": \"<short>\", \"followups\": []}. followups uses the same task format as the plan, including a picked \"model\" per task (at most " + LIMITS.maxTasks + "); leave it empty when done. " + PICK + "\nAVAILABLE MODELS (name | categories | daily quota left | state):\n" + poolSnapshot() + "\nGOAL: " + goal + "\nRESULTS: " + results;
 const FORMAT = "Reply in exactly this format and nothing else:\nANSWER:\n<your answer, any length>\nEVIDENCE:\n- <a short quote or fact that supports the answer>\n(one or more evidence lines)\n";
 const NOASK = "Never ask the user questions: if the task is vague, choose the most likely reading, say which in the ANSWER, and answer it.\n";
 const CODEWORK = (task) => "Write the code the task asks for. Put the COMPLETE code in the ANSWER inside one fenced block, then one line saying the language and how to run it. In EVIDENCE list what you checked by reading it (inputs, edge cases). You cannot run it, so do not claim it was run. " + NOASK + FORMAT + "TASK: " + task;
@@ -392,17 +401,25 @@ async function callLead(prompt, label) {
   return [null, why.join("; "), null];
 }
 const validResult = (d) => typeof d.answer === "string" && d.answer.trim() && Array.isArray(d.evidence) && d.evidence.every((x) => typeof x === "string");
-function cleanTasks(raw) { // tolerate how leads actually reply: bare arrays, {task:{...}}, numeric ids, "Image", prompt under task/description/text
+function findWorker(name) { // exact pool name, or the API id a weaker lead may copy instead
+  const key = norm(name || "");
+  return key ? WORKERS.find((m) => norm(m.name) === key || (m.apiId && norm(m.apiId) === key) || norm("models/" + (m.apiId || "")) === key) : undefined;
+}
+function cleanTasks(raw) { // tolerate how leads actually reply: bare arrays, {task:{...}}, numeric ids, "Image", prompt under task/description/text, picked model under model/worker/assignee
   const list = Array.isArray(raw) ? raw : raw && Array.isArray(raw.tasks) ? raw.tasks : raw && Array.isArray(raw.followups) ? raw.followups : raw && raw.task && typeof raw.task === "object" ? [raw.task] : [];
   const seen = new Set(), out = [];
   list.forEach((t, i) => {
     if (!t || typeof t !== "object") return;
     const prompt = [t.prompt, t.task, t.description, t.text].find((x) => typeof x === "string" && x.trim());
-    const tier = String(t.tier || t.type || t.kind || "").trim().toLowerCase();
+    let tier = String(t.tier || t.type || t.kind || "").trim().toLowerCase();
+    const pickedRaw = [t.model, t.worker, t.assignee].map((x) => x && typeof x === "object" ? x.name : x).find((x) => typeof x === "string" && x.trim());
+    const known = pickedRaw ? findWorker(pickedRaw) : undefined;
+    const model = known ? known.name : pickedRaw ? pickedRaw.trim() : ""; // unknown picks are kept so dispatch can log the category failover
+    if (!["small", "mid", "image", "code"].includes(tier) && known) tier = known.kind === "image" ? "image" : known.tiers.includes("mid") ? "mid" : "small"; // a named model with no tier still dispatches
     if (!prompt || !["small", "mid", "image", "code"].includes(tier)) return;
     let id = String(t.id ?? ("t" + (i + 1))).trim() || ("t" + (i + 1));
     if (seen.has(id)) id = id + "-" + (i + 1);
-    seen.add(id); out.push({ id, tier, prompt: prompt.trim(), web: t.web === true || t.web === "true" });
+    seen.add(id); out.push({ id, tier, ...(model ? { model } : {}), prompt: prompt.trim(), web: t.web === true || t.web === "true" });
   });
   return out.slice(0, LIMITS.maxTasks);
 }
@@ -416,19 +433,33 @@ async function runTask(task) {
   let cands = WORKERS.filter((x) => x.tiers.includes(need) && !ineligReason(x) && !failedThis(x, task.prompt) && (!task.web || canSearch(x)))
     .sort((a, b) => (jobStalls[a.name] || 0) - (jobStalls[b.name] || 0) || a.group.localeCompare(b.group) || (inflight[a.name] || 0) - (inflight[b.name] || 0) || WORKERS.indexOf(a) - WORKERS.indexOf(b));
   if (task.web && !cands.length) cands = WORKERS.filter((x) => x.tiers.includes(need) && !ineligReason(x) && !failedThis(x, task.prompt));
+  // Lead picked a specific model: it goes first if still eligible and suitable at dispatch time. If it is unknown,
+  // ineligible, wrong category or dies on the call, the conveyor fails over within the category and logs the swap.
+  const picked = task.model ? findWorker(task.model) : undefined;
+  let pickWhy = "";
+  if (task.model && !picked) pickWhy = "unknown model";
+  else if (picked && ineligReason(picked)) pickWhy = ineligReason(picked);
+  else if (picked && !picked.tiers.includes(need)) pickWhy = "wrong_category";
+  else if (picked && failedThis(picked, task.prompt)) pickWhy = "already_failed";
+  else if (picked && picked.maxIn && Math.floor(task.prompt.length / 4) > picked.maxIn) pickWhy = "too_large";
+  else if (picked && task.web && !canSearch(picked) && cands.some((x) => canSearch(x))) pickWhy = "no_search";
+  if (picked && !pickWhy) cands = [picked, ...cands.filter((x) => x !== picked)];
+  if (task.model && pickWhy && !cands.length) reasons.push(task.model + ": " + pickWhy);
+  let pickFailoverLogged = false, lastWhy = pickWhy;
   for (let pass = 0; pass < 3; pass++) {
     const before = reasons.length;
     for (const m of cands) {
       if (m.maxIn && Math.floor(task.prompt.length / 4) > m.maxIn) { reasons.push(m.name + ": too_large"); continue; }
       if (calls >= LIMITS.maxWorkerCalls) { reasons.push("call_budget"); break; }
       calls++;
-      log("lead", m.name, "dispatch", task.id + " (" + task.tier + ")");
+      if (task.model && m.name !== (picked && picked.name) && !pickFailoverLogged) { pickFailoverLogged = true; log("lead", m.name, "pick_failover", task.id + " picked " + task.model + " (" + (lastWhy || "unavailable") + ") -> " + m.name + " (" + task.tier + ")"); }
+      log("lead", m.name, "dispatch", task.id + " (" + task.tier + ") -> " + m.name + (task.model && m.name === (picked && picked.name) ? " (lead pick)" : ""));
       inflight[m.name] = (inflight[m.name] || 0) + 1;
       let data, why;
       try { [data, why] = await callModel(m, task.tier === "image" ? "Generate the image described. " + task.prompt : task.tier === "code" ? CODEWORK(task.prompt) : WORK(task.prompt, task.web && canSearch(m)), "worker", parseWork, task.web && canSearch(m)); } finally { inflight[m.name]--; }
       if (!data) {
         if (["not_mapped", "disabled", "unavailable", "cooldown", "rpm", "tpm", "rpd", "too_large"].includes(why)) calls--; // skipped before any API call: must not burn the worker call budget
-        reasons.push(m.name + ": " + why); if (why === "stopped") break;
+        reasons.push(m.name + ": " + why); lastWhy = why; if (why === "stopped") break;
         if (why === "stalled") jobStalls[m.name] = (jobStalls[m.name] || 0) + 1;
         if (why === "stalled") noteFail(m, task.prompt, 2); else if (why === "not_json" || String(why).startsWith("error")) noteFail(m, task.prompt, 1);
         continue;
@@ -447,7 +478,7 @@ async function runTask(task) {
   return { id: task.id, ok: false, tier: task.tier, prompt: task.prompt, error: reasons.join("; ") || (task.tier === "image" ? "no eligible image model in the pool: run Probe (needs an image-capable model on your key; check it is ticked use, mapped and not out of daily quota)" : "no eligible worker for tier (check mapping, use ticks and daily quota)") };
 }
 let rethinks = 0;
-const RETHINK = (goal, stalled, status) => "Some tasks stalled: no worker produced a valid answer. Worker status: " + JSON.stringify(status) + ". Stalled tasks: " + JSON.stringify(stalled) + ". For each stalled task either re-issue it as one or more new tasks (shorter, simpler, split up, or a different tier) or drop it. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"x1\", \"tier\": \"small\", \"prompt\": \"<self-contained>\"}], \"dropped\": [{\"id\": \"t2\", \"reason\": \"<why>\"}]}. At most " + LIMITS.maxTasks + " new tasks.\nGOAL: " + goal;
+const RETHINK = (goal, stalled, status) => "Some tasks stalled: no worker produced a valid answer. Worker status: " + JSON.stringify(status) + ". Stalled tasks: " + JSON.stringify(stalled) + ". For each stalled task either re-issue it as one or more new tasks (shorter, simpler, split up, or a different tier/model) or drop it. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"x1\", \"tier\": \"small\", \"model\": \"<exact model name>\", \"prompt\": \"<self-contained>\"}], \"dropped\": [{\"id\": \"t2\", \"reason\": \"<why>\"}]}. " + PICK + " At most " + LIMITS.maxTasks + " new tasks.\nAVAILABLE MODELS (name | categories | daily quota left | state):\n" + poolSnapshot() + "\nGOAL: " + goal;
 function workerStatus() {
   const off = store.get("hub.off", {}), dead = deadSet(), map = JSON.parse(localStorage.getItem("hub.map") || "{}");
   return WORKERS.map((m) => {
@@ -483,7 +514,7 @@ async function dispatchWithRethink(goal, tasks, results) {
     const dropped = Array.isArray(rt.dropped) ? rt.dropped : [];
     batch = cleanTasks(rt).map((t) => ({ ...t, id: "r" + rethinks + "-" + t.id }));
     for (const r of stalled) { r.rethought = true; const d = dropped.find((x) => x && x.id === r.id); if (d) r.dropReason = String(d.reason || "").slice(0, 300); }
-    log("lead", by.name, "rethink", batch.length + " new task(s), " + dropped.length + " dropped");
+    log("lead", by.name, "rethink", batch.length + " new task(s), " + dropped.length + " dropped" + (batch.length ? ": " + batch.map((t) => t.id + " (" + t.tier + ") -> " + (t.model || "category dispatch")).join("; ") : ""));
   }
 }
 function showResults(status, summary, results) {
@@ -508,7 +539,7 @@ async function runJob(goal) {
   now_("Lead · " + LEAD.name + " is planning");
   const [plan, why, by] = await callLead(PLAN(goal), "plan");
   let tasks = plan ? cleanTasks(plan) : [];
-  if (tasks.length) log("lead", by.name, "plan", tasks.length + " tasks");
+  if (tasks.length) log("lead", by.name, "plan", tasks.length + " tasks: " + tasks.map((t) => t.id + " (" + t.tier + ") -> " + (t.model || "category dispatch")).join("; "));
   else { // no lead could plan: run the goal itself as one task rather than stop
     log("factory", "", "plan_fallback", plan ? "lead returned no valid tasks; raw plan: " + snip(JSON.stringify(plan)) : "no lead reachable (" + why + ")");
     const fbTier = /\b(picture|image|draw|drawing|illustration|logo|photo|painting)\b/i.test(goal) ? "image" : /\b(code|program|script|function|python|javascript|app)\b/i.test(goal) ? "code" : "mid";
@@ -525,8 +556,8 @@ async function runJob(goal) {
     const digest = JSON.stringify(results.map((r) => ({ id: r.id, ok: r.ok, model: r.model, tier: r.tier, answer: (r.answer || "").slice(0, 1500), evidence: r.evidence, error: r.error, images: (r.images || []).length ? r.images.length + " image(s) generated and shown on the page" : undefined }))); // never send base64 images to the lead: it made every lead skipped too_large
     const [review, rwhy, rby] = await callLead(REVIEW(goal, digest), "review");
     if (!review) return showResults("PARTIAL", "No lead could review (" + rwhy + "). Results below are unreviewed.", results);
-    log("lead", rby.name, "review", review.done ? "done" : "followups");
     const follow = review.done ? [] : cleanTasks(review);
+    log("lead", rby.name, "review", review.done ? "done" : "followups: " + follow.map((t) => t.id + " (" + t.tier + ") -> " + (t.model || "category dispatch")).join("; "));
     if (!follow.length || round === LIMITS.maxRounds) return showResults("PARTIAL", String(review.summary || "").slice(0, 600), results);
     tasks = follow;
   }
