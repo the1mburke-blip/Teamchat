@@ -5,7 +5,7 @@
 const fs = require('fs');
 const html = fs.readFileSync(process.argv[2] || 'docs/factory/index.html', 'utf8');
 const pure = html.split('/*PURE')[1].split('/*ENDPURE*/')[0].split('\n').slice(1).join('\n');
-const H = new Function(pure + '; return { isImageModel, isImagen, groupOf, usableModels, badDefault, defaultTicks, defaultOrchestrator, orchestratorCandidates, migrateSelection, errorSummary, sortImageIds, requestBody, parseResponse, parsePlan, assignTasks, clip };')();
+const H = new Function(pure + '; return { isImageModel, isImagen, groupOf, usableModels, badDefault, defaultTicks, defaultOrchestrator, orchestratorCandidates, migrateSelection, errorSummary, sortImageIds, requestBody, parseResponse, parsePlan, assignTasks, clip, planPromptFor, clonePromptFor, reviewPromptFor, buildBundle };')();
 let bad = 0; const check = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) bad++; };
 
 check(H.isImageModel('gemini-2.5-flash-image') && !H.isImageModel('gemini-3.5-flash') && !H.isImageModel('imagen-4.0-generate-001'), 'image model detection');
@@ -53,5 +53,31 @@ check(imgJob[0].model === 'gemini-2.5-flash-image', 'image task assigned to non-
 check(H.errorSummary(400, JSON.stringify({ error: { message: 'Image generation is not available in your country.' } }), 'gemini-2.0-flash-preview-image-generation') === 'HTTP 400 \u00b7 gemini-2.0-flash-preview-image-generation \u00b7 image generation not available in your country (try Nano Banana / non-preview flash-image)', 'error summary: country-block 400 translated to one line');
 check(H.clip('x'.repeat(50), 10).includes('[truncated]'), 'review digest truncation');
 check(!/hub\.map|hub\.dead|hub\.off|ANSWER:|temperature\s*:|probeCall/i.test(html), 'no mapping/dead/off/ANSWER-format/temperature/probe layers in page');
+
+// code factory mode (Michael 15:30 GMT: forget image, code factory as fallback for Claude)
+const codePlan = H.parsePlan('[{"filename":"cli.py","prompt":"argparse entry, imports core.run"},{"filename":"core.py","prompt":"exports run(args)"}]', 'build a python CLI', 4);
+check(!codePlan.fallback && codePlan.tasks[0].filename === 'cli.py' && codePlan.tasks[1].filename === 'core.py', 'code plan parse: filename carried per task');
+const codeJobs = H.assignTasks(codePlan.tasks, ['gemini-3.5-flash-lite'], false);
+check(codeJobs[0].filename === 'cli.py' && codeJobs[1].filename === 'core.py', 'assignTasks carries filename to clone job');
+check(H.planPromptFor('code', 'build x', 4).includes('BY FILE OR MODULE') && H.planPromptFor('code', 'build x', 4).includes('filename'), 'code plan prompt: split by file, filename in JSON');
+check(!H.planPromptFor('general', 'goal', 3).includes('BY FILE'), 'general plan prompt unchanged');
+const cp = H.clonePromptFor('code', { filename: 'core.py', prompt: 'exports run(args)' });
+check(cp.includes('COMPLETE file core.py') && cp.includes('No placeholders') && cp.includes('ONE fenced code block') && cp.includes('exports run(args)'), 'clone prompt: complete file, no stubs, one fenced block');
+check(H.clonePromptFor('general', { prompt: 'do it' }) === 'do it', 'general clone prompt is the raw task');
+const rp = H.reviewPromptFor('code', 'build x', 'CLONE 1');
+check(rp.includes('FILE LIST') && rp.includes('INTEGRATION GAPS') && rp.includes('RUN INSTRUCTIONS') && rp.includes('UNTESTED'), 'code review prompt: file list, connections, gaps, untested honesty');
+const bundle = H.buildBundle({ mode: 'code', goal: 'build a python CLI', planText: 'Clone 1 — cli.py: entry',
+  results: [
+    { clone: 1, filename: 'cli.py', model: 'gemini-3.5-flash-lite', prompt: 'entry', text: '```python\nprint(1)\n```\nnotes' },
+    { clone: 2, filename: 'core.py', model: 'gemma-4-31b', prompt: 'core', text: 'def run(a): pass' },
+    { clone: 3, filename: 'bad.py', model: 'gemma-4-26b', prompt: 'bad', text: '', error: 'HTTP 429 limit 0' },
+  ],
+  assembly: 'FILE LIST: cli.py, core.py' });
+check(bundle.includes('# Code factory bundle') && bundle.includes('## Goal') && bundle.includes('build a python CLI') && bundle.includes('## Plan'), 'bundle: title, goal, plan');
+check(bundle.includes('## Clone 1 — cli.py') && bundle.includes('```python\nprint(1)\n```'), 'bundle: fenced clone file kept as-is with filename header');
+check(bundle.includes('## Clone 2 — core.py') && bundle.includes('```\ndef run(a): pass\n```'), 'bundle: unfenced clone output wrapped in fence');
+check(bundle.includes('FAILED: HTTP 429 limit 0') && bundle.includes('## Assembly (orchestrator)') && bundle.includes('Untested'), 'bundle: failures + assembly + untested note');
+check(/id="modecode"/.test(html) && /id="download"/.test(html) && /id="copyfinal"/.test(html) && /value="4"/.test(html), 'page: code mode toggle, download + copy buttons, clones default 4');
+
 console.log(bad ? bad + ' FAILURES' : 'all checks passed');
 process.exit(bad ? 1 : 0);

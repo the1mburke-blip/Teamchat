@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gemini Factory — orchestrator + executor clones</title>
+<title>Gemini Code Factory — orchestrator + executor clones</title>
 <style>
   :root { --bg:#0d1117; --card:#161b22; --line:#30363d; --text:#e6edf3; --mute:#8b949e; --ok:#3fb950; --bad:#f85149; --warn:#d29922; --accent:#2f81f7; }
   * { box-sizing:border-box; }
@@ -42,13 +42,17 @@
   #log { font-family:ui-monospace, monospace; font-size:13px; color:var(--mute); white-space:pre-wrap; }
   details summary { cursor:pointer; color:var(--mute); }
   .grid { display:grid; grid-template-columns:1fr 110px; gap:10px; }
+  .modes { display:flex; gap:8px; margin-bottom:12px; }
+  .modes button { flex:1; background:transparent; color:var(--mute); border:1px solid var(--line); }
+  .modes button.on { background:var(--accent); color:#fff; border-color:var(--accent); font-weight:600; }
+  .filehead { font-family:ui-monospace, monospace; color:var(--ok); margin-bottom:6px; word-break:break-all; }
   @media (max-width:560px) { .grid { grid-template-columns:1fr; } }
 </style>
 </head>
 <body>
 <main>
   <h1>Gemini Factory</h1>
-  <p class="sub">One orchestrator, many executor clones. The orchestrator splits your goal, clones work it in parallel — same model cloned, or spread across models — then the orchestrator checks their work and assembles the final answer. Raw responses, errors verbatim, nothing locked out.</p>
+  <p class="sub">Code factory: fallback code production when Claude allowance is out. One orchestrator splits the build by file, executor clones write complete files in parallel, the orchestrator assembles and flags integration gaps. Download the bundle and apply it. Clones cannot run code or commit — output is untested until you run it.</p>
 
   <section>
     <h2>1 · API key</h2>
@@ -75,22 +79,31 @@
 
   <section>
     <h2>3 · Factory</h2>
+    <div class="modes" role="tablist" aria-label="Factory mode">
+      <button id="modecode" class="on" type="button">Code factory</button>
+      <button id="modegeneral" type="button">General</button>
+    </div>
     <div class="grid">
       <label>Orchestrator (plans + reviews)
         <select id="orchestrator"></select>
       </label>
       <label>Executor clones (1–10)
-        <input type="number" id="clones" min="1" max="10" value="3">
+        <input type="number" id="clones" min="1" max="10" value="4">
       </label>
     </div>
     <p class="status">Clones spread across your ticked executor models in order — tick one model and every clone is that model. This burns tokens: plan + one call per clone + review. Usage is shown, not capped.</p>
-    <textarea id="goal" placeholder="The goal. The orchestrator splits it; clones do the middle; the orchestrator assembles the answer."></textarea>
-    <label style="display:flex;gap:8px;align-items:center;margin:12px 0;cursor:pointer">
+    <textarea id="goal" placeholder="The build. e.g. build a python CLI that… The orchestrator splits it by file; clones write complete files; you download the bundle."></textarea>
+    <label id="imageoutrow" style="display:none;gap:8px;align-items:center;margin:12px 0;cursor:pointer">
       <input type="checkbox" id="imageout" style="width:18px;height:18px">
       Image output for every clone (the orchestrator can also mark single tasks as image)
     </label>
-    <button id="run">Run factory</button>
+    <button id="run">Run code factory</button>
     <p class="status" id="runstatus"></p>
+    <div class="row">
+      <button id="download" class="ghost" disabled>Download bundle (.md)</button>
+      <button id="copyfinal" class="ghost" disabled>Copy final answer</button>
+      <span class="status" id="bundlestatus"></span>
+    </div>
   </section>
 
   <div id="final"></div>
@@ -199,12 +212,12 @@ function parsePlan(text, goal, n) { // orchestrator's JSON task list; ANY failur
     const start = String(text).indexOf("["), end = String(text).lastIndexOf("]");
     if (start < 0 || end <= start) throw new Error("no array");
     const arr = JSON.parse(String(text).slice(start, end + 1));
-    const tasks = arr.map((t) => typeof t === "string" ? { prompt: t, image: false }
-      : { prompt: String(t.prompt || t.task || t.text || ""), image: !!(t.image || t.tier === "image") })
+    const tasks = arr.map((t) => typeof t === "string" ? { prompt: t, image: false, filename: "" }
+      : { prompt: String(t.prompt || t.task || t.text || ""), image: !!(t.image || t.tier === "image"), filename: String(t.filename || t.file || t.path || "") })
       .filter((t) => t.prompt.trim());
     if (!tasks.length) throw new Error("empty");
     return { tasks: tasks.slice(0, Math.max(n, tasks.length)), fallback: false };
-  } catch { return { tasks: Array.from({ length: n }, () => ({ prompt: goal, image: false })), fallback: true }; }
+  } catch { return { tasks: Array.from({ length: n }, () => ({ prompt: goal, image: false, filename: "" })), fallback: true }; }
 }
 // EEA reality (Michael, Ireland): older/preview image models 400 "Image generation is not available
 // in your country"; Nano Banana (gemini-2.5-flash-image, non-preview) reportedly works in the EEA.
@@ -216,10 +229,52 @@ function assignTasks(tasks, executorIds, imageAll) { // clone i takes task i; im
   return tasks.map((t, i) => {
     const image = !!(imageAll || t.image);
     const model = image && imageIds.length ? imageIds[i % imageIds.length] : executorIds[i % executorIds.length];
-    return { clone: i + 1, prompt: t.prompt, image, model };
+    return { clone: i + 1, prompt: t.prompt, image, model, filename: t.filename || "" };
   });
 }
 const clip = (s, n) => String(s || "").length > n ? String(s).slice(0, n) + "\n…[truncated]" : String(s || "");
+// Code factory (Michael 15:30 GMT): fallback code production when Claude allowance is out.
+// Orchestrator splits BY FILE so clones' files fit together; clones write complete files;
+// assembly is honest that nothing was run or committed.
+function planPromptFor(mode, goal, n) {
+  if (mode !== "code") return "You are the orchestrator of a small factory. Split this goal into exactly " + n + " independent tasks for executor clones working in parallel. " +
+    "Reply with ONLY a JSON array, no other text: [{\"prompt\": \"the full task for one clone, self-contained\", \"image\": false}] — set \"image\": true only for a task that must produce a picture.\n\nGOAL:\n" + goal;
+  return "You are the orchestrator of a code factory. Split this build into at most " + n + " executor clone tasks, BY FILE OR MODULE: each task produces exactly ONE complete file. " +
+    "Decide the file list, language, and shared conventions first, so the files fit together without the clones seeing each other. " +
+    "Reply with ONLY a JSON array, no other text: [{\"filename\": \"path/to/file.py\", \"prompt\": \"complete spec for this one file: language, exact interface/exports (function/class names and signatures), inputs and outputs, what it imports from sibling files (exact names), shared conventions (naming, error handling, config), and behaviour/edge cases. Self-contained: the clone sees only this prompt.\"}]. " +
+    "Every prompt must repeat the shared conventions and the exact interfaces of sibling files it depends on. No task may ask for a picture.\n\nBUILD:\n" + goal;
+}
+function clonePromptFor(mode, task) {
+  if (mode !== "code") return task.prompt;
+  return "Write the COMPLETE file" + (task.filename ? " " + task.filename : "") + " exactly as specified below. No placeholders, no TODOs, no stubs, no 'rest of code here' — every function fully implemented. " +
+    "Put the complete code in ONE fenced code block, then brief notes after it (how it connects to sibling files, anything you assumed). " +
+    "You cannot run code, so do not claim it was tested.\n\nFILE SPEC:\n" + task.prompt;
+}
+function reviewPromptFor(mode, goal, digest) {
+  if (mode !== "code") return "You are the orchestrator. Your executor clones worked in parallel on this goal:\n\nGOAL:\n" + goal +
+    "\n\nCLONE OUTPUTS:\n" + digest +
+    "\n\nNow produce the final assembled answer to the goal, using the clones' work. Then add a short section: what each clone contributed, and any disagreements or failures between them. Be direct; do not invent work the clones did not do.";
+  return "You are the orchestrator of a code factory. Your executor clones each wrote one file, in parallel, without seeing each other.\n\nBUILD:\n" + goal +
+    "\n\nCLONE FILES:\n" + digest +
+    "\n\nAssemble the handoff. Include, in order: 1) FILE LIST — every file the clones produced; 2) HOW THEY CONNECT — imports, interfaces, data flow between files; " +
+    "3) RUN INSTRUCTIONS — exact commands to install/run; 4) INTEGRATION GAPS AND CONFLICTS — mismatched names/signatures between clones, missing files, duplicated logic, anything that will break when the files are put together (name the files); " +
+    "5) STILL NEEDS TESTING — what to run first and what is most likely to fail. Be honest: the clones could not run code or commit anything, so this code is UNTESTED. " +
+    "Do not rewrite the clones' files and do not invent work they did not do.";
+}
+function buildBundle(b) { // the handoff artefact: one .md Michael/Muse can apply when Claude is out
+  const lines = ["# " + (b.mode === "code" ? "Code factory" : "Factory") + " bundle", "", "## Goal", "", b.goal, "",
+    "## Plan", "", b.planText || "(no plan)", ""];
+  for (const r of b.results || []) {
+    lines.push("## Clone " + r.clone + (r.filename ? " — " + r.filename : "") + " (" + r.model + ")", "",
+      "Task: " + r.prompt, "");
+    if (r.error && !r.text) lines.push("FAILED: " + r.error, "");
+    else if (String(r.text || "").includes("```")) lines.push(String(r.text).trim(), "");
+    else lines.push("```", String(r.text || "").trim(), "```", "");
+  }
+  lines.push("## Assembly (orchestrator)", "", b.assembly || "(no assembly — orchestrator review failed)", "",
+    "---", "Untested: clones cannot run code or commit. Run it before trusting it.", "");
+  return lines.join("\n");
+}
 /*ENDPURE*/
 
 /* ---------- key: same hub.key slot as the old page, so a saved key carries over ---------- */
@@ -280,6 +335,39 @@ $("filter").oninput = renderModels;
 $("selall").onclick = () => { TICKS = new Set(MODELS.map((m) => m.id)); saveTicks(); renderModels(); };
 $("selnone").onclick = () => { TICKS = new Set(); saveTicks(); renderModels(); };
 $("orchestrator").onchange = () => localStorage.setItem("hub.orchestrator", $("orchestrator").value);
+
+/* ---------- mode: code factory is the featured default; image forgotten in code mode ---------- */
+let MODE = localStorage.getItem("hub.mode") === "general" ? "general" : "code";
+function setMode(mode) {
+  MODE = mode; localStorage.setItem("hub.mode", mode);
+  $("modecode").classList.toggle("on", mode === "code");
+  $("modegeneral").classList.toggle("on", mode === "general");
+  $("imageoutrow").style.display = mode === "code" ? "none" : "flex";
+  if (mode === "code") $("imageout").checked = false;
+  $("run").textContent = mode === "code" ? "Run code factory" : "Run factory";
+  $("goal").placeholder = mode === "code"
+    ? "The build. e.g. build a python CLI that… The orchestrator splits it by file; clones write complete files; you download the bundle."
+    : "The goal. The orchestrator splits it; clones do the middle; the orchestrator assembles the answer.";
+}
+$("modecode").onclick = () => setMode("code");
+$("modegeneral").onclick = () => setMode("general");
+setMode(MODE);
+
+/* ---------- bundle download + copy: the handoff artefact ---------- */
+let LAST_BUNDLE = "", LAST_FINAL = "";
+$("download").onclick = () => {
+  if (!LAST_BUNDLE) return;
+  const url = URL.createObjectURL(new Blob([LAST_BUNDLE], { type: "text/markdown" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = (MODE === "code" ? "code-factory" : "factory") + "-bundle.md"; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  $("bundlestatus").textContent = "bundle downloaded";
+};
+$("copyfinal").onclick = async () => {
+  if (!LAST_FINAL) return;
+  try { await navigator.clipboard.writeText(LAST_FINAL); $("bundlestatus").textContent = "final answer copied"; }
+  catch { $("bundlestatus").textContent = "copy blocked by browser — use Download bundle"; }
+};
 
 async function loadModels() {
   const key = getKey(); if (!key) { $("modelstatus").textContent = "Save a key first."; return; }
@@ -374,24 +462,26 @@ $("run").onclick = async () => {
   if (!goal) return ($("runstatus").textContent = "Write the goal first.");
   if (!executors.length) return ($("runstatus").textContent = "Tick at least one executor model.");
   running = true; $("run").disabled = true; CALLS = 0; TOKENS = 0;
+  LAST_BUNDLE = ""; LAST_FINAL = ""; $("download").disabled = true; $("copyfinal").disabled = true; $("bundlestatus").textContent = "";
   $("final").replaceChildren(); $("plan").replaceChildren(); $("results").replaceChildren(); $("log").textContent = "";
   try {
     // 1 · orchestrator splits the goal
     $("runstatus").textContent = "Orchestrator " + orch + " is splitting the goal into " + n + " clone tasks…";
     const planCard = makeCard($("plan"), "Orchestrator plan · " + orch);
-    const planPrompt = "You are the orchestrator of a small factory. Split this goal into exactly " + n + " independent tasks for executor clones working in parallel. " +
-      "Reply with ONLY a JSON array, no other text: [{\"prompt\": \"the full task for one clone, self-contained\", \"image\": false}] — set \"image\": true only for a task that must produce a picture.\n\nGOAL:\n" + goal;
+    const planPrompt = planPromptFor(MODE, goal, n);
     const planCall = await callOrchestrator(orch, planPrompt, "plan");
     const planRes = planCall.r;
     const plan = planRes.ok ? parsePlan(planRes.text, goal, n) : parsePlan("", goal, n);
-    fillCard(planCard, "orchestrator plan", planRes.ok ? { ...planRes, attempts: planCall.attempts, text: plan.tasks.map((t, i) => "Clone " + (i + 1) + (t.image ? " [image]" : "") + ": " + t.prompt).join("\n\n") } : { ...planRes, attempts: planCall.attempts },
+    fillCard(planCard, "orchestrator plan", planRes.ok ? { ...planRes, attempts: planCall.attempts, text: plan.tasks.map((t, i) => "Clone " + (i + 1) + (t.filename ? " — " + t.filename : "") + (t.image ? " [image]" : "") + ": " + t.prompt).join("\n\n") } : { ...planRes, attempts: planCall.attempts },
       (planCall.model !== orch ? "orchestrator failed over to " + planCall.model + " · " : "") +
       (plan.fallback ? "plan unusable — whole goal sent to every clone" : plan.tasks.length + " tasks"));
+    const planText = plan.tasks.map((t, i) => "Clone " + (i + 1) + (t.filename ? " — " + t.filename : "") + ": " + t.prompt).join("\n\n");
 
     // 2 · clones execute in parallel; a failed clone retries across the remaining ticked models
-    const jobs = assignTasks(plan.tasks, executors, $("imageout").checked);
+    const jobs = assignTasks(plan.tasks, executors, MODE === "code" ? false : $("imageout").checked)
+      .map((j) => MODE === "code" ? { ...j, image: false } : j);
     $("runstatus").textContent = jobs.length + " clones working in parallel…";
-    const cards = jobs.map((j) => makeCard($("results"), "Clone " + j.clone + " · " + j.model + (j.image ? " · image" : ""), j.prompt));
+    const cards = jobs.map((j) => makeCard($("results"), "Clone " + j.clone + (j.filename ? " · " + j.filename : "") + " · " + j.model + (j.image ? " · image" : ""), j.prompt));
     const results = await Promise.all(jobs.map(async (j, i) => {
       const start = executors.indexOf(j.model);
       const rotated = executors.slice(start).concat(executors.slice(0, start));
@@ -399,7 +489,7 @@ $("run").onclick = async () => {
       const attempts = [];
       let r = null, usedModel = j.model;
       for (const id of order) {
-        r = await callModel(id, j.prompt, j.image); usedModel = id;
+        r = await callModel(id, clonePromptFor(MODE, j), j.image); usedModel = id;
         if (r.ok) break;
         attempts.push(id + " failed: " + r.error);
         log("Clone " + j.clone + " · " + id + " failed (" + r.error + ")" + (id !== order[order.length - 1] ? " -> next ticked model" : ""));
@@ -412,14 +502,16 @@ $("run").onclick = async () => {
     // 3 · orchestrator reviews everything and assembles the final answer
     $("runstatus").textContent = "Orchestrator is reviewing the clones' work…";
     const finalCard = makeCard($("final"), "Final answer · orchestrator " + orch, null, true);
-    const digest = results.map((x) => "CLONE " + x.clone + " (" + x.model + ", task: " + clip(x.prompt, 300) + ")\n" +
+    const digest = results.map((x) => "CLONE " + x.clone + (x.filename ? " — " + x.filename : "") + " (" + x.model + ", task: " + clip(x.prompt, 300) + ")\n" +
       (x.r.ok ? clip(x.r.text, 2000) + (x.r.images && x.r.images.length ? "\n[" + x.r.images.length + " image(s) produced and shown on the page]" : "") : "FAILED: " + clip(x.r.error, 300))).join("\n\n---\n\n");
-    const reviewPrompt = "You are the orchestrator. Your executor clones worked in parallel on this goal:\n\nGOAL:\n" + goal +
-      "\n\nCLONE OUTPUTS:\n" + digest +
-      "\n\nNow produce the final assembled answer to the goal, using the clones' work. Then add a short section: what each clone contributed, and any disagreements or failures between them. Be direct; do not invent work the clones did not do.";
+    const reviewPrompt = reviewPromptFor(MODE, goal, digest);
     const reviewCall = await callOrchestrator(planCall.model, reviewPrompt, "review");
     fillCard(finalCard, "orchestrator review", { ...reviewCall.r, attempts: reviewCall.attempts },
       reviewCall.model !== orch ? "orchestrator " + reviewCall.model : "");
+    LAST_FINAL = reviewCall.r.ok ? reviewCall.r.text : "";
+    LAST_BUNDLE = buildBundle({ mode: MODE, goal, planText, assembly: LAST_FINAL,
+      results: results.map((x) => ({ clone: x.clone, filename: x.filename, model: x.model, prompt: x.prompt, text: x.r.text || "", error: x.r.error || "" })) });
+    $("download").disabled = false; $("copyfinal").disabled = !LAST_FINAL;
     const okCount = results.filter((x) => x.r.ok).length;
     $("runstatus").textContent = "Done · " + okCount + "/" + results.length + " clones answered · " + CALLS + " API calls · " + TOKENS + " tokens reported.";
   } finally { running = false; $("run").disabled = false; }
