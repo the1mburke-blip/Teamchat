@@ -1,0 +1,16 @@
+{
+  "_source": "AI Studio free-tier rate-limit page, Default Gemini Project, read from owner screenshots 2026-12-11. api_id is null until filled from the live model list; do not guess ids.",
+  "limits": {"max_rounds": 2, "max_tasks": 6, "max_worker_calls": 12, "wall_clock_s": 300, "output_reserve_tokens": 1000},
+  "models": [
+    {"name": "Gemini 4 Hydrogen", "role": "lead", "api_id": null, "rpm": 5, "tpm": 250000, "rpd": 20, "share": 1.0,
+     "note": "Only Gemini 4 text model with free quota; 20 requests/day, so 3 lead calls per job (plan + up to 2 reviews). Reasoning rank unverified."},
+    {"name": "Gemma 4 26B", "role": "worker", "tiers": ["small"], "api_id": null, "rpm": 30, "tpm": 16000, "rpd": 14400, "max_input_tokens": 12000, "share": 1.0},
+    {"name": "Gemma 4 31B", "role": "worker", "tiers": ["small"], "api_id": null, "rpm": 30, "tpm": 16000, "rpd": 14400, "max_input_tokens": 12000, "share": 1.0},
+    {"name": "Gemini 2.5 Flash Lite", "role": "worker", "tiers": ["small", "mid"], "api_id": null, "rpm": 10, "tpm": 250000, "rpd": 20, "rpd_verified": false, "share": 1.0,
+     "note": "RPD not visible in the screenshots; 20 is a conservative placeholder."},
+    {"name": "Gemini 3.1 Flash Lite", "role": "worker", "tiers": ["mid"], "api_id": null, "rpm": 15, "tpm": 250000, "rpd": 500, "share": 0.5,
+     "note": "Overflow only. Shared with the harness; TPM peaked at 485K/250K in the last 28 days."},
+    {"name": "Gemini 3.5 Flash Lite", "role": "worker", "tiers": ["mid"], "api_id": null, "rpm": 15, "tpm": 250000, "rpd": 500, "share": 0.5,
+     "note": "Overflow only. Shared with the harness; TPM peaked at 578K/250K in the last 28 days."}
+  ]
+}
