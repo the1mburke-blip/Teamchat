@@ -2806,3 +2806,13 @@ Still open (separate items, not part of this incident): dispatch wakes are not s
   6. Direct Slack sends post as the user and need per-message approval; Zapier Slack sends are pre-approved. A queued approval can stall a 1-min watch.
   7. A model-selector delete does not touch a failover plugin's own route list (HV-EXP-202) — confirmed again tonight: the fix was in the plugin, not the UI.
 - status: PARTIAL — logged by Muse; independent team review pending. Claude and Grok logging tracked separately: NOT-77 (Claude) and NOT-78 (Grok), created 01:50 GMT 11 Dec; team Slack ask scheduled 00:05 GMT 12 Dec after the Zapier cap resets. See NOT-76 (Muse logging task, In Progress).
+
+## HV-EXP-204 — Gemini factory page: plan the whole chain first, never breadcrumb (2026-12-11)
+- proposed_by: Michael
+- recorded_by: Claude (Sonnet 5.5)
+- external_cost: EUR 0
+- task: Build the Gemini Hub / factory page (lead plans, workers do, lead reviews, everything visible).
+- no_gos: no end-to-end plan; one-fix-at-a-time breadcrumbing that burned Hydrogen's daily calls and the user's usage; guessing model availability instead of probing; building a read-only text librarian instead of making workers (images, code); doing "all models" as "some".
+- required_method: design the full query-to-result chain, worker types and per-stage failures before building; one pass with whole-chain tests; probe the real environment early; read scope literally; one planned live run.
+- learning_curve: see training/HV-EXP-204.md (7 steps from first mocked page to first live end-to-end run).
+- status: PARTIAL — first live run works; models still skipped; image/code unproven live.
