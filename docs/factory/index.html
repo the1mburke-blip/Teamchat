@@ -56,6 +56,11 @@
     <button id="savekey">Save</button><button id="loadmodels">Load models</button><button id="forget">Forget key</button>
   </div>
   <div class="hint">Stays in this browser (localStorage) and is sent only to Google. Never committed, never shown on the page. Free-tier prompts may be used by Google to improve its products: don't enter secrets or private data.</div>
+  <details style="margin-top:8px"><summary>Probe models</summary>
+    <div class="row" style="margin-top:6px"><button id="probe">Probe all models</button><label class="hint"><input type="checkbox" id="probesearch" checked style="width:auto"> also test web search</label></div>
+    <div id="probestatus" class="hint"></div><div id="proberesult"></div>
+    <div class="hint">Sends one tiny test call (about 10 tokens) to every Gemini and Gemma model your key can see, then shows which work, which are refused and Google's reason. Uses a little of each model's free daily quota. Models that are refused or missing on your tier are switched off for the factory; web search is turned off for models that refuse it.</div>
+  </details>
   <details style="margin-top:8px"><summary>Model mapping</summary><div class="map" id="map"></div><div class="hint">Auto-matched from your key's model list. Fix any wrong match; an unmatched model is skipped. Untick "use" for any model your tier doesn't include. A model that returns 403/404 is switched off automatically until you press Load models.</div></details>
 </div>
 
@@ -215,12 +220,7 @@ async function generateRaw(apiName, prompt, signal, m, allowSearch) {
     let wait = Number(res.headers.get("Retry-After")) || 0;
     if (!wait) { const mm = /"retryDelay":\s*"(\d+(?:\.\d+)?)s"/.exec(txt); wait = mm ? Number(mm[1]) : 60; }
     // Say WHY Google refused: which quota (per minute / per day / per project) and its own message. Without this a 429 is unexplainable.
-    let detail = "";
-    try {
-      const e = JSON.parse(txt).error || {}, v = [];
-      for (const d of e.details || []) for (const x of d.violations || []) v.push(x.quotaId || x.quotaMetric || "");
-      detail = (v.filter(Boolean).join(",") + " " + String(e.message || "")).replace(/\s+/g, " ").trim().slice(0, 220);
-    } catch (_) { detail = snip(txt); }
+    const detail = reasonOf(txt);
     throw new RateLimited(wait, detail);
   }
   if (useSearch && (res.status === 400 || res.status === 403)) {
@@ -249,6 +249,24 @@ function repairJson(str) { // escape raw newlines/tabs that models put inside JS
   return out;
 }
 class Stalled extends Error {}
+function reasonOf(txt) { // Google's own words for a refusal: quota id(s) + message
+  try {
+    const e = JSON.parse(txt).error || {}, v = [];
+    for (const d of e.details || []) for (const x of d.violations || []) v.push(x.quotaId || x.quotaMetric || "");
+    return (v.filter(Boolean).join(",") + " " + String(e.message || "")).replace(/\s+/g, " ").trim().slice(0, 220);
+  } catch (_) { return snip(txt); }
+}
+async function listModels(key) {
+  let list = [], token = "";
+  do {
+    const res = await fetch(API + "models?pageSize=200" + (token ? "&pageToken=" + token : ""), { headers: { "x-goog-api-key": key } });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    list = list.concat((data.models || []).filter((x) => (x.supportedGenerationMethods || []).includes("generateContent")));
+    token = data.nextPageToken || "";
+  } while (token);
+  return list;
+}
 async function generate(apiName, prompt, m, allowSearch) { // a worker that never answers is a stall, not a hang
   const c = new AbortController(); let timedOut = false;
   const onAbort = () => c.abort(); ctl.signal.addEventListener("abort", onAbort);
@@ -495,14 +513,7 @@ async function loadModels() {
   const key = store.get("hub.key", ""); if (!key) return ($("status").textContent = "Save a key first.");
   $("status").textContent = "Loading models…";
   try {
-    let list = [], token = "";
-    do {
-      const res = await fetch(API + "models?pageSize=200" + (token ? "&pageToken=" + token : ""), { headers: { "x-goog-api-key": key } });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const data = await res.json();
-      list = list.concat((data.models || []).filter((x) => (x.supportedGenerationMethods || []).includes("generateContent")));
-      token = data.nextPageToken || "";
-    } while (token);
+    const list = await listModels(key);
     autoMap(list); store.set("hub.dead", {}); renderMap(list); MODELS.forEach((m) => setState(m.name, "idle"));
     const mapped = Object.keys(store.get("hub.map", {})).length;
     $("status").textContent = list.length + " models loaded, " + mapped + "/" + MODELS.length + " matched. Check the mapping if any are missing.";
@@ -511,6 +522,63 @@ async function loadModels() {
 }
 $("savekey").onclick = () => { const v = $("key").value.trim(); if (v) { store.set("hub.key", v); $("key").value = ""; } keyUi(); };
 $("forget").onclick = () => { localStorage.removeItem("hub.key"); localStorage.removeItem("hub.map"); keyUi(); renderMap([]); MODELS.forEach((m) => setState(m.name, "idle")); };
+/* ---------- probe: find out what really works instead of guessing ---------- */
+const PROBE_SKIP = /embed|imagen|veo|tts|image|live|native-audio|aqa|robotics|computer-use|transcribe|lyria/i;
+async function probeCall(id, key, search) {
+  const t0 = Date.now(), c = new AbortController(), to = setTimeout(() => c.abort(), 20000);
+  const body = { contents: [{ parts: [{ text: search ? "Search the web: what is today's date? Answer in one short line." : "Reply with the single word OK." }] }], generationConfig: { maxOutputTokens: 64 } };
+  if (search) body.tools = [{ google_search: {} }];
+  try {
+    const res = await fetch(API + id + ":generateContent", { method: "POST", signal: c.signal, headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(body) });
+    const txt = await res.text(), ms = Date.now() - t0;
+    if (!res.ok) return { ok: false, status: res.status, ms, detail: reasonOf(txt) };
+    let d = {}; try { d = JSON.parse(txt); } catch (_) {}
+    const cand = (d.candidates || [])[0] || {};
+    const out = ((cand.content || {}).parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("").trim();
+    return { ok: true, ms, out: snip(out), searches: ((cand.groundingMetadata || {}).webSearchQueries || []).length };
+  } catch (e) { return { ok: false, status: e.name === "AbortError" ? "timeout" : "error", ms: Date.now() - t0, detail: e.name === "AbortError" ? "no reply in 20s" : e.message }; }
+  finally { clearTimeout(to); }
+}
+let probing = false;
+async function probeAll() {
+  const key = store.get("hub.key", ""); if (!key) return ($("probestatus").textContent = "Save a key first.");
+  if (probing) return; probing = true; $("probe").disabled = true;
+  const wantSearch = $("probesearch").checked, box = $("proberesult"); box.replaceChildren();
+  try {
+    $("probestatus").textContent = "Listing models…";
+    const list = (await listModels(key)).filter((x) => /^models\/(gemini|gemma)/.test(x.name) && !PROBE_SKIP.test(x.name));
+    const results = {}; let n = 0;
+    for (const x of list) {
+      n++; $("probestatus").textContent = "Probing " + n + "/" + list.length + ": " + x.name.replace("models/", "");
+      const card = el("div", undefined, "res"), h = el("h4", x.name.replace("models/", "") + (x.displayName ? " · " + x.displayName : "")), pre = el("pre", "testing…");
+      card.append(h, pre); box.append(card);
+      const r = await probeCall(x.name, key, false); results[x.name] = { r };
+      if (r.ok) {
+        let line = "WORKS · " + (r.ms / 1000).toFixed(1) + "s";
+        if (wantSearch && !/gemma/i.test(x.name)) {
+          const r2 = await probeCall(x.name, key, true); results[x.name].s = r2;
+          line += r2.ok ? " · search: " + (r2.searches ? "works (" + r2.searches + " queries)" : "accepted but did not search") : " · search: REFUSED " + r2.status + " " + r2.detail;
+        } else if (/gemma/i.test(x.name)) line += " · search: not supported by Gemma";
+        pre.textContent = line;
+      } else { pre.textContent = "NOT USABLE · " + r.status + " · " + r.detail; card.style.borderColor = "#b45309"; }
+      await new Promise((rs) => setTimeout(rs, 400));
+    }
+    // apply what was learned to the factory's own models
+    const map = store.get("hub.map", {}), dead = deadSet(), ns = noSearch(); const marked = [], okNames = [];
+    for (const m of MODELS) {
+      const id = map[m.name], rr = id && results[id]; if (!rr) { if (!id) marked.push(m.name + " (not in your list)"); continue; }
+      const gone = !rr.r.ok && (rr.r.status === 403 || rr.r.status === 404 || (rr.r.status === 400 && /not (supported|available|enabled)|unavailable|upgrade|tier|billing/i.test(rr.r.detail)));
+      if (gone) { dead[m.name] = Date.now(); marked.push(m.name + " (" + rr.r.status + ")"); } else if (rr.r.ok) { delete dead[m.name]; okNames.push(m.name); }
+      if (rr.s) { if (rr.s.ok && rr.s.searches) delete ns[m.name]; else if (!rr.s.ok) ns[m.name] = true; }
+    }
+    store.set("hub.dead", dead); store.set("hub.nosearch", ns);
+    const ok = Object.values(results).filter((x) => x.r.ok).length;
+    $("probestatus").textContent = list.length + " models probed: " + ok + " work, " + (list.length - ok) + " not usable. Factory models working: " + (okNames.join(", ") || "none") + (marked.length ? ". Switched off: " + marked.join(", ") : "") + ".";
+    MODELS.forEach((m) => setState(m.name, "idle"));
+  } catch (e) { $("probestatus").textContent = "Probe failed: " + e.message; }
+  finally { probing = false; $("probe").disabled = false; }
+}
+$("probe").onclick = probeAll;
 $("loadmodels").onclick = loadModels;
 $("stop").onclick = () => { stopped = true; if (ctl) ctl.abort(); log("you", "", "stop", ""); };
 $("run").onclick = async () => {
