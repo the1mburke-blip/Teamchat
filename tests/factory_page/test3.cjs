@@ -17,7 +17,7 @@ async function scenario(b, file, worker, lead) {
     if (w.status) return route.fulfill({ status: w.status, headers: cors, contentType: 'application/json', body: JSON.stringify({ error: { message: w.msg || 'x' } }) });
     return ok(w.text);
   });
-  await p.goto('file://' + file + '?timeout=600'); await p.fill('#key', 'K'); await p.click('#savekey'); await p.click('#loadmodels');
+  await p.goto('file://' + file + '?timeout=600&maxwait=0'); await p.fill('#key', 'K'); await p.click('#savekey'); await p.click('#loadmodels');
   await p.waitForFunction(() => document.getElementById('status').textContent.includes('matched'));
   await p.fill('#goal', 'g'); await p.click('#run');
   await p.waitForFunction(() => /PARTIAL|BLOCKED/.test(document.getElementById('final').textContent), null, { timeout: 25000 });

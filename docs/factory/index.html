@@ -85,7 +85,7 @@
 <script>
 "use strict";
 const API = "https://generativelanguage.googleapis.com/v1beta/";
-const LIMITS = { maxRounds: 2, maxTasks: 6, maxWorkerCalls: 16, maxRethinks: 2, wallClockMs: 300000, outputReserve: 1000,
+const LIMITS = { maxRounds: 2, maxTasks: 6, maxWorkerCalls: 16, maxRethinks: 2, wallClockMs: 300000, maxWaitMs: new URLSearchParams(location.search).has("maxwait") ? Number(new URLSearchParams(location.search).get("maxwait")) : 45000, maxWaits: 6, outputReserve: 1000,
   callTimeoutOverride: Number(new URLSearchParams(location.search).get("timeout")) || 0 };
 // A model that has not answered by its timeout is a stall: lead 30 s, workers 20 s (set per model in MODELS; ?timeout=ms overrides for tests).
 const timeoutFor = (m) => LIMITS.callTimeoutOverride || (m && m.timeoutMs) || 30000;
@@ -123,6 +123,28 @@ function acquire(m, est) {
   if (w.reduce((a, e) => a + e[1], 0) + est > lim(m, "tpm")) return [null, "tpm"];
   if (daily(m.name) >= lim(m, "rpd")) return [null, "rpd"];
   const t = [now, est]; w.push(t); bump(m.name); return [t, "ok"];
+}
+
+// Time-bound blocks (cooldown, per-minute windows) clear by themselves. The factory waits for the soonest one
+// instead of giving up; daily limits, dead and turned-off models never clear, so they are not waited for.
+const TIME_BOUND = new Set(["cooldown", "rpm", "tpm", "stalled", "overloaded", "rate_limited"]);
+function readyIn(m) { // ms until this model could take a call; Infinity if it never will on its own
+  const off = store.get("hub.off", {}), dead = deadSet(), map = JSON.parse(localStorage.getItem("hub.map") || "{}");
+  if (!map[m.name] || off[m.name] || dead[m.name] || daily(m.name) >= lim(m, "rpd")) return Infinity;
+  const now = Date.now(); let t = Math.max(0, (cool[m.name] || 0) - now);
+  const w = used(m);
+  if (w.length >= lim(m, "rpm") && w.length) t = Math.max(t, 60000 - (now - w[0][0]));
+  return t;
+}
+let waitsLeft = 0, jobStartedAt = 0;
+async function waitForAny(models, why) { // true if it waited and a retry makes sense
+  if (stopped || waitsLeft <= 0 || Date.now() - jobStartedAt > LIMITS.wallClockMs - LIMITS.maxWaitMs) return false;
+  const t = Math.min(...models.map(readyIn));
+  if (!isFinite(t) || t > LIMITS.maxWaitMs) return false;
+  waitsLeft--; const secs = Math.ceil(t / 1000) + 1;
+  log("factory", "", "waiting", why + ": every usable model is cooling down; next one frees in " + secs + "s");
+  for (let i = secs; i > 0 && !stopped; i--) { now_("waiting " + i + "s for the first model to free up"); await new Promise((r) => setTimeout(r, 1000)); }
+  return !stopped;
 }
 
 /* ---------- UI helpers ---------- */
@@ -270,7 +292,7 @@ async function callModel(m, prompt, actor, parse) {
     setState(m.name, "done", "done"); return [data, "ok"];
   } catch (e) {
     if (e instanceof RateLimited) { cool[m.name] = Date.now() + Math.max(1, e.retryAfter) * 1000; log(actor, m.name, "rate_limited", "cooldown " + e.retryAfter + "s"); setState(m.name, "limited", "rate limited · cooldown " + e.retryAfter + "s"); return [null, "rate_limited"]; }
-    if (e instanceof Stalled) { cool[m.name] = Date.now() + 60000; log(actor, m.name, "stalled", e.message + ", cooldown 60s"); setState(m.name, "limited", "stalled · " + e.message); return [null, "stalled"]; }
+    if (e instanceof Stalled) { cool[m.name] = Date.now() + 20000; log(actor, m.name, "stalled", e.message + ", cooldown 20s"); setState(m.name, "limited", "stalled · " + e.message); return [null, "stalled"]; }
     if (e.name === "AbortError") { setState(m.name, "idle"); return [null, "stopped"]; }
     if (e instanceof HttpError && [500, 502, 503, 504].includes(e.status)) { cool[m.name] = Date.now() + 30000; log(actor, m.name, "overloaded", "HTTP " + e.status + ", cooldown 30s"); setState(m.name, "limited", "overloaded · cooldown 30s"); return [null, "overloaded"]; }
     if (e instanceof HttpError && (e.status === 404 || e.status === 403 || (e.status === 400 && /not (supported|available|enabled)|unavailable|upgrade|tier|billing/i.test(e.message)))) { markDead(m.name); log(actor, m.name, "unavailable", e.message); setState(m.name, "err", "unavailable (404)"); return [null, "unavailable"]; }
@@ -280,15 +302,20 @@ async function callModel(m, prompt, actor, parse) {
 function setTag(name, text) { const t = nodes[name] && nodes[name].querySelector(".tag"); if (t) t.textContent = text; }
 // Try each model in the lead chain until one gives a usable reply. The factory never waits on a downed lead.
 async function callLead(prompt, label) {
-  const why = [];
-  for (const m of LEAD_CHAIN) {
-    if (stopped) break;
-    if (m !== LEAD) { log("lead", m.name, "lead_failover", "acting as lead for " + label + " (" + why.join("; ") + ")"); setTag(m.name, "ACTING LEAD"); }
-    const [data, r] = await callModel(m, prompt, "lead");
-    if (m !== LEAD) setTag(m.name, m.tag);
-    if (data) return [data, "ok", m];
-    why.push(m.name + ": " + r);
-    if (r === "stopped") break;
+  let why = [];
+  for (let pass = 0; pass < 3; pass++) {
+    why = []; let timeBound = true;
+    for (const m of LEAD_CHAIN) {
+      if (stopped) break;
+      if (m !== LEAD) { log("lead", m.name, "lead_failover", "acting as lead for " + label + (why.length ? " (" + why.join("; ") + ")" : "")); setTag(m.name, "ACTING LEAD"); }
+      const [data, r] = await callModel(m, prompt, "lead");
+      if (m !== LEAD) setTag(m.name, m.tag);
+      if (data) return [data, "ok", m];
+      why.push(m.name + ": " + r);
+      if (!TIME_BOUND.has(r)) timeBound = timeBound && (r === "disabled" || r === "unavailable" || r === "not_mapped" || r === "not_json");
+      if (r === "stopped") return [null, why.join("; "), null];
+    }
+    if (!timeBound || stopped || !(await waitForAny(LEAD_CHAIN, "lead " + label))) break;
   }
   return [null, why.join("; "), null];
 }
@@ -310,18 +337,26 @@ async function runTask(task) {
   let cands = WORKERS.filter((x) => x.tiers.includes(task.tier) && !off[x.name] && (!task.web || canSearch(x)))
     .sort((a, b) => a.group.localeCompare(b.group) || (inflight[a.name] || 0) - (inflight[b.name] || 0) || WORKERS.indexOf(a) - WORKERS.indexOf(b));
   if (task.web && !cands.length) cands = WORKERS.filter((x) => x.tiers.includes(task.tier) && !off[x.name]);
-  for (const m of cands) {
-    if (m.maxIn && Math.floor(task.prompt.length / 4) > m.maxIn) { reasons.push(m.name + ": too_large"); continue; }
-    if (calls >= LIMITS.maxWorkerCalls) { reasons.push("call_budget"); break; }
-    calls++;
-    log("lead", m.name, "dispatch", task.id + " (" + task.tier + ")");
-    inflight[m.name] = (inflight[m.name] || 0) + 1;
-    let data, why;
-    try { [data, why] = await callModel(m, WORK(task.prompt, task.web && canSearch(m)), "worker", parseWork); } finally { inflight[m.name]--; }
-    if (!data) { reasons.push(m.name + ": " + why); if (why === "stopped") break; continue; }
-    if (!validResult(data)) { log("worker", m.name, "rejected", "invalid result schema"); setState(m.name, "err", "rejected"); reasons.push(m.name + ": invalid_result"); continue; }
-    log("worker", m.name, "worker_result", task.id); now_("worker · " + m.name + " finished " + task.id);
-    return { id: task.id, ok: true, model: m.name, answer: data.answer, evidence: data.evidence };
+  for (let pass = 0; pass < 3; pass++) {
+    const before = reasons.length;
+    for (const m of cands) {
+      if (m.maxIn && Math.floor(task.prompt.length / 4) > m.maxIn) { reasons.push(m.name + ": too_large"); continue; }
+      if (calls >= LIMITS.maxWorkerCalls) { reasons.push("call_budget"); break; }
+      calls++;
+      log("lead", m.name, "dispatch", task.id + " (" + task.tier + ")");
+      inflight[m.name] = (inflight[m.name] || 0) + 1;
+      let data, why;
+      try { [data, why] = await callModel(m, WORK(task.prompt, task.web && canSearch(m)), "worker", parseWork); } finally { inflight[m.name]--; }
+      if (!data) { reasons.push(m.name + ": " + why); if (why === "stopped") break; continue; }
+      if (!validResult(data)) { log("worker", m.name, "rejected", "invalid result schema"); setState(m.name, "err", "rejected"); reasons.push(m.name + ": invalid_result"); continue; }
+      log("worker", m.name, "worker_result", task.id); now_("worker · " + m.name + " finished " + task.id);
+      return { id: task.id, ok: true, model: m.name, answer: data.answer, evidence: data.evidence };
+    }
+    const fresh = reasons.slice(before).map((r) => r.split(": ").pop());
+    // Wait only for blocks that already existed (cooldown / per-minute window). A worker that just failed or stalled goes to the lead's rethink instead.
+    const BLOCKED = ["cooldown", "rpm", "tpm"];
+    if (stopped || calls >= LIMITS.maxWorkerCalls || !fresh.length || !fresh.every((r) => BLOCKED.includes(r) || r === "disabled" || r === "unavailable") || !fresh.some((r) => BLOCKED.includes(r))) break;
+    if (!(await waitForAny(cands, "task " + task.id))) break;
   }
   log("worker", "", "task_failed", task.id + ": " + reasons.join("; "));
   return { id: task.id, ok: false, tier: task.tier, prompt: task.prompt, error: reasons.join("; ") || "no worker for tier" };
@@ -376,7 +411,7 @@ function showResults(status, summary, results) {
   now_(status + ". Results are not verified: check them yourself.");
 }
 async function runJob(goal) {
-  const start = Date.now(); calls = 0; rethinks = 0; stopped = false; ctl = new AbortController();
+  const start = Date.now(); jobStartedAt = start; waitsLeft = LIMITS.maxWaits; calls = 0; rethinks = 0; stopped = false; ctl = new AbortController();
   $("results").className = "hint"; $("results").textContent = "Running…"; $("final").replaceChildren();
   log("factory", "", "job_started", "");
   now_("Lead · " + LEAD.name + " is planning");
