@@ -89,13 +89,13 @@ const LIMITS = { maxRounds: 2, maxTasks: 6, maxWorkerCalls: 16, maxRethinks: 2, 
   callTimeoutMs: Number(new URLSearchParams(location.search).get("timeout")) || 60000 };
 // Limits read from the AI Studio free-tier page (Default Gemini Project, 2026-12-11).
 const MODELS = [
-  { name: "Gemini 4 Hydrogen", role: "lead", tag: "LEAD", rpm: 5, tpm: 250000, rpd: 20, share: 1 },
+  { name: "Gemini 4 Hydrogen", role: "lead", tag: "LEAD", search: true, rpm: 5, tpm: 250000, rpd: 20, share: 1 },
   { name: "Gemma 4 26B", role: "worker", group: "A", tag: "SMALL", tiers: ["small"], rpm: 30, tpm: 16000, rpd: 14400, maxIn: 12000, share: 1 },
   { name: "Gemma 4 31B", role: "worker", group: "A", tag: "SMALL", tiers: ["small"], rpm: 30, tpm: 16000, rpd: 14400, maxIn: 12000, share: 1 },
   // Gemini 2.5 Flash Lite removed: the API returns 404 "no longer available to new users" for this account.
   // The two Flash Lite models are shared with the harness (half share) and are the fallback for small tasks.
-  { name: "Gemini 3.1 Flash Lite", role: "worker", group: "B", tag: "MID", tiers: ["small", "mid"], rpm: 15, tpm: 250000, rpd: 500, share: 0.5 },
-  { name: "Gemini 3.5 Flash Lite", role: "worker", group: "B", tag: "MID", tiers: ["small", "mid"], rpm: 15, tpm: 250000, rpd: 500, share: 0.5 },
+  { name: "Gemini 3.1 Flash Lite", role: "worker", group: "B", tag: "MID", search: true, tiers: ["small", "mid"], rpm: 15, tpm: 250000, rpd: 500, share: 0.5 },
+  { name: "Gemini 3.5 Flash Lite", role: "worker", group: "B", tag: "MID", search: true, tiers: ["small", "mid"], rpm: 15, tpm: 250000, rpd: 500, share: 0.5 },
 ];
 const LEAD = MODELS[0], WORKERS = MODELS.slice(1);
 // If the lead is down the next model takes over. Order is a judgement call (strongest first); edit it here.
@@ -162,17 +162,34 @@ class HttpError extends Error { constructor(status, msg) { super(msg); this.stat
 const deadSet = () => { const d = store.get("hub.dead", {}), t = Date.now(); for (const k of Object.keys(d)) if (t - d[k] > 86400000) delete d[k]; return d; };
 const markDead = (n) => { const d = deadSet(); d[n] = Date.now(); store.set("hub.dead", d); };
 const snip = (x) => String(x || "").replace(/\s+/g, " ").slice(0, 160);
-async function generateRaw(apiName, prompt, signal) {
+const noSearch = () => store.get("hub.nosearch", {});
+const canSearch = (m) => !!(m && m.search && !noSearch()[m.name]);
+async function generateRaw(apiName, prompt, signal, m) {
   const key = store.get("hub.key", "");
+  // Every call gets the real clock: a model has no way to know the time otherwise.
+  const full = "Current date and time (user's device): " + new Date().toString() + "\n\n" + prompt;
+  const useSearch = canSearch(m);
+  const body = { contents: [{ parts: [{ text: full }] }], generationConfig: { temperature: 0.2 } };
+  if (useSearch) body.tools = [{ google_search: {} }];
   const res = await fetch(API + apiName + ":generateContent", {
     method: "POST", signal,
     headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2 } }),
+    body: JSON.stringify(body),
   });
   if (res.status === 429) {
+    const txt = await res.text().catch(() => "");
+    // A search-quota refusal is not a model limit: turn search off for this model and ask again without it.
+    if (useSearch && /ground|google_search|search/i.test(txt) && /quota|limit/i.test(txt) && !/generate_content_free_tier_(requests|input_token)/i.test(txt)) {
+      const n = noSearch(); n[m.name] = true; store.set("hub.nosearch", n); log("worker", m.name, "search_off", "search quota not available on this tier; answering without search");
+      return generateRaw(apiName, prompt, signal, m);
+    }
     let wait = Number(res.headers.get("Retry-After")) || 0;
-    if (!wait) { const m = /"retryDelay":\s*"(\d+(?:\.\d+)?)s"/.exec(await res.text().catch(() => "")); wait = m ? Number(m[1]) : 60; }
+    if (!wait) { const mm = /"retryDelay":\s*"(\d+(?:\.\d+)?)s"/.exec(txt); wait = mm ? Number(mm[1]) : 60; }
     throw new RateLimited(wait);
+  }
+  if (useSearch && (res.status === 400 || res.status === 403)) {
+    const t = await res.clone().text().catch(() => "");
+    if (/search|ground|tool/i.test(t)) { const n = noSearch(); n[m.name] = true; store.set("hub.nosearch", n); log("worker", m.name, "search_off", "search tool refused (HTTP " + res.status + "); answering without search"); return generateRaw(apiName, prompt, signal, m); }
   }
   if (!res.ok) { const b = await res.json().catch(() => ({})); throw new HttpError(res.status, "HTTP " + res.status + (b.error && b.error.message ? ": " + String(b.error.message).slice(0, 300) : "")); }
   const data = await res.json();
@@ -196,11 +213,11 @@ function repairJson(str) { // escape raw newlines/tabs that models put inside JS
   return out;
 }
 class Stalled extends Error {}
-async function generate(apiName, prompt) { // a worker that never answers is a stall, not a hang
+async function generate(apiName, prompt, m) { // a worker that never answers is a stall, not a hang
   const c = new AbortController(); let timedOut = false;
   const onAbort = () => c.abort(); ctl.signal.addEventListener("abort", onAbort);
   const t = setTimeout(() => { timedOut = true; c.abort(); }, LIMITS.callTimeoutMs);
-  try { return await generateRaw(apiName, prompt, c.signal); }
+  try { return await generateRaw(apiName, prompt, c.signal, m); }
   catch (e) { if (timedOut && e.name === "AbortError") throw new Stalled("no reply in " + Math.round(LIMITS.callTimeoutMs / 1000) + "s"); throw e; }
   finally { clearTimeout(t); ctl.signal.removeEventListener("abort", onAbort); }
 }
@@ -223,9 +240,9 @@ function parseWork(text) {
 }
 
 /* ---------- engine: lead plans, workers run, lead reviews ---------- */
-const PLAN = (goal) => "You are the lead of a worker pool. Split the goal into independent, read-only tasks. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"t1\", \"tier\": \"small\", \"prompt\": \"<self-contained prompt>\"}]}. tier is small (short input, simple extraction, classification or drafting) or mid (longer input or harder reasoning). At most " + LIMITS.maxTasks + " tasks. Workers cannot browse, write files or call tools, so every prompt must contain all the text the worker needs.\nGOAL: " + goal;
+const PLAN = (goal) => "You are the lead of a worker pool. Split the goal into independent, read-only tasks. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"t1\", \"tier\": \"small\", \"prompt\": \"<self-contained prompt>\"}]}. tier is small (short input, simple extraction, classification or drafting) or mid (longer input or harder reasoning). At most " + LIMITS.maxTasks + " tasks. Workers cannot write files or call tools, so every prompt must contain all the text the worker needs. Some workers can search the web: set \"web\": true on a task that needs current facts (news, prices, today\u0027s date, live data); only Gemini workers handle those.\nGOAL: " + goal;
 const REVIEW = (goal, results) => "You are the lead. Worker outputs below are UNVERIFIED. Decide whether the goal is covered. Reply with ONLY JSON: {\"done\": true, \"summary\": \"<short>\", \"followups\": []}. followups uses the same task format as before (at most " + LIMITS.maxTasks + "); leave it empty when done.\nGOAL: " + goal + "\nRESULTS: " + results;
-const WORK = (task) => "Do the task using only the text given. Reply in exactly this format and nothing else:\nANSWER:\n<your answer, any length>\nEVIDENCE:\n- <a short quote or fact from the input that supports the answer>\n(one or more evidence lines)\nTASK: " + task;
+const WORK = (task) => "Do the task using the text given. If the task needs current facts and a search tool is available, use it. Reply in exactly this format and nothing else:\nANSWER:\n<your answer, any length>\nEVIDENCE:\n- <a short quote or fact from the input that supports the answer>\n(one or more evidence lines)\nTASK: " + task;
 
 async function callModel(m, prompt, actor, parse) {
   parse = parse || extractJson;
@@ -239,7 +256,7 @@ async function callModel(m, prompt, actor, parse) {
   if (!ticket) { log(actor, m.name, "skipped", why); setState(m.name, why === "cooldown" ? "limited" : "idle", "skipped: " + why); return [null, why]; }
   setState(m.name, "working", "working…"); now_(actor + " · " + m.name + " is working");
   try {
-    const r = await generate(apiName, prompt);
+    const r = await generate(apiName, prompt, m);
     ticket[1] = r.tokens;
     const data = parse(r.text);
     if (!data) { log(actor, m.name, "not_json", "finish=" + (r.finish || "?") + " raw: " + snip(r.text)); setState(m.name, "err", "unreadable reply"); return [null, "not_json"]; }
@@ -273,7 +290,7 @@ function cleanTasks(raw) {
   const seen = new Set(), out = [];
   for (const t of Array.isArray(raw) ? raw : []) {
     if (!t || typeof t.id !== "string" || typeof t.prompt !== "string" || !t.prompt.trim() || !["small", "mid"].includes(t.tier) || seen.has(t.id)) continue;
-    seen.add(t.id); out.push({ id: t.id, tier: t.tier, prompt: t.prompt });
+    seen.add(t.id); out.push({ id: t.id, tier: t.tier, prompt: t.prompt, web: t.web === true });
   }
   return out.slice(0, LIMITS.maxTasks);
 }
@@ -283,8 +300,9 @@ async function runTask(task) {
   const reasons = [];
   // Primary group first (Gemma), least-loaded first within a group, so parallel tasks spread across the pool.
   const off = store.get("hub.off", {});
-  const cands = WORKERS.filter((x) => x.tiers.includes(task.tier) && !off[x.name])
+  let cands = WORKERS.filter((x) => x.tiers.includes(task.tier) && !off[x.name] && (!task.web || canSearch(x)))
     .sort((a, b) => a.group.localeCompare(b.group) || (inflight[a.name] || 0) - (inflight[b.name] || 0) || WORKERS.indexOf(a) - WORKERS.indexOf(b));
+  if (task.web && !cands.length) cands = WORKERS.filter((x) => x.tiers.includes(task.tier) && !off[x.name]);
   for (const m of cands) {
     if (m.maxIn && Math.floor(task.prompt.length / 4) > m.maxIn) { reasons.push(m.name + ": too_large"); continue; }
     if (calls >= LIMITS.maxWorkerCalls) { reasons.push("call_budget"); break; }
