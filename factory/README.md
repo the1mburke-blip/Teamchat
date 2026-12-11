@@ -1,5 +1,8 @@
 # Gemini factory (pilot)
 
+> **LEGACY / FROZEN.** The live implementation is the browser page `docs/factory/index.html` (lead chain, stall/rethink, search grounding, per-model timeouts). This Python engine was never run against the live API and is no longer developed; its mocked tests remain so it does not rot silently. Do not add features here.
+
+
 One lead model plans and reviews; a pool of workers executes in parallel. Read-only, bounded, €0.
 
 ## Status
