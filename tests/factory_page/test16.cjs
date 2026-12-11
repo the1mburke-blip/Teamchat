@@ -5,7 +5,7 @@
 const fs = require('fs');
 const html = fs.readFileSync(process.argv[2] || 'docs/factory/index.html', 'utf8');
 const pure = html.split('/*PURE')[1].split('/*ENDPURE*/')[0].split('\n').slice(1).join('\n');
-const H = new Function(pure + '; return { isImageModel, isImagen, groupOf, usableModels, badDefault, defaultTicks, defaultOrchestrator, orchestratorCandidates, migrateSelection, errorSummary, requestBody, parseResponse, parsePlan, assignTasks, clip };')();
+const H = new Function(pure + '; return { isImageModel, isImagen, groupOf, usableModels, badDefault, defaultTicks, defaultOrchestrator, orchestratorCandidates, migrateSelection, errorSummary, sortImageIds, requestBody, parseResponse, parsePlan, assignTasks, clip };')();
 let bad = 0; const check = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) bad++; };
 
 check(H.isImageModel('gemini-2.5-flash-image') && !H.isImageModel('gemini-3.5-flash') && !H.isImageModel('imagen-4.0-generate-001'), 'image model detection');
@@ -47,6 +47,10 @@ const clones = H.assignTasks([{ prompt: 'a' }, { prompt: 'b' }, { prompt: 'c', i
 check(clones.every((c) => c.model === 'gemini-3.5-flash') && clones.map((c) => c.clone).join() === '1,2,3', 'same-model clones: one ticked model cloned in parallel');
 const spread = H.assignTasks([{ prompt: 'a' }, { prompt: 'b', image: true }], ['gemini-3.5-flash', 'gemini-2.5-flash-image'], false);
 check(spread[0].model === 'gemini-3.5-flash' && spread[1].model === 'gemini-2.5-flash-image' && spread[1].image, 'image task goes to ticked image model');
+check(JSON.stringify(H.sortImageIds(['gemini-2.0-flash-preview-image-generation','gemini-2.5-flash-image','gemini-3.5-flash-lite'])) === JSON.stringify(['gemini-2.5-flash-image','gemini-2.0-flash-preview-image-generation']), 'image order: non-preview flash-image (Nano Banana) before preview (EEA country block)');
+const imgJob = H.assignTasks([{ prompt: 'draw', image: true }], ['gemini-2.0-flash-preview-image-generation','gemini-2.5-flash-image'], false);
+check(imgJob[0].model === 'gemini-2.5-flash-image', 'image task assigned to non-preview flash-image first');
+check(H.errorSummary(400, JSON.stringify({ error: { message: 'Image generation is not available in your country.' } }), 'gemini-2.0-flash-preview-image-generation') === 'HTTP 400 \u00b7 gemini-2.0-flash-preview-image-generation \u00b7 image generation not available in your country (try Nano Banana / non-preview flash-image)', 'error summary: country-block 400 translated to one line');
 check(H.clip('x'.repeat(50), 10).includes('[truncated]'), 'review digest truncation');
 check(!/hub\.map|hub\.dead|hub\.off|ANSWER:|temperature\s*:|probeCall/i.test(html), 'no mapping/dead/off/ANSWER-format/temperature/probe layers in page');
 console.log(bad ? bad + ' FAILURES' : 'all checks passed');

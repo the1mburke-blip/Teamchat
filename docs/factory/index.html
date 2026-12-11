@@ -171,6 +171,8 @@ function errorSummary(status, bodyText, modelId) { // one line first; raw JSON g
   try { msg = (JSON.parse(body).error || {}).message || body; } catch {}
   const limit = /limit:\s*(\d+)/i.exec(msg), model = /model:\s*([\w.-]+)/i.exec(msg);
   const who = (model && model[1]) || modelId || "";
+  if (/image generation is not available in your country/i.test(msg))
+    return "HTTP " + status + " · " + who + " · image generation not available in your country (try Nano Banana / non-preview flash-image)";
   if (status === 429 && limit && limit[1] === "0") return "HTTP 429 · " + who + " · free-tier limit 0 (no free quota for this model)";
   if (status === 429) return "HTTP 429 · " + who + " · quota exceeded" + (limit ? " (limit " + limit[1] + ")" : "");
   const first = msg.replace(/\s+/g, " ").trim().slice(0, 140);
@@ -204,8 +206,13 @@ function parsePlan(text, goal, n) { // orchestrator's JSON task list; ANY failur
     return { tasks: tasks.slice(0, Math.max(n, tasks.length)), fallback: false };
   } catch { return { tasks: Array.from({ length: n }, () => ({ prompt: goal, image: false })), fallback: true }; }
 }
+// EEA reality (Michael, Ireland): older/preview image models 400 "Image generation is not available
+// in your country"; Nano Banana (gemini-2.5-flash-image, non-preview) reportedly works in the EEA.
+// Country block is Google's, not fixable in code beyond model choice — so prefer non-preview first.
+const imageRank = (id) => /nano-banana/i.test(id) ? 0 : /flash-image/i.test(id) && !/preview/i.test(id) ? 1 : /preview/i.test(id) ? 3 : 2;
+const sortImageIds = (ids) => ids.filter(isImageModel).sort((a, b) => imageRank(a) - imageRank(b));
 function assignTasks(tasks, executorIds, imageAll) { // clone i takes task i; image tasks prefer a ticked image model, else their clone tries and shows the error
-  const imageIds = executorIds.filter(isImageModel);
+  const imageIds = sortImageIds(executorIds);
   return tasks.map((t, i) => {
     const image = !!(imageAll || t.image);
     const model = image && imageIds.length ? imageIds[i % imageIds.length] : executorIds[i % executorIds.length];
@@ -256,7 +263,8 @@ function renderModels() {
       const mid = document.createElement("span"); mid.className = "mid"; mid.textContent = m.id; span.append(mid);
       if (isImageModel(m.id)) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "IMAGE"; span.append(t); }
       if (isImagen(m.id)) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "IMAGEN"; span.append(t); }
-      if (badDefault(m.id)) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "MAY BE LIMIT 0 FREE"; span.append(t); }
+      if (isImageModel(m.id) && /preview/i.test(m.id)) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "PREVIEW — MAY BE COUNTRY-BLOCKED"; span.append(t); }
+      else if (badDefault(m.id)) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "MAY BE LIMIT 0 FREE"; span.append(t); }
       if (m.displayName && m.displayName !== m.id) { const d = document.createElement("div"); d.className = "dname"; d.textContent = m.displayName; span.append(d); }
       label.append(cb, span); div.append(label);
     }
@@ -387,7 +395,7 @@ $("run").onclick = async () => {
     const results = await Promise.all(jobs.map(async (j, i) => {
       const start = executors.indexOf(j.model);
       const rotated = executors.slice(start).concat(executors.slice(0, start));
-      const order = j.image ? [...rotated.filter(isImageModel), ...rotated.filter((id) => !isImageModel(id))] : rotated;
+      const order = j.image ? [...sortImageIds(rotated), ...rotated.filter((id) => !isImageModel(id))] : rotated;
       const attempts = [];
       let r = null, usedModel = j.model;
       for (const id of order) {
