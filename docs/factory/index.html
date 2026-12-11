@@ -38,7 +38,7 @@
   .now { margin-top:10px; font-size:13px; } .now b { color:var(--blue); letter-spacing:.06em; font-size:11px; margin-right:6px; }
   .gate { margin-top:6px; color:var(--mute); font-size:12px; } .gate b { color:var(--text); }
   #log { max-height:260px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; }
-  #log div { padding:1px 0; border-bottom:1px solid #1a1e27; } #log .t { color:var(--mute); } #log .rate_limited,#log .skipped { color:var(--warn); } #log .error,#log .task_failed,#log .rejected,#log .not_json { color:var(--bad); } #log .worker_result,#log .job_finished { color:var(--ok); }
+  #log div { padding:1px 0; border-bottom:1px solid #1a1e27; } #log .t { color:var(--mute); } #log .rethink { color:var(--blue); } #log .rate_limited,#log .skipped,#log .stalled,#log .overloaded { color:var(--warn); } #log .error,#log .task_failed,#log .rejected,#log .not_json { color:var(--bad); } #log .worker_result,#log .job_finished { color:var(--ok); }
   .res { border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin-top:8px; background:var(--panel2); } .res h4 { margin:0 0 4px; font-size:13px; } .res pre { margin:0; white-space:pre-wrap; word-break:break-word; font:12px/1.5 inherit; } .res small { color:var(--mute); }
   .badge { display:inline-block; padding:1px 8px; border-radius:10px; font-size:11px; border:1px solid var(--line); } .badge.partial { color:var(--warn); } .badge.blocked { color:var(--bad); }
 </style>
@@ -84,7 +84,8 @@
 <script>
 "use strict";
 const API = "https://generativelanguage.googleapis.com/v1beta/";
-const LIMITS = { maxRounds: 2, maxTasks: 6, maxWorkerCalls: 12, wallClockMs: 300000, outputReserve: 1000 };
+const LIMITS = { maxRounds: 2, maxTasks: 6, maxWorkerCalls: 16, maxRethinks: 2, wallClockMs: 300000, outputReserve: 1000,
+  callTimeoutMs: Number(new URLSearchParams(location.search).get("timeout")) || 60000 };
 // Limits read from the AI Studio free-tier page (Default Gemini Project, 2026-12-11).
 const MODELS = [
   { name: "Gemini 4 Hydrogen", role: "lead", tag: "LEAD", rpm: 5, tpm: 250000, rpd: 20, share: 1 },
@@ -158,10 +159,10 @@ class HttpError extends Error { constructor(status, msg) { super(msg); this.stat
 const deadSet = () => { const d = store.get("hub.dead", {}), t = Date.now(); for (const k of Object.keys(d)) if (t - d[k] > 86400000) delete d[k]; return d; };
 const markDead = (n) => { const d = deadSet(); d[n] = Date.now(); store.set("hub.dead", d); };
 const snip = (x) => String(x || "").replace(/\s+/g, " ").slice(0, 160);
-async function generate(apiName, prompt) {
+async function generateRaw(apiName, prompt, signal) {
   const key = store.get("hub.key", "");
   const res = await fetch(API + apiName + ":generateContent", {
-    method: "POST", signal: ctl.signal,
+    method: "POST", signal,
     headers: { "Content-Type": "application/json", "x-goog-api-key": key },
     body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2 } }),
   });
@@ -190,6 +191,15 @@ function repairJson(str) { // escape raw newlines/tabs that models put inside JS
     else if (ch !== "\r") out += ch;
   }
   return out;
+}
+class Stalled extends Error {}
+async function generate(apiName, prompt) { // a worker that never answers is a stall, not a hang
+  const c = new AbortController(); let timedOut = false;
+  const onAbort = () => c.abort(); ctl.signal.addEventListener("abort", onAbort);
+  const t = setTimeout(() => { timedOut = true; c.abort(); }, LIMITS.callTimeoutMs);
+  try { return await generateRaw(apiName, prompt, c.signal); }
+  catch (e) { if (timedOut && e.name === "AbortError") throw new Stalled("no reply in " + Math.round(LIMITS.callTimeoutMs / 1000) + "s"); throw e; }
+  finally { clearTimeout(t); ctl.signal.removeEventListener("abort", onAbort); }
 }
 function extractJson(text) {
   const t = String(text || "").trim().replace(/^```[a-zA-Z]*\n?/, "").replace(/\n?```\s*$/, "");
@@ -233,6 +243,7 @@ async function callModel(m, prompt, actor, parse) {
     setState(m.name, "done", "done"); return [data, "ok"];
   } catch (e) {
     if (e instanceof RateLimited) { cool[m.name] = Date.now() + Math.max(1, e.retryAfter) * 1000; log(actor, m.name, "rate_limited", "cooldown " + e.retryAfter + "s"); setState(m.name, "limited", "rate limited · cooldown " + e.retryAfter + "s"); return [null, "rate_limited"]; }
+    if (e instanceof Stalled) { cool[m.name] = Date.now() + 60000; log(actor, m.name, "stalled", e.message + ", cooldown 60s"); setState(m.name, "limited", "stalled · " + e.message); return [null, "stalled"]; }
     if (e.name === "AbortError") { setState(m.name, "idle"); return [null, "stopped"]; }
     if (e instanceof HttpError && [500, 502, 503, 504].includes(e.status)) { cool[m.name] = Date.now() + 30000; log(actor, m.name, "overloaded", "HTTP " + e.status + ", cooldown 30s"); setState(m.name, "limited", "overloaded · cooldown 30s"); return [null, "overloaded"]; }
     if (e instanceof HttpError && (e.status === 404 || e.status === 403 || (e.status === 400 && /not (supported|available|enabled)|unavailable|upgrade|tier|billing/i.test(e.message)))) { markDead(m.name); log(actor, m.name, "unavailable", e.message); setState(m.name, "err", "unavailable (404)"); return [null, "unavailable"]; }
@@ -270,7 +281,38 @@ async function runTask(task) {
     return { id: task.id, ok: true, model: m.name, answer: data.answer, evidence: data.evidence };
   }
   log("worker", "", "task_failed", task.id + ": " + reasons.join("; "));
-  return { id: task.id, ok: false, error: reasons.join("; ") || "no worker for tier" };
+  return { id: task.id, ok: false, tier: task.tier, prompt: task.prompt, error: reasons.join("; ") || "no worker for tier" };
+}
+let rethinks = 0;
+const RETHINK = (goal, stalled, status) => "Some tasks stalled: no worker produced a valid answer. Worker status: " + JSON.stringify(status) + ". Stalled tasks: " + JSON.stringify(stalled) + ". For each stalled task either re-issue it as one or more new tasks (shorter, simpler, split up, or a different tier) or drop it. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"x1\", \"tier\": \"small\", \"prompt\": \"<self-contained>\"}], \"dropped\": [{\"id\": \"t2\", \"reason\": \"<why>\"}]}. At most " + LIMITS.maxTasks + " new tasks.\nGOAL: " + goal;
+function workerStatus() {
+  const off = store.get("hub.off", {}), dead = deadSet(), map = JSON.parse(localStorage.getItem("hub.map") || "{}");
+  return WORKERS.map((m) => {
+    let st = "ready";
+    if (!map[m.name]) st = "not mapped"; else if (off[m.name]) st = "turned off"; else if (dead[m.name]) st = "unavailable";
+    else if ((cool[m.name] || 0) > Date.now()) st = "cooldown " + Math.ceil((cool[m.name] - Date.now()) / 1000) + "s";
+    else if (daily(m.name) >= lim(m, "rpd")) st = "daily limit reached";
+    return { model: m.name, tiers: m.tiers, status: st };
+  });
+}
+// Run tasks; if every worker fails a task, the lead rethinks it. The factory never stops because a worker did not show up.
+async function dispatchWithRethink(goal, tasks, results) {
+  let batch = tasks;
+  while (batch.length && !stopped) {
+    const out = await Promise.all(batch.map(runTask)); results.push(...out);
+    const stalled = out.filter((r) => !r.ok);
+    if (!stalled.length || stopped) return;
+    if (rethinks >= LIMITS.maxRethinks) { log("factory", "", "rethink_cap", stalled.length + " task(s) left stalled after " + LIMITS.maxRethinks + " rethinks"); return; }
+    rethinks++;
+    now_("Lead · " + LEAD.name + " is rethinking " + stalled.length + " stalled task(s)");
+    const brief = stalled.map((r) => ({ id: r.id, tier: r.tier, prompt: String(r.prompt || "").slice(0, 600), reasons: r.error }));
+    const [rt, why] = await callModel(LEAD, RETHINK(goal, brief, workerStatus()), "lead");
+    if (!rt) { log("lead", LEAD.name, "rethink_failed", why + ". Stalled tasks stay marked stalled."); return; }
+    const dropped = Array.isArray(rt.dropped) ? rt.dropped : [];
+    batch = cleanTasks(rt.tasks).map((t) => ({ ...t, id: "r" + rethinks + "-" + t.id }));
+    for (const r of stalled) { r.rethought = true; const d = dropped.find((x) => x && x.id === r.id); if (d) r.dropReason = String(d.reason || "").slice(0, 300); }
+    log("lead", LEAD.name, "rethink", batch.length + " new task(s), " + dropped.length + " dropped");
+  }
 }
 function showResults(status, summary, results) {
   $("final").replaceChildren(el("span", status + " · NOT VERIFIED", "badge " + status.toLowerCase()));
@@ -278,15 +320,15 @@ function showResults(status, summary, results) {
   box.append(el("div", summary || "(no summary)"));
   for (const r of results) {
     const c = el("div", undefined, "res");
-    c.append(el("h4", r.id + " · " + (r.ok ? r.model : "FAILED")));
-    c.append(el("pre", r.ok ? r.answer : r.error));
+    c.append(el("h4", r.id + " · " + (r.ok ? r.model : "STALLED" + (r.rethought ? " → lead rethought it" : ""))));
+    c.append(el("pre", r.ok ? r.answer : r.error + (r.dropReason ? "\ndropped by lead: " + r.dropReason : "")));
     if (r.ok && r.evidence.length) c.append(el("small", "evidence: " + r.evidence.join(" | ")));
     box.append(c);
   }
   now_(status + ". Results are not verified: check them yourself.");
 }
 async function runJob(goal) {
-  const start = Date.now(); calls = 0; stopped = false; ctl = new AbortController();
+  const start = Date.now(); calls = 0; rethinks = 0; stopped = false; ctl = new AbortController();
   $("results").className = "hint"; $("results").textContent = "Running…"; $("final").replaceChildren();
   log("factory", "", "job_started", "");
   now_("Lead · " + LEAD.name + " is planning");
@@ -300,7 +342,7 @@ async function runJob(goal) {
     if (stopped) return showResults("PARTIAL", "Stopped by you.", results);
     if (Date.now() - start > LIMITS.wallClockMs) return showResults("PARTIAL", "Wall clock limit reached.", results);
     now_("Workers · round " + round + ": " + tasks.length + " task(s) in parallel");
-    results.push(...(await Promise.all(tasks.map(runTask))));
+    await dispatchWithRethink(goal, tasks, results);
     if (stopped) return showResults("PARTIAL", "Stopped by you.", results);
     now_("Lead · " + LEAD.name + " is reviewing");
     const digest = JSON.stringify(results.map((r) => ({ ...r, answer: (r.answer || "").slice(0, 1500) })));
