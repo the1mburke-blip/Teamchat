@@ -539,9 +539,36 @@ class PulseRuntimeTests(unittest.TestCase):
     def test_missing_or_incomplete_receipt_blocks_inference(self):
         with patch.object(runtime, "pulse_artifacts", side_effect=[[], []]):
             runtime.pulse_reserve()
-        with patch.object(runtime, "pulse_artifacts", return_value=[]), patch.object(runtime, "main") as main:
+        with patch.object(runtime, "pulse_artifacts", return_value=[]) as artifacts, \
+                patch.object(runtime.time, "sleep") as sleep, patch.object(runtime, "main") as main:
             with self.assertRaisesRegex(RuntimeError, "could not be read back"):
                 runtime.pulse_infer()
+        main.assert_not_called()
+        self.assertEqual(artifacts.call_count, runtime.PULSE_READBACK_ATTEMPTS)
+        self.assertEqual(sleep.call_count, runtime.PULSE_READBACK_ATTEMPTS - 1)
+
+    def test_receipt_lagging_behind_upload_is_found_on_a_later_read(self):
+        with patch.object(runtime, "pulse_artifacts", side_effect=[[], []]):
+            runtime.pulse_reserve()
+        own = {"id": 201, "workflow_run": {"id": 101}, "expired": False}
+        with patch.multiple(runtime, PULSE_DAY=None), patch.object(runtime, "main", return_value=0) as main, \
+                patch.object(runtime.time, "sleep") as sleep, \
+                patch.object(runtime, "pulse_artifacts", side_effect=[[], [], [own]]) as artifacts:
+            self.assertEqual(runtime.pulse_infer(), 0)
+        self.assertEqual(artifacts.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+        main.assert_called_once_with(pulse_issue=12, self_task=False)
+
+    def test_foreign_expired_or_oversized_receipts_do_not_wait_or_pass(self):
+        with patch.object(runtime, "pulse_artifacts", side_effect=[[], []]):
+            runtime.pulse_reserve()
+        too_many = [{"id": n, "workflow_run": {"id": 100}, "expired": False} for n in range(11)]
+        with patch.object(runtime.time, "sleep") as sleep, patch.object(runtime, "main") as main, \
+                patch.object(runtime, "pulse_artifacts", return_value=too_many) as artifacts:
+            with self.assertRaisesRegex(RuntimeError, "exceed the daily partition"):
+                runtime.pulse_infer()
+        artifacts.assert_called_once()
+        sleep.assert_not_called()
         main.assert_not_called()
         with patch.object(runtime, "_api", return_value=(200, '{"total_count":1,"artifacts":[]}')):
             with self.assertRaisesRegex(RuntimeError, "incomplete"):

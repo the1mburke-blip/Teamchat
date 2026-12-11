@@ -40,6 +40,8 @@ CALL_TIMEOUT = 60
 FAILOVER_CODES = (0, 404, 408, 429, 500, 502, 503, 504)  # 0 = network/timeout
 MAX_RUNNER_CALLS_PER_DAY = 10
 PULSE_QUOTA_PREFIX = "icarus-pulse-quota-"
+PULSE_READBACK_ATTEMPTS = 6
+PULSE_READBACK_DELAY_SECONDS = 5
 PULSE_MODEL = "gemini-3.5-flash-lite"
 PULSE_DAY = None
 
@@ -1171,10 +1173,17 @@ def pulse_infer():
     if day != NOW.date():
         raise RuntimeError("Pulse quota receipt belongs to a different UTC day")
     artifact_id = int(os.environ["PULSE_RESERVATION_ID"])
-    receipts = pulse_artifacts("artifacts", PULSE_QUOTA_PREFIX + day.isoformat())
-    if len(receipts) > MAX_RUNNER_CALLS_PER_DAY:
-        raise RuntimeError("Pulse quota reservations exceed the daily partition")
-    if not any(a["id"] == artifact_id and a["workflow_run"]["id"] == run_id and not a["expired"] for a in receipts):
+    # The artifact list lags a fresh upload by a moment (run 48326498114 read it back 0.3s after
+    # upload and missed it). Re-read a bounded number of times; every other failure stays immediate.
+    for attempt in range(PULSE_READBACK_ATTEMPTS):
+        receipts = pulse_artifacts("artifacts", PULSE_QUOTA_PREFIX + day.isoformat())
+        if len(receipts) > MAX_RUNNER_CALLS_PER_DAY:
+            raise RuntimeError("Pulse quota reservations exceed the daily partition")
+        if any(a["id"] == artifact_id and a["workflow_run"]["id"] == run_id and not a["expired"] for a in receipts):
+            break
+        if attempt + 1 < PULSE_READBACK_ATTEMPTS:
+            time.sleep(PULSE_READBACK_DELAY_SECONDS)
+    else:
         raise RuntimeError("Pulse quota reservation could not be read back")
     path.unlink()  # Consume the local receipt once, even if the provider call fails.
     PULSE_DAY = day
