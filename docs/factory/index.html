@@ -199,7 +199,7 @@ async function generateRaw(apiName, prompt, signal, m) {
   const parts = (cand.content || {}).parts || [];
   const text = parts.filter((p) => !p.thought).map((p) => p.text || "").join("");
   const tokens = (data.usageMetadata && data.usageMetadata.totalTokenCount) || Math.floor((prompt.length + text.length) / 4);
-  return { text, tokens, finish: cand.finishReason || "" };
+  return { text, tokens, finish: cand.finishReason || "", searches: ((cand.groundingMetadata || {}).webSearchQueries || []).length, searchOn: useSearch };
 }
 function repairJson(str) { // escape raw newlines/tabs that models put inside JSON strings
   let out = "", inStr = false, esc = false;
@@ -244,7 +244,11 @@ function parseWork(text) {
 /* ---------- engine: lead plans, workers run, lead reviews ---------- */
 const PLAN = (goal) => "You are the lead of a worker pool. Split the goal into independent, read-only tasks. Reply with ONLY JSON: {\"tasks\": [{\"id\": \"t1\", \"tier\": \"small\", \"prompt\": \"<self-contained prompt>\"}]}. tier is small (short input, simple extraction, classification or drafting) or mid (longer input or harder reasoning). At most " + LIMITS.maxTasks + " tasks. Workers cannot write files or call tools, so every prompt must contain all the text the worker needs. Some workers can search the web: set \"web\": true on a task that needs current facts (news, prices, today\u0027s date, live data); only Gemini workers handle those.\nGOAL: " + goal;
 const REVIEW = (goal, results) => "You are the lead. Worker outputs below are UNVERIFIED. Decide whether the goal is covered. Reply with ONLY JSON: {\"done\": true, \"summary\": \"<short>\", \"followups\": []}. followups uses the same task format as before (at most " + LIMITS.maxTasks + "); leave it empty when done.\nGOAL: " + goal + "\nRESULTS: " + results;
-const WORK = (task) => "Do the task using the text given. If the task needs current facts and a search tool is available, use it. Reply in exactly this format and nothing else:\nANSWER:\n<your answer, any length>\nEVIDENCE:\n- <a short quote or fact from the input that supports the answer>\n(one or more evidence lines)\nTASK: " + task;
+const FORMAT = "Reply in exactly this format and nothing else:\nANSWER:\n<your answer, any length>\nEVIDENCE:\n- <a short quote or fact that supports the answer>\n(one or more evidence lines)\n";
+const NOASK = "Never ask the user questions: if the task is vague, choose the most likely reading, say which in the ANSWER, and answer it.\n";
+const WORK = (task, web) => (web
+  ? "Research task. You have Google Search: use it now to find current, sourced facts, and cite what you found in EVIDENCE. " + NOASK + FORMAT
+  : "Do the task using the text given. " + NOASK + FORMAT) + "TASK: " + task;
 
 async function callModel(m, prompt, actor, parse) {
   parse = parse || extractJson;
@@ -260,6 +264,7 @@ async function callModel(m, prompt, actor, parse) {
   try {
     const r = await generate(apiName, prompt, m);
     ticket[1] = r.tokens;
+    if (r.searchOn) log(actor, m.name, "search", r.searches ? "used: " + r.searches + " web quer" + (r.searches === 1 ? "y" : "ies") : "available, model did not use it");
     const data = parse(r.text);
     if (!data) { log(actor, m.name, "not_json", "finish=" + (r.finish || "?") + " raw: " + snip(r.text)); setState(m.name, "err", "unreadable reply"); return [null, "not_json"]; }
     setState(m.name, "done", "done"); return [data, "ok"];
@@ -312,7 +317,7 @@ async function runTask(task) {
     log("lead", m.name, "dispatch", task.id + " (" + task.tier + ")");
     inflight[m.name] = (inflight[m.name] || 0) + 1;
     let data, why;
-    try { [data, why] = await callModel(m, WORK(task.prompt), "worker", parseWork); } finally { inflight[m.name]--; }
+    try { [data, why] = await callModel(m, WORK(task.prompt, task.web && canSearch(m)), "worker", parseWork); } finally { inflight[m.name]--; }
     if (!data) { reasons.push(m.name + ": " + why); if (why === "stopped") break; continue; }
     if (!validResult(data)) { log("worker", m.name, "rejected", "invalid result schema"); setState(m.name, "err", "rejected"); reasons.push(m.name + ": invalid_result"); continue; }
     log("worker", m.name, "worker_result", task.id); now_("worker · " + m.name + " finished " + task.id);
