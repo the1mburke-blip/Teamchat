@@ -120,18 +120,63 @@ function usableModels(list) { // generateContent models, plus Imagen (listed and
     return id && (methods.includes("generateContent") || isImagen(id));
   }).map((m) => ({ id: String(m.name).replace(/^models\//, ""), displayName: m.displayName || "", methods: m.supportedGenerationMethods || [] }));
 }
-function defaultTicks(models) { // executor pool default: up to 3 flash text models + first image model
-  const text = models.filter((m) => groupOf(m.id) === "Text & other models" && /flash/i.test(m.id) && !/live|tts|audio|embed/i.test(m.id)).slice(0, 3);
-  const img = models.filter((m) => isImageModel(m.id)).slice(0, 1);
-  const picked = [...text, ...img].map((m) => m.id);
-  return picked.length ? picked : models.slice(0, 3).map((m) => m.id);
+// Free-tier reality (Michael live run 11 Dec): pro/preview/deep-research/image/imagen models can be
+// limit:0 on the free tier — no free quota at all, every call 429s. They stay listed and tickable by
+// hand, but are never a default. Known free-working: flash-lite, gemma, hydrogen (~20/day).
+const badDefault = (id) => /(^|[-_])pro([-_]|$)|preview|deep-research|image|imagen|live|tts|audio|embed/i.test(id);
+const isFlashLite = (id) => /flash-lite/i.test(id) && !badDefault(id);
+const isFlash = (id) => /flash/i.test(id) && !/lite/i.test(id) && !badDefault(id);
+const isGemma = (id) => /gemma/i.test(id) && !badDefault(id);
+function prefSort(ids, test) { // preferred versions first: 3.5, then 3.1, then the rest in list order
+  const rank = (id) => /3\.5/.test(id) ? 0 : /3\.1/.test(id) ? 1 : 2;
+  return ids.filter(test).sort((a, b) => rank(a) - rank(b));
 }
-function defaultOrchestrator(models) { // strongest-looking available; the user can always change it
+function defaultTicks(models) { // executor default: flash-lite + gemma only (free-working), up to 4, no image model
+  const ids = models.map((m) => m.id);
+  const picked = [...prefSort(ids, isFlashLite), ...prefSort(ids, isGemma)].slice(0, 4);
+  if (picked.length) return picked;
+  const flash = prefSort(ids, isFlash).slice(0, 3);
+  return flash.length ? flash : ids.filter((id) => !badDefault(id)).slice(0, 3);
+}
+function defaultOrchestrator(models) { // hydrogen, else flash-lite, else flash, else gemma — never pro/preview
   const ids = models.map((m) => m.id);
   return ids.find((id) => /hydrogen/i.test(id))
-    || ids.find((id) => /gemini.*pro/i.test(id) && !/image|live|tts/i.test(id))
-    || ids.find((id) => /gemini.*flash/i.test(id) && !/lite|image|live|tts/i.test(id))
-    || ids[0] || "";
+    || prefSort(ids, isFlashLite)[0] || prefSort(ids, isFlash)[0] || prefSort(ids, isGemma)[0]
+    || ids.find((id) => !badDefault(id)) || "";
+}
+function orchestratorCandidates(models, selected) { // failover order: selected first, then known free-working
+  const ids = models.map((m) => m.id), out = [];
+  const add = (id) => { if (id && ids.includes(id) && !out.includes(id)) out.push(id); };
+  add(selected);
+  ids.filter((id) => /hydrogen/i.test(id)).forEach(add);
+  prefSort(ids, isFlashLite).forEach(add);
+  prefSort(ids, isFlash).forEach(add);
+  prefSort(ids, isGemma).forEach(add);
+  return out;
+}
+function migrateSelection(models, savedOrch, savedTicks) { // one-time: clear saved picks that can only 429; keep sane manual picks
+  const ids = models.map((m) => m.id);
+  const orchestrator = savedOrch && ids.includes(savedOrch) && !badDefault(savedOrch) ? savedOrch : defaultOrchestrator(models);
+  let ticks;
+  if (!Array.isArray(savedTicks)) ticks = defaultTicks(models);
+  else {
+    const present = savedTicks.filter((id) => ids.includes(id));
+    ticks = present.length && present.every(badDefault) ? defaultTicks(models) : present;
+  }
+  return { orchestrator, ticks };
+}
+function errorSummary(status, bodyText, modelId) { // one line first; raw JSON goes in collapsed details
+  const body = String(bodyText || "");
+  let msg = body;
+  try { msg = (JSON.parse(body).error || {}).message || body; } catch {}
+  const limit = /limit:\s*(\d+)/i.exec(msg), model = /model:\s*([\w.-]+)/i.exec(msg);
+  const who = (model && model[1]) || modelId || "";
+  if (/image generation is not available in your country/i.test(msg))
+    return "HTTP " + status + " · " + who + " · image generation not available in your country (try Nano Banana / non-preview flash-image)";
+  if (status === 429 && limit && limit[1] === "0") return "HTTP 429 · " + who + " · free-tier limit 0 (no free quota for this model)";
+  if (status === 429) return "HTTP 429 · " + who + " · quota exceeded" + (limit ? " (limit " + limit[1] + ")" : "");
+  const first = msg.replace(/\s+/g, " ").trim().slice(0, 140);
+  return "HTTP " + status + (who ? " · " + who : "") + (first ? " · " + first : "");
 }
 function requestBody(prompt, imageOut) { // prompt exactly as given; no prefix, no format demand, no temperature
   const body = { contents: [{ parts: [{ text: prompt }] }] };
@@ -161,8 +206,13 @@ function parsePlan(text, goal, n) { // orchestrator's JSON task list; ANY failur
     return { tasks: tasks.slice(0, Math.max(n, tasks.length)), fallback: false };
   } catch { return { tasks: Array.from({ length: n }, () => ({ prompt: goal, image: false })), fallback: true }; }
 }
+// EEA reality (Michael, Ireland): older/preview image models 400 "Image generation is not available
+// in your country"; Nano Banana (gemini-2.5-flash-image, non-preview) reportedly works in the EEA.
+// Country block is Google's, not fixable in code beyond model choice — so prefer non-preview first.
+const imageRank = (id) => /nano-banana/i.test(id) ? 0 : /flash-image/i.test(id) && !/preview/i.test(id) ? 1 : /preview/i.test(id) ? 3 : 2;
+const sortImageIds = (ids) => ids.filter(isImageModel).sort((a, b) => imageRank(a) - imageRank(b));
 function assignTasks(tasks, executorIds, imageAll) { // clone i takes task i; image tasks prefer a ticked image model, else their clone tries and shows the error
-  const imageIds = executorIds.filter(isImageModel);
+  const imageIds = sortImageIds(executorIds);
   return tasks.map((t, i) => {
     const image = !!(imageAll || t.image);
     const model = image && imageIds.length ? imageIds[i % imageIds.length] : executorIds[i % executorIds.length];
@@ -185,14 +235,20 @@ $("savekey").onclick = () => {
 $("forget").onclick = () => { localStorage.removeItem("hub.key"); keyUi(); };
 
 /* ---------- model list: straight from the API, ticks persisted by API id ---------- */
-let MODELS = [], TICKS = null;
+let MODELS = [], TICKS = null, MIGRATED = false;
 const ticked = () => { try { return JSON.parse(localStorage.getItem("hub.ticked")); } catch { return null; } };
 const saveTicks = () => localStorage.setItem("hub.ticked", JSON.stringify([...TICKS]));
 const tickedIds = () => MODELS.filter((m) => TICKS && TICKS.has(m.id)).map((m) => m.id);
 
 function renderModels() {
   const box = $("models"); box.replaceChildren();
-  if (TICKS === null) { const saved = ticked(); TICKS = new Set(saved === null ? defaultTicks(MODELS) : saved); }
+  if (!MIGRATED && MODELS.length) { // once per load: saved pro/preview picks from the old defaults get cleared
+    MIGRATED = true;
+    const m = migrateSelection(MODELS, localStorage.getItem("hub.orchestrator") || "", ticked());
+    TICKS = new Set(m.ticks); saveTicks();
+    localStorage.setItem("hub.orchestrator", m.orchestrator);
+  }
+  if (TICKS === null) TICKS = new Set(defaultTicks(MODELS));
   const needle = $("filter").value.trim().toLowerCase();
   for (const group of ["Image models", "Imagen", "Text & other models"]) {
     const inGroup = MODELS.filter((m) => groupOf(m.id) === group && (!needle || (m.id + " " + m.displayName).toLowerCase().includes(needle)));
@@ -207,6 +263,8 @@ function renderModels() {
       const mid = document.createElement("span"); mid.className = "mid"; mid.textContent = m.id; span.append(mid);
       if (isImageModel(m.id)) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "IMAGE"; span.append(t); }
       if (isImagen(m.id)) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "IMAGEN"; span.append(t); }
+      if (isImageModel(m.id) && /preview/i.test(m.id)) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "PREVIEW — MAY BE COUNTRY-BLOCKED"; span.append(t); }
+      else if (badDefault(m.id)) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "MAY BE LIMIT 0 FREE"; span.append(t); }
       if (m.displayName && m.displayName !== m.id) { const d = document.createElement("div"); d.className = "dname"; d.textContent = m.displayName; span.append(d); }
       label.append(cb, span); div.append(label);
     }
@@ -249,8 +307,8 @@ async function callModel(id, prompt, imageOut) {
       body: JSON.stringify(requestBody(prompt, imageOut || isImageModel(id))),
     });
     const text = await res.text(), ms = Date.now() - t0;
-    if (!res.ok) return { ok: false, ms, error: "HTTP " + res.status + "\n" + text.slice(0, 1200) };
-    let data = {}; try { data = JSON.parse(text); } catch { return { ok: false, ms, error: "HTTP 200 but not JSON:\n" + text.slice(0, 1200) }; }
+    if (!res.ok) return { ok: false, ms, status: res.status, error: errorSummary(res.status, text, id), errorRaw: text.slice(0, 4000) };
+    let data = {}; try { data = JSON.parse(text); } catch { return { ok: false, ms, error: "HTTP 200 but not JSON", errorRaw: text.slice(0, 4000) }; }
     const r = parseResponse(data); if (r.tokens) TOKENS += r.tokens;
     if (!r.text && !r.images.length) return { ok: false, ms, ...r, error: "HTTP 200, empty reply" + (r.blocked ? " · blocked: " + r.blocked : "") + (r.finish ? " · finish: " + r.finish : "") };
     return { ok: true, ms, ...r };
@@ -279,7 +337,30 @@ function fillCard(card, label, r, note) {
   if (r.text) { const d = document.createElement("div"); d.textContent = r.text; card.body.append(d); }
   for (const im of r.images || []) { const img = document.createElement("img"); img.src = "data:" + im.mime + ";base64," + im.data; img.alt = "image from " + label; card.body.append(img); }
   if (r.error) { const d = document.createElement("div"); d.className = "err"; d.textContent = r.error; card.body.append(d); }
+  if (r.errorRaw) {
+    const det = document.createElement("details"), sum = document.createElement("summary"), pre = document.createElement("div");
+    sum.textContent = "raw error"; pre.className = "err"; pre.textContent = r.errorRaw;
+    det.append(sum, pre); card.body.append(det);
+  }
+  for (const a of r.attempts || []) { const d = document.createElement("div"); d.className = "meta"; d.textContent = a; card.body.append(d); }
   log(label + " · " + (r.ok ? "ok" : "FAILED") + " · " + r.ms + "ms" + (note ? " · " + note : ""));
+}
+
+/* ---------- orchestrator with failover: one limit:0 model never kills the run ---------- */
+async function callOrchestrator(selected, prompt, label) {
+  const candidates = orchestratorCandidates(MODELS, selected), attempts = [];
+  let last = null;
+  for (let i = 0; i < candidates.length; i++) {
+    const id = candidates[i];
+    const r = await callModel(id, prompt, false);
+    if (r.ok) return { r, model: id, attempts };
+    last = r;
+    const next = candidates[i + 1];
+    const line = "orchestrator " + id + " failed (" + r.error + ")" + (next ? " -> " + next : " — no orchestrator left");
+    attempts.push(line); log(label + " · " + line);
+    $("runstatus").textContent = line;
+  }
+  return { r: last || { ok: false, ms: 0, error: "no orchestrator candidate" }, model: candidates[candidates.length - 1] || selected, attempts };
 }
 
 /* ---------- the factory: orchestrator plans, clones execute in parallel, orchestrator reviews ---------- */
@@ -300,25 +381,32 @@ $("run").onclick = async () => {
     const planCard = makeCard($("plan"), "Orchestrator plan · " + orch);
     const planPrompt = "You are the orchestrator of a small factory. Split this goal into exactly " + n + " independent tasks for executor clones working in parallel. " +
       "Reply with ONLY a JSON array, no other text: [{\"prompt\": \"the full task for one clone, self-contained\", \"image\": false}] — set \"image\": true only for a task that must produce a picture.\n\nGOAL:\n" + goal;
-    const planRes = await callModel(orch, planPrompt, false);
+    const planCall = await callOrchestrator(orch, planPrompt, "plan");
+    const planRes = planCall.r;
     const plan = planRes.ok ? parsePlan(planRes.text, goal, n) : parsePlan("", goal, n);
-    fillCard(planCard, "orchestrator plan", planRes.ok ? { ...planRes, text: plan.tasks.map((t, i) => "Clone " + (i + 1) + (t.image ? " [image]" : "") + ": " + t.prompt).join("\n\n") } : planRes,
-      plan.fallback ? "plan unusable — whole goal sent to every clone" : plan.tasks.length + " tasks");
+    fillCard(planCard, "orchestrator plan", planRes.ok ? { ...planRes, attempts: planCall.attempts, text: plan.tasks.map((t, i) => "Clone " + (i + 1) + (t.image ? " [image]" : "") + ": " + t.prompt).join("\n\n") } : { ...planRes, attempts: planCall.attempts },
+      (planCall.model !== orch ? "orchestrator failed over to " + planCall.model + " · " : "") +
+      (plan.fallback ? "plan unusable — whole goal sent to every clone" : plan.tasks.length + " tasks"));
 
-    // 2 · clones execute in parallel; a failed clone retries once on the next executor model
+    // 2 · clones execute in parallel; a failed clone retries across the remaining ticked models
     const jobs = assignTasks(plan.tasks, executors, $("imageout").checked);
     $("runstatus").textContent = jobs.length + " clones working in parallel…";
     const cards = jobs.map((j) => makeCard($("results"), "Clone " + j.clone + " · " + j.model + (j.image ? " · image" : ""), j.prompt));
     const results = await Promise.all(jobs.map(async (j, i) => {
-      let r = await callModel(j.model, j.prompt, j.image), note = "";
-      if (!r.ok) {
-        const next = executors[(executors.indexOf(j.model) + 1) % executors.length];
-        log("Clone " + j.clone + " retry on " + next);
-        const r2 = await callModel(next, j.prompt, j.image);
-        if (r2.ok) { r = r2; note = "retried on " + next; } else note = "retry on " + next + " also failed";
+      const start = executors.indexOf(j.model);
+      const rotated = executors.slice(start).concat(executors.slice(0, start));
+      const order = j.image ? [...sortImageIds(rotated), ...rotated.filter((id) => !isImageModel(id))] : rotated;
+      const attempts = [];
+      let r = null, usedModel = j.model;
+      for (const id of order) {
+        r = await callModel(id, j.prompt, j.image); usedModel = id;
+        if (r.ok) break;
+        attempts.push(id + " failed: " + r.error);
+        log("Clone " + j.clone + " · " + id + " failed (" + r.error + ")" + (id !== order[order.length - 1] ? " -> next ticked model" : ""));
       }
-      fillCard(cards[i], "Clone " + j.clone + " " + j.model, r, note);
-      return { ...j, r };
+      const note = attempts.length ? (r.ok ? "answered by " + usedModel + " after " + attempts.length + " failed attempt(s)" : "all " + order.length + " ticked model(s) failed") : "";
+      fillCard(cards[i], "Clone " + j.clone + " " + usedModel, { ...r, attempts }, note);
+      return { ...j, model: usedModel, r };
     }));
 
     // 3 · orchestrator reviews everything and assembles the final answer
@@ -329,8 +417,9 @@ $("run").onclick = async () => {
     const reviewPrompt = "You are the orchestrator. Your executor clones worked in parallel on this goal:\n\nGOAL:\n" + goal +
       "\n\nCLONE OUTPUTS:\n" + digest +
       "\n\nNow produce the final assembled answer to the goal, using the clones' work. Then add a short section: what each clone contributed, and any disagreements or failures between them. Be direct; do not invent work the clones did not do.";
-    const review = await callModel(orch, reviewPrompt, false);
-    fillCard(finalCard, "orchestrator review", review);
+    const reviewCall = await callOrchestrator(planCall.model, reviewPrompt, "review");
+    fillCard(finalCard, "orchestrator review", { ...reviewCall.r, attempts: reviewCall.attempts },
+      reviewCall.model !== orch ? "orchestrator " + reviewCall.model : "");
     const okCount = results.filter((x) => x.r.ok).length;
     $("runstatus").textContent = "Done · " + okCount + "/" + results.length + " clones answered · " + CALLS + " API calls · " + TOKENS + " tokens reported.";
   } finally { running = false; $("run").disabled = false; }
