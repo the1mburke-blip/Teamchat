@@ -387,7 +387,7 @@ def answer_ui_questions(repo: str, post: bool = True,
             continue
         number = issue["number"]
         comments = _gh_json(f"repos/{repo}/issues/{number}/comments?per_page=20")
-        if any(UI_ANSWER_MARKER in str(c.get("body") or "") for c in comments):
+        if any(UI_ANSWER_MARKER in str(c.get("body") or "") and "Gemini reasoning failed" not in str(c.get("body") or "") for c in comments):
             results.append({"issue": number, "action": "already_answered"})
             continue
         if context is None:
