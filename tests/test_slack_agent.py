@@ -141,6 +141,16 @@ class GeminiAskTests(unittest.TestCase):
         self.assertIn("TEAMCHAT-TRIAGE-1", seen["c"])
         self.assertIn("&lt;@channel&gt;", slack.posts[0]["text"])
 
+    def test_ask_context_carries_chair_priority_scope(self):
+        item = handoff(7, "AWAITING_AGENT_CLAIM")
+        item.update({"chair": "GROK", "priority": "P1", "scope": "fix router",
+                     "labels": ["agent-grok"], "created_at": "2026-12-01T00:00:00Z"})
+        context = slack_agent.build_ask_context([item], RUN)
+        self.assertIn("chair=GROK", context)
+        self.assertIn("P1", context)
+        self.assertIn("fix router", context)
+        self.assertIn("#7", context)
+
     def test_gemini_failure_falls_back_to_canned_help(self):
         slack = FakeSlack([{"ts": "1.1", "text": "triage: what should happen next?"}])
         run_agent(slack, ask_gemini=lambda q, c: None)

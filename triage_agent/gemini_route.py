@@ -232,13 +232,24 @@ def answer_question(question: str, context: str) -> str | None:
             return None
         system = (
             "You are Teamchat triage answering one question in Slack. "
-            "Answer only from the triage state provided; if it does not "
-            "contain the answer, say so plainly. Be concise (under 120 "
-            "words), plain text, no markdown tables. Do not claim a task "
-            "is done or PASS. Do not include secrets, tokens, or keys. "
+            "The triage report provided lists open handoffs with assigned "
+            "chair, priority, scope, labels and age. Reason from that "
+            "report: when asked who should move or take a task, name the "
+            "chair and the specific task/issue numbers, and say why "
+            "(priority, age, weight, blocked/claimed state). Do not "
+            "refuse just because the report does not state the answer "
+            "verbatim; infer the best recommendation and mark uncertainty. "
+            "Only say the report cannot answer when the needed fact is "
+            "genuinely absent. Team reality: CLAUDE and CHATGPT are "
+            "user-triggered, not always on; GROK and MUSE poll on "
+            "schedule; no agent is a real-time listener."
+            + WEIGHT_GUIDANCE
+            + " Be concise (under 150 words), plain text, no markdown "
+            "tables. Do not claim a task is done or PASS. Do not include "
+            "secrets, tokens, or keys. "
             'Reply with JSON only: {"answer":"string"}.'
         )
-        user = f"QUESTION: {scrub(question, 500)}\n\nTRIAGE STATE:\n{context[:4000]}"
+        user = f"QUESTION: {scrub(question, 500)}\n\nTRIAGE REPORT:\n{context[:12000]}"
         answer, _used, _error, _hard = runtime.pool(
             system, user, candidates, len(candidates), 0, single_attempt=True,
         )
