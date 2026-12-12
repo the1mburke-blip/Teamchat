@@ -33,10 +33,11 @@ class FakeSlack:
         raise AssertionError(method)
 
 
-def run_agent(slack, post=True, handoffs=None, run=RUN):
+def run_agent(slack, post=True, handoffs=None, run=RUN, ask_gemini=lambda q, c: None):
     return slack_agent.answer_pings(slack, "C1", "o/r", post=post, now=NOW,
                                     load_handoffs=lambda repo: handoffs or [],
-                                    load_run=lambda repo: run)
+                                    load_run=lambda repo: run,
+                                    ask_gemini=ask_gemini)
 
 
 class PingDetectionTests(unittest.TestCase):
@@ -58,7 +59,8 @@ class PingDetectionTests(unittest.TestCase):
         self.assertEqual(p("triage: status", BOT), "status")
         self.assertEqual(p("triage: who claimed what?", BOT), "claims")
         self.assertEqual(p(f"<@{BOT}> last run?", BOT), "run")
-        self.assertEqual(p("triage: write me a poem", BOT), "help")
+        self.assertEqual(p("triage: help", BOT), "help")
+        self.assertEqual(p("triage: what should happen next?", BOT), "ask")
 
 
 class RenderTests(unittest.TestCase):
@@ -124,3 +126,39 @@ class AnswerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GeminiAskTests(unittest.TestCase):
+    def test_reasoning_ping_uses_gemini_answer_escaped(self):
+        slack = FakeSlack([{"ts": "1.1", "text": "triage: what should happen next?"}])
+        seen = {}
+        def ask(question, context):
+            seen["q"], seen["c"] = question, context
+            return "Two handoffs await claim <@channel>."
+        results = run_agent(slack, handoffs=[handoff(1, "AWAITING_AGENT_CLAIM")], ask_gemini=ask)
+        self.assertEqual(results[0]["command"], "ask")
+        self.assertIn("what should happen next?", seen["q"])
+        self.assertIn("TEAMCHAT-TRIAGE-1", seen["c"])
+        self.assertIn("&lt;@channel&gt;", slack.posts[0]["text"])
+
+    def test_gemini_failure_falls_back_to_canned_help(self):
+        slack = FakeSlack([{"ts": "1.1", "text": "triage: what should happen next?"}])
+        run_agent(slack, ask_gemini=lambda q, c: None)
+        self.assertEqual(slack.posts[0]["text"], slack_agent.HELP)
+
+    def test_keyword_pings_never_call_gemini(self):
+        slack = FakeSlack([{"ts": "1.1", "text": "triage: status"}])
+        def boom(q, c):
+            raise AssertionError("gemini must not be called for keyword pings")
+        results = run_agent(slack, ask_gemini=boom)
+        self.assertEqual(results[0]["action"], "answered")
+
+    def test_answer_question_without_key_returns_none(self):
+        import os
+        from triage_agent import gemini_route
+        old = os.environ.pop("GEMINI_API_KEY", None)
+        try:
+            self.assertIsNone(gemini_route.answer_question("why?", "state"))
+        finally:
+            if old is not None:
+                os.environ["GEMINI_API_KEY"] = old

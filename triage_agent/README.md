@@ -2,8 +2,15 @@
 
 ## Live runner
 
-Every four hours `.github/workflows/triage-agent-live.yml` runs
-`python3 -m triage_agent.github_intake`. The scheduled job writes to GitHub.
+One combined workflow, `.github/workflows/triage.yml`, runs both former
+twins: the route job every four hours (`python3 -m triage_agent.github_intake`,
+writes to GitHub, posts handoff/claim notifications to Slack) and the slack
+job every five minutes (`python3 -m triage_agent.slack_agent`, read-only on
+GitHub, answers `triage:` pings in #agent-operations; keyword replies are
+deterministic, non-keyword questions may use the Gemini step with the canned
+help reply as fallback). Jobs are schedule-gated and share one concurrency
+group. GitHub cron is best-effort, so Slack replies are batch-latency, not
+instant. Manual dispatch takes `mode: route|slack|both`.
 That is the same live behaviour as before. Set `TRIAGE_DRY_RUN=1` (or pass
 `--dry-run`) to compute the same decisions and write `triage-report.json`
 without creating issues, commenting, labelling, or closing.
@@ -141,7 +148,7 @@ The policy rejects write targets under `icarus/`, `.github/`,
 
 ## Tests
 
-    python -m pytest -q tests/test_triage_agent.py
+    python -m pytest -q tests/test_triage_agent.py tests/test_slack_agent.py tests/test_slack_notify.py tests/test_triage_weight_routing.py
 
 The tests mock `gh` / `pages` and the Gemini HTTP call. They do not use the
 network.

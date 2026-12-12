@@ -1,28 +1,50 @@
-name: Training-Led Issue Triage
+name: Triage
+
+# Combined Triage v1 (PR #496): one workflow, one concurrency group.
+# - route job: training-led issue triage (Gemini routing, handoff report,
+#   Slack handoff/claim notifications). Every 4 hours.
+# - slack job: answers pings addressed to triage in Slack #agent-operations.
+#   Every 5 minutes (GitHub cron is best-effort: expect a reply in about
+#   5-15 minutes). Read-only on GitHub. Needs SLACK_BOT_TOKEN (scopes
+#   channels:history + chat:write, app invited to the channel); without it
+#   the job exits 0 and does nothing. Reasoning pings use GEMINI_API_KEY
+#   with a canned fallback.
 
 on:
   schedule:
     - cron: "7 */4 * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
+      mode:
+        description: "Which job to run"
+        type: choice
+        options:
+          - route
+          - slack
+          - both
+        default: both
       dry_run:
-        description: "Report decisions only: no issue create, comment, label or close"
+        description: "Report/compute only: no issue writes, no Slack posts"
         type: boolean
         default: true
 
 permissions:
-  contents: write
-  issues: write
-  pull-requests: write
+  contents: read
 
 concurrency:
-  group: training-led-issue-triage
+  group: triage-combined
   cancel-in-progress: false
 
 jobs:
-  triage:
+  route:
+    if: ${{ github.event.schedule == '7 */4 * * *' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'route' || inputs.mode == 'both')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
       - name: Validate triage syntax
@@ -73,3 +95,25 @@ jobs:
             active-resolution-report.json
           if-no-files-found: error
           retention-days: 30
+
+  slack:
+    if: ${{ github.event.schedule == '*/5 * * * *' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'slack' || inputs.mode == 'both')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Answer triage pings in Slack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_CHANNEL_ID: C0CJRV90R0U
+          # Reasoning pings are answered by Gemini; canned fallback without it.
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # Manual runs default to dry-run; scheduled runs post.
+          TRIAGE_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
+        run: python3 -m triage_agent.slack_agent

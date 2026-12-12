@@ -1,6 +1,6 @@
 """Triage as a Slack agent (NOT-74, v1): answer pings in #agent-operations.
 
-Run every 5 minutes by .github/workflows/triage-slack-agent.yml. One run:
+Run every 5 minutes by the slack job in .github/workflows/triage.yml. One run:
   1. reads the last WINDOW of top-level messages in the channel;
   2. picks pings addressed to triage: an @-mention of the Teamchat Triage bot
      or a message starting with `triage:` / `triage,` (case-insensitive);
@@ -8,7 +8,9 @@ Run every 5 minutes by .github/workflows/triage-slack-agent.yml. One run:
      in Slack itself, so there is no state file);
   4. answers in a thread under the ping, read-only, live from GitHub:
      handoffs by state (existing state_for_task rule) and the latest run of
-     triage-agent-live.yml.
+     triage.yml. Non-keyword reasoning pings may be answered by the
+     existing Gemini step from that state, with the canned help reply as
+     deterministic fallback when the key, call, or JSON fails.
 
 Out of scope for v1: starting runs, claiming, pings inside threads, any write
 to GitHub. SLACK_BOT_TOKEN is read from the environment and never printed;
@@ -41,7 +43,7 @@ STATE_ORDER = (
     ("AGENT_REPORTED_BLOCKED", "Blocked"),
     ("AGENT_REPORTED_PASS_PENDING_VERIFICATION", "PASS reported, awaiting verification"),
 )
-HELP = "I answer: `triage: status`, `triage: claims`, `triage: last run`. I only read GitHub; I do not start runs or claim tasks."
+HELP = "I answer: `triage: status`, `triage: claims`, `triage: last run`, or a question about the queue. I only read GitHub; I do not start runs or claim tasks."
 
 Api = Callable[..., dict[str, Any]]
 
@@ -82,7 +84,7 @@ def is_ping(message: dict[str, Any], bot_user: str, bot_id: str | None = None) -
 
 
 def parse_command(text: str, bot_user: str) -> str:
-    """Return 'status', 'claims', 'run' or 'help'."""
+    """Return 'status', 'claims', 'run', 'help' or 'ask' (reasoning ping)."""
     t = re.sub(rf"<@{re.escape(bot_user)}(\|[^>]*)?>", " ", text)
     t = PREFIX.sub(" ", t).lower()
     t = re.sub(r"[^a-z0-9 ]+", " ", t).strip()
@@ -94,7 +96,24 @@ def parse_command(text: str, bot_user: str) -> str:
         return "run"
     if re.search(r"\b(status|awaiting|open|handoffs?|queue|backlog|blocked|pending)\b", t):
         return "status"
-    return "help"
+    if re.search(r"\b(help|commands?)\b", t):
+        return "help"
+    return "ask"
+
+
+def question_text(text: str, bot_user: str) -> str:
+    """The ping text with the mention/prefix stripped, for the Gemini step."""
+    t = re.sub(rf"<@{re.escape(bot_user)}(\|[^>]*)?>", " ", text)
+    return PREFIX.sub(" ", t).strip()
+
+
+def gemini_answer(question: str, context: str) -> str | None:
+    """Lazy import so keyword replies never depend on the Gemini runtime."""
+    try:
+        from triage_agent import gemini_route
+        return gemini_route.answer_question(question, context)
+    except Exception:
+        return None
 
 
 def has_bot_reply(replies: list[dict[str, Any]], bot_user: str, bot_id: str | None, ping_ts: str) -> bool:
@@ -125,7 +144,7 @@ def fetch_handoffs(repo: str) -> list[dict[str, Any]]:
 
 
 def fetch_last_run(repo: str) -> dict[str, Any] | None:
-    data = _gh_json(f"repos/{repo}/actions/workflows/triage-agent-live.yml/runs?per_page=1")
+    data = _gh_json(f"repos/{repo}/actions/workflows/triage.yml/runs?per_page=1")
     runs = data.get("workflow_runs") or []
     return runs[0] if runs else None
 
@@ -168,7 +187,8 @@ def render(command: str, handoffs: list[dict[str, Any]], run: dict[str, Any] | N
 
 def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: datetime | None = None,
                  load_handoffs: Callable[[str], list[dict[str, Any]]] = fetch_handoffs,
-                 load_run: Callable[[str], dict[str, Any] | None] = fetch_last_run) -> list[dict[str, Any]]:
+                 load_run: Callable[[str], dict[str, Any] | None] = fetch_last_run,
+                 ask_gemini: Callable[[str, str], str | None] = gemini_answer) -> list[dict[str, Any]]:
     """Answer each unanswered ping once. Returns a record per ping (for logs/tests)."""
     now = now or datetime.now(timezone.utc)
     who = api("auth.test", {})
@@ -187,11 +207,16 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
             results.append({"ts": ts, "action": "already_answered"})
             continue
         command = parse_command(str(message.get("text") or ""), bot_user)
-        if command in {"status", "claims"} and "handoffs" not in cache:
+        if command in {"status", "claims", "ask"} and "handoffs" not in cache:
             cache["handoffs"] = load_handoffs(repo)
-        if command in {"status", "run"} and "run" not in cache:
+        if command in {"status", "run", "ask"} and "run" not in cache:
             cache["run"] = load_run(repo)
-        text = render(command, cache.get("handoffs", []), cache.get("run"))
+        if command == "ask":
+            context = render("status", cache.get("handoffs", []), cache.get("run"))
+            answer = ask_gemini(question_text(str(message.get("text") or ""), bot_user), context)
+            text = f"*Teamchat triage* — {escape(answer)}" if answer else HELP
+        else:
+            text = render(command, cache.get("handoffs", []), cache.get("run"))
         if post:
             api("chat.postMessage", {"channel": channel, "thread_ts": ts, "text": text,
                                      "unfurl_links": False, "unfurl_media": False}, post=True)
