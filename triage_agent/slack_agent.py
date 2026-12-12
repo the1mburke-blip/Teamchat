@@ -195,7 +195,47 @@ def render(command: str, handoffs: list[dict[str, Any]], run: dict[str, Any] | N
     return "\n".join(lines)
 
 
+def fetch_latest_report(repo: str) -> dict[str, Any] | None:
+    """Latest route-half report artifact (triage-report.json), or None.
+
+    This is the shared report: route twin writes it, reasoning twin reads
+    it. Slack job has actions:read, so no workflow change is needed."""
+    import io
+    import zipfile
+    try:
+        data = _gh_json(f"repos/{repo}/actions/artifacts?per_page=20")
+        arts = [a for a in data.get("artifacts", [])
+                if str(a.get("name", "")).startswith("training-led-triage-")
+                and not a.get("expired")]
+        if not arts:
+            return None
+        out = subprocess.run(
+            ["gh", "api", f"repos/{repo}/actions/artifacts/{arts[0]['id']}/zip"],
+            capture_output=True, timeout=60, check=True).stdout
+        with zipfile.ZipFile(io.BytesIO(out)) as zf:
+            return json.loads(zf.read("triage-report.json").decode("utf-8"))
+    except Exception:
+        return None
+
+
+def report_lines(report: dict[str, Any] | None, limit: int = 40) -> list[str]:
+    if not report:
+        return ["Route report: none available yet."]
+    lines = [f"Route report: generated={report.get('generated_at') or report.get('timestamp') or '?'} "
+             f"dry_run={report.get('dry_run')} records={len(report.get('records', []))}",
+             "Route records (source | task | status | delegated_to | priority | scope | reason):"]
+    for r in report.get("records", [])[:limit]:
+        route = r.get("route") or {}
+        lines.append(
+            f"#{r.get('source_issue')} | #{r.get('task_issue')} | {r.get('status')} | "
+            f"{r.get('delegated_to') or route.get('to') or 'unassigned'} | "
+            f"{route.get('priority') or '?'} | {str(route.get('scope') or '')[:120]} | "
+            f"{str(route.get('reason') or r.get('blocker') or '')[:160]}")
+    return lines
+
+
 def build_ask_context(handoffs: list[dict[str, Any]], run: dict[str, Any] | None,
+                      report: dict[str, Any] | None = None,
                       limit: int = 40) -> str:
     """Rich report context for Gemini reasoning: the same issue data the
     route half sees (chair, priority, scope, labels, age), not just counts.
@@ -218,12 +258,14 @@ def build_ask_context(handoffs: list[dict[str, Any]], run: dict[str, Any] | None
             f"{str(h.get('title') or '')[:120]} | {str(h.get('scope') or '')[:160]}")
     if len(ranked) > limit:
         lines.append(f"...and {len(ranked) - limit} more handoffs not listed")
+    lines += report_lines(report, limit)
     return "\n".join(lines)
 
 
 def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: datetime | None = None,
                  load_handoffs: Callable[[str], list[dict[str, Any]]] = fetch_handoffs,
                  load_run: Callable[[str], dict[str, Any] | None] = fetch_last_run,
+                 load_report: Callable[[str], dict[str, Any] | None] = fetch_latest_report,
                  ask_gemini: Callable[[str, str], str | None] = gemini_answer) -> list[dict[str, Any]]:
     """Answer each unanswered ping once. Returns a record per ping (for logs/tests)."""
     now = now or datetime.now(timezone.utc)
@@ -248,7 +290,10 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
         if command in {"status", "run", "ask"} and "run" not in cache:
             cache["run"] = load_run(repo)
         if command == "ask":
-            context = build_ask_context(cache.get("handoffs", []), cache.get("run"))
+            if "report" not in cache:
+                cache["report"] = load_report(repo)
+            context = build_ask_context(cache.get("handoffs", []), cache.get("run"),
+                                        cache.get("report"))
             answer = ask_gemini(question_text(str(message.get("text") or ""), bot_user), context)
             text = f"*Teamchat triage* — {escape(answer)}" if answer else HELP
         else:
