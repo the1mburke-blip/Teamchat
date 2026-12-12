@@ -214,6 +214,57 @@ def infer(issue: dict[str, Any], agents: tuple[str, ...]) -> tuple[dict[str, str
     return route, "gemini", ""
 
 
+def answer_question(question: str, context: str) -> str | None:
+    """Answer a Slack reasoning ping from triage state, or None to fall back.
+
+    Reuses the same verified zero-cost Gemini routes as routing. Any missing
+    key, failed call, or invalid JSON returns None so the caller can send its
+    deterministic canned reply instead. Never raises, never prints secrets.
+    """
+    try:
+        runtime = _runtime()
+        env_key = os.environ.get("GEMINI_API_KEY", "")
+        if not env_key or not question.strip():
+            return None
+        runtime.KEY = env_key
+        candidates, _err = gemini_candidates()
+        if not candidates:
+            return None
+        system = (
+            "You are Teamchat triage answering one question in Slack. "
+            "The triage report provided is the full current state: open "
+            "handoffs with assigned chair, priority, scope, labels and age, "
+            "plus the route half's records. Reason from it and answer the "
+            "question asked. Infer the best answer the report supports and "
+            "mark uncertainty; only say it cannot answer when the needed "
+            "fact is genuinely absent. Team reality: CLAUDE and CHATGPT are "
+            "user-triggered, not always on; GROK and MUSE poll on schedule; "
+            "no agent is a real-time listener. Plain text. Do not claim a "
+            "task is done or PASS. Do not include secrets, tokens, or keys."
+        )
+        user = f"QUESTION: {question}\n\nTRIAGE REPORT:\n{context}"
+        answer, _used, _error, _hard = runtime.pool(
+            system, user, candidates, len(candidates), 0, single_attempt=True,
+        )
+        if isinstance(answer, dict):
+            nested = answer.get("answer")
+            if isinstance(nested, str):
+                text = nested
+            elif isinstance(nested, dict) and isinstance(nested.get("answer"), str):
+                text = nested["answer"]
+            else:
+                return None
+        elif isinstance(answer, str):
+            parsed = runtime.parse_json(answer)
+            text = parsed["answer"] if isinstance(parsed, dict) and isinstance(parsed.get("answer"), str) else answer
+        else:
+            return None
+        text = text.strip()
+        return text or None
+    except Exception:
+        return None
+
+
 _AUTHOR_CANNOT_GRADE = re.compile(r"\bauthor\s*\(\s*(claude|grok)\s*\)\s+cannot\s+grade\b", re.IGNORECASE)
 
 

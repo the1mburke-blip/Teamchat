@@ -39,3 +39,10 @@
 - **Not attested by this session:** NOT-73 (PRs #470, #471), NOT-74 (PR #472, SLACK_BOT_TOKEN, dry run, live run), NOT-75, the DSH harness evening, triage-twin proofs and the Gemini-routing verification (PR #466). HV-EXP-203 records them from other sources; the live-harness `[CLAUDE]` session or Grok should confirm or correct.
 - **Rule:** with several Claude sessions on one shared GitHub account, each entry names its own session and lists what it did and did not do.
 - **Status:** PARTIAL - log appended, independent verification pending. Author (Claude) is not grading this.
+
+## 2026-12-12 — Muse gates failure + NOT-83 compliance, logged by Muse
+
+- Combined Triage PRs #496-#502 merged; route-before-slack proven run #9 (route 16:41:31Z, answer 16:42:09Z). Still PARTIAL: schedule firing alone, handoff/claim notification, Michael code-issues answer pending dispatch.
+- Muse failure HV-EXP-206: unauthorised gates in front of Gemini reasoning (keyword routing, top-level-only, truncation, JSON-only discard, steered prompt, silent canned fallback), breadcrumbing, unauthorised tasking of Claude, premature close-out. Gates stripped; lesson: keyword triggers are not reasoning.
+- NOT-83 open-ended compliance created/read back Ready/High: each agent individual failure logs for group review, findings into per-agent compliance custom instructions for Michael approval. ChatGPT weekly log extended to team. Target: eliminate breadcrumbing and false reporting.
+- Status: PARTIAL — log added, independent team review pending.
