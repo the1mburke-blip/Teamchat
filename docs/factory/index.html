@@ -39,9 +39,8 @@
     <p class="sub">Hybrid behind this UI: route half + Gemini reasoning half. Not Muse.</p>
     <h2>Latest run</h2><div id="run" class="item meta">Loading…</div>
     <h2>Open handoffs</h2><div id="handoffs"><div class="item meta">Loading…</div></div>
-    <h2>Gemini key</h2>
-    <input type="password" id="key" placeholder="Paste Gemini API key" autocomplete="off">
-    <p class="meta">Stored only in this browser. Used to reason from the live handoff report.</p>
+    <h2>Reasoning</h2>
+    <p class="meta">Gemini reasoning runs inside the hybrid (Actions secret), not in this page. Ask here for live status; send reasoning questions as a Slack triage ping or dispatch a run.</p>
     <h2>Actions</h2>
     <div class="item"><a href="https://github.com/the1mburke-blip/Teamchat/actions/workflows/triage.yml" target="_blank" rel="noopener">Dispatch Triage run ↗</a></div>
     <div class="item"><a href="https://mad-scientist-global.slack.com/archives/C0CJRV90R0U" target="_blank" rel="noopener">#agent-operations ↗</a></div>
@@ -82,25 +81,26 @@ async function load(){
       return `#${i.number} | chair=${chair} | ${pri} | ${i.created_at} | ${i.title} | ${scope.slice(0,160)}`;
     }).join('\n');
     document.getElementById('headstatus').textContent=`${list.length} open handoffs · latest run ${run?run.event+' '+(run.conclusion||run.status):'none'}`;
-    add('Triage',`Live state loaded: ${list.length} open handoffs. Ask me which chair should move first, or anything about the queue. Reasoning runs on Gemini with the full handoff report — paste your key in the sidebar.`);
+    add('Triage',`Live state loaded: ${list.length} open handoffs. Ask me which chair should move first, or anything about the queue. Ask for status, claims, or the queue. Gemini reasoning runs in the hybrid itself — ping triage: in Slack or dispatch a run.`);
   }catch(e){
     document.getElementById('headstatus').textContent='live state failed';
     add('Triage','Could not load live GitHub state: '+e.message);
   }
 }
 async function ask(q){
-  const key=document.getElementById('key').value.trim()||localStorage.getItem('gemini_key')||'';
-  if(!key)return 'Paste your Gemini API key in the sidebar first. The hybrid reasoning half needs it; nothing is sent anywhere except Google.';
-  localStorage.setItem('gemini_key',key);
-  const prompt=`You are Teamchat Triage. Reason from the handoff report below. Name chairs and issue numbers, say why, mark uncertainty. CLAUDE and CHATGPT are user-triggered; GROK and MUSE poll; nobody is always on. GROK takes simple/medium work, CLAUDE heavy work.\n\nREPORT:\n${report}\n\nQUESTION: ${q}`;
-  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`,{
-    method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({contents:[{parts:[{text:prompt}]}]})});
-  const data=await r.json();
-  if(!r.ok)return 'Gemini failed: '+JSON.stringify(data).slice(0,300);
-  return data.candidates?.[0]?.content?.parts?.map(p=>p.text).join('')||'Gemini returned no text.';
+  const lines=report.split('
+').filter(Boolean);
+  const byChair={};
+  lines.forEach(l=>{const c=(l.match(/chair=([^ |]+)/)||[])[1]||'unassigned';byChair[c]=(byChair[c]||0)+1;});
+  const chairs=Object.entries(byChair).map(([c,n])=>`${c}: ${n}`).join(', ');
+  if(/status|queue|how many|open/i.test(q)) return `${lines.length} open handoffs. By chair: ${chairs}.
+
+`+lines.slice(0,15).join('
+');
+  return `Live queue: ${lines.length} open handoffs (${chairs}).
+
+For Gemini reasoning on "${q}", send it to the hybrid: post "triage: ${q}" in #agent-operations, or dispatch a Triage run from the sidebar. The reasoning half answers from the route report inside Actions, where the Gemini secret lives — this page holds no key.`;
 }
-document.getElementById('key').value=localStorage.getItem('gemini_key')||'';
 async function send(){
   const input=document.getElementById('input');const q=input.value.trim();if(!q)return;
   input.value='';add('Michael',q,true);
