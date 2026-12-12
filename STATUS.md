@@ -118,3 +118,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-12 16:27 UTC** (): [MUSE] Merge PR #498 route report to reasoning
 - **2026-12-12 16:33 UTC** (): [MUSE] Merge PR #499 slack waits for route
 - **2026-12-12 16:50 UTC** (): [MUSE] Merge PR #500 thread pings
+- **2026-12-12 16:52 UTC** (): [MUSE] Merge PR #501 no keyword gate
