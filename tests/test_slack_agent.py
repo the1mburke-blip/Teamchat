@@ -198,3 +198,16 @@ class WaitForRouteTests(unittest.TestCase):
         finally:
             slack_agent._gh_json = orig
         self.assertEqual(slack_agent.wait_for_route_job("o/r", run_id=""), "absent")
+
+
+class ThreadPingTests(unittest.TestCase):
+    def test_ping_inside_thread_is_answered_in_thread(self):
+        parent = {"ts": "100.0", "user": "U1", "text": "triage: status", "reply_count": 2}
+        replies = [parent,
+                   {"ts": "101.0", "user": BOT, "bot_id": "BBOT", "text": "old answer"},
+                   {"ts": "102.0", "user": "U1", "text": "Triage: how many code issues open?"}]
+        slack = FakeSlack([parent], replies={"100.0": replies})
+        results = run_agent(slack, handoffs=[])
+        answered = [r for r in results if r["action"] == "answered"]
+        self.assertEqual([r["ts"] for r in answered], ["102.0"])
+        self.assertEqual(slack.posts[0]["thread_ts"], "100.0")

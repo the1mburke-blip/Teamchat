@@ -93,6 +93,8 @@ def parse_command(text: str, bot_user: str) -> str:
         return "status"
     if "claim" in t:
         return "claims"
+    if re.search(r"\b(how|why|which|what|when|who)\b", t):
+        return "ask"  # a real question goes to Gemini, even if it says "open"
     if re.search(r"\b(run|runs|outcome|latest|last)\b", t):
         return "run"
     if re.search(r"\b(status|awaiting|open|handoffs?|queue|backlog|blocked|pending)\b", t):
@@ -118,7 +120,7 @@ def gemini_answer(question: str, context: str) -> str | None:
 
 
 def has_bot_reply(replies: list[dict[str, Any]], bot_user: str, bot_id: str | None, ping_ts: str) -> bool:
-    return any(r.get("ts") != ping_ts and (r.get("user") == bot_user or (bot_id and r.get("bot_id") == bot_id))
+    return any(str(r.get("ts", "")) > ping_ts and (r.get("user") == bot_user or (bot_id and r.get("bot_id") == bot_id))
                for r in replies)
 
 
@@ -308,16 +310,31 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
     bot_user, bot_id = who["user_id"], who.get("bot_id")
     history = api("conversations.history", {
         "channel": channel, "limit": 100, "oldest": f"{(now - WINDOW).timestamp():.6f}"})
-    pings = [m for m in reversed(history.get("messages", [])) if is_ping(m, bot_user, bot_id)]
+    # Pings count top-level and inside threads (Michael asked in-thread
+    # 16:45Z and got silence). Each ping carries its thread parent ts.
+    pings: list[tuple[dict[str, Any], str]] = []
+    thread_replies: dict[str, list[dict[str, Any]]] = {}
+    for m in reversed(history.get("messages", [])):
+        if is_ping(m, bot_user, bot_id):
+            pings.append((m, m["ts"]))
+        if m.get("reply_count"):
+            replies = api("conversations.replies",
+                          {"channel": channel, "ts": m["ts"], "limit": 100}).get("messages", [])
+            thread_replies[m["ts"]] = replies
+            for r in replies:
+                if r.get("ts") != m["ts"] and is_ping(r, bot_user, bot_id):
+                    pings.append((r, m["ts"]))
+    pings.sort(key=lambda item: str(item[0].get("ts", "")))
     results: list[dict[str, Any]] = []
     cache: dict[str, Any] = {}
     if pings:
         cache["route_wait"] = wait_route(repo)  # route half first, then answer
-    for message in pings:
+    for message, thread_ts in pings:
         if len([r for r in results if r["action"] in {"answered", "would_answer"}]) >= MAX_PINGS:
             break
         ts = message["ts"]
-        replies = api("conversations.replies", {"channel": channel, "ts": ts, "limit": 100}).get("messages", [])
+        replies = thread_replies.get(thread_ts) or api(
+            "conversations.replies", {"channel": channel, "ts": thread_ts, "limit": 100}).get("messages", [])
         if has_bot_reply(replies, bot_user, bot_id, ts):
             results.append({"ts": ts, "action": "already_answered"})
             continue
@@ -336,7 +353,7 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
         else:
             text = render(command, cache.get("handoffs", []), cache.get("run"))
         if post:
-            api("chat.postMessage", {"channel": channel, "thread_ts": ts, "text": text,
+            api("chat.postMessage", {"channel": channel, "thread_ts": thread_ts, "text": text,
                                      "unfurl_links": False, "unfurl_media": False}, post=True)
         results.append({"ts": ts, "command": command, "action": "answered" if post else "would_answer", "text": text})
     return results
