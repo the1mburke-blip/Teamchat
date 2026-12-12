@@ -108,13 +108,20 @@ def question_text(text: str, bot_user: str) -> str:
     return PREFIX.sub(" ", t).strip()
 
 
+LAST_GEMINI_ERROR = ""
+
+
 def gemini_answer(question: str, context: str) -> str | None:
     """Lazy import so keyword replies never depend on the Gemini runtime."""
+    global LAST_GEMINI_ERROR
     try:
         from triage_agent import gemini_route
-        return gemini_route.answer_question(question, context)
+        answer = gemini_route.answer_question(question, context)
+        LAST_GEMINI_ERROR = "" if answer else "answer_question returned None (missing key, no candidates, failed call, or empty/invalid answer)"
+        return answer
     except Exception as exc:
-        print(f"gemini_answer failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        LAST_GEMINI_ERROR = f"{type(exc).__name__}: {exc}"
+        print(f"gemini_answer failed: {LAST_GEMINI_ERROR}", file=sys.stderr)
         return None
 
 
@@ -371,7 +378,7 @@ def _gh_write(endpoint: str, method: str, fields: dict[str, str]) -> Any:
     return json.loads(out.stdout) if out.stdout.strip() else {}
 
 
-def answer_ui_questions(repo: str, post: bool = True,
+def answer_ui_questions(repo: str, post: bool = True, api: Api | None = None, channel: str = DEFAULT_CHANNEL,
                         load_handoffs: Callable[[str], list[dict[str, Any]]] = fetch_handoffs,
                         load_run: Callable[[str], dict[str, Any] | None] = fetch_last_run,
                         load_report: Callable[[str], dict[str, Any] | None] = fetch_latest_report,
@@ -399,15 +406,24 @@ def answer_ui_questions(repo: str, post: bool = True,
         answer = ask_gemini(question, context)
         if not answer:
             # Failure stays visible and retryable: no marker, no close.
+            failure = LAST_GEMINI_ERROR or "Gemini reasoning returned no answer"
             if post:
                 _gh_write(f"repos/{repo}/issues/{number}/comments", "POST",
-                          {"body": "[TRIAGE-FAILED] Gemini reasoning returned no answer this run; question stays open for the next run."})
+                          {"body": f"[TRIAGE-FAILED] Exact failure: {failure}. Question stays open for the next run."})
+                if api is not None:
+                    api("chat.postMessage", {"channel": channel,
+                        "text": f"*Teamchat triage* — UI question #{number} FAILED. Exact failure: {escape(failure)}",
+                        "unfurl_links": False, "unfurl_media": False}, post=True)
             results.append({"issue": number, "action": "failed_open"})
             continue
         text = f"{UI_ANSWER_MARKER}\n{answer}"
         if post:
             _gh_write(f"repos/{repo}/issues/{number}/comments", "POST", {"body": text})
             _gh_write(f"repos/{repo}/issues/{number}", "PATCH", {"state": "closed"})
+            if api is not None:
+                api("chat.postMessage", {"channel": channel,
+                    "text": f"*Teamchat triage* — UI question #{number}: {escape(answer)}",
+                    "unfurl_links": False, "unfurl_media": False}, post=True)
         results.append({"issue": number, "action": "answered" if post else "would_answer", "text": text})
         if len(results) >= MAX_PINGS:
             break
@@ -427,7 +443,7 @@ def main() -> int:
     channel = os.environ.get("SLACK_CHANNEL_ID", DEFAULT_CHANNEL)
     try:
         results = answer_pings(slack_api(token), channel, repo, post=not dry)
-        ui_results = answer_ui_questions(repo, post=not dry)
+        ui_results = answer_ui_questions(repo, post=not dry, api=slack_api(token), channel=channel)
         for r in ui_results:
             print(f"ui question #{r['issue']}: {r['action']}")
     except (RuntimeError, subprocess.SubprocessError) as exc:
