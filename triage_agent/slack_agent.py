@@ -113,7 +113,8 @@ def gemini_answer(question: str, context: str) -> str | None:
     try:
         from triage_agent import gemini_route
         return gemini_route.answer_question(question, context)
-    except Exception:
+    except Exception as exc:
+        print(f"gemini_answer failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return None
 
 
@@ -396,7 +397,14 @@ def answer_ui_questions(repo: str, post: bool = True,
         if body_q:
             question = f"{question}\n{body_q}"
         answer = ask_gemini(question, context)
-        text = f"{UI_ANSWER_MARKER}\n{answer}" if answer else f"{UI_ANSWER_MARKER}\nGemini reasoning failed; no answer generated."
+        if not answer:
+            # Failure stays visible and retryable: no marker, no close.
+            if post:
+                _gh_write(f"repos/{repo}/issues/{number}/comments", "POST",
+                          {"body": "[TRIAGE-FAILED] Gemini reasoning returned no answer this run; question stays open for the next run."})
+            results.append({"issue": number, "action": "failed_open"})
+            continue
+        text = f"{UI_ANSWER_MARKER}\n{answer}"
         if post:
             _gh_write(f"repos/{repo}/issues/{number}/comments", "POST", {"body": text})
             _gh_write(f"repos/{repo}/issues/{number}", "PATCH", {"state": "closed"})

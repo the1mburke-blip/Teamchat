@@ -310,6 +310,8 @@ def protection_reason(issue: dict[str, Any]) -> str | None:
     if number in PROTECTED_ISSUES:
         return "protected operational/governance issue"
     labels = label_set(issue)
+    if "triage-question" in labels:
+        return "Triage UI question, answered by reasoning half, not routed"
     if labels & PREASSIGNED_LABELS:
         return "explicit external handoff already exists"
     text = (str(issue.get("title") or "") + "\n" + str(issue.get("body") or "")).casefold()
