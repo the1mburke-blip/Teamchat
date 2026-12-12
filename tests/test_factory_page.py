@@ -8,5 +8,5 @@ def test_triage_ui_markers():
     html = PAGE.read_text(encoding="utf-8")
     assert "Triage — Hybrid" in html
     assert "triage-agent-task" in html
-    assert "generativelanguage.googleapis.com" in html
+    assert "Paste Gemini" not in html
     assert "Gemini Code Factory" not in html
