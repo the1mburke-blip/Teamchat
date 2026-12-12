@@ -37,7 +37,7 @@ def run_agent(slack, post=True, handoffs=None, run=RUN, ask_gemini=lambda q, c: 
     return slack_agent.answer_pings(slack, "C1", "o/r", post=post, now=NOW,
                                     load_handoffs=lambda repo: handoffs or [],
                                     load_run=lambda repo: run,
-                                    ask_gemini=ask_gemini)
+                                    ask_gemini=ask_gemini, wait_route=lambda repo: "absent")
 
 
 class PingDetectionTests(unittest.TestCase):
@@ -172,3 +172,29 @@ class GeminiAskTests(unittest.TestCase):
         finally:
             if old is not None:
                 os.environ["GEMINI_API_KEY"] = old
+
+
+class WaitForRouteTests(unittest.TestCase):
+    def test_blocks_until_route_completes(self):
+        calls = []
+        states = [{"jobs": [{"name": "route", "status": "in_progress"},
+                             {"name": "slack", "status": "in_progress"}]},
+                  {"jobs": [{"name": "route", "status": "completed", "conclusion": "success"}]}]
+        orig = slack_agent._gh_json
+        slack_agent._gh_json = lambda path: states.pop(0)
+        try:
+            out = slack_agent.wait_for_route_job("o/r", run_id="42", poll_seconds=1,
+                                                 sleep=lambda sec: calls.append(sec))
+        finally:
+            slack_agent._gh_json = orig
+        self.assertEqual(out, "success")
+        self.assertEqual(calls, [1])
+
+    def test_absent_when_slack_only(self):
+        orig = slack_agent._gh_json
+        slack_agent._gh_json = lambda path: {"jobs": [{"name": "slack", "status": "in_progress"}]}
+        try:
+            self.assertEqual(slack_agent.wait_for_route_job("o/r", run_id="42"), "absent")
+        finally:
+            slack_agent._gh_json = orig
+        self.assertEqual(slack_agent.wait_for_route_job("o/r", run_id=""), "absent")
