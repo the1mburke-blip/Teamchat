@@ -153,10 +153,10 @@ class GeminiAskTests(unittest.TestCase):
         self.assertIn("fix router", context)
         self.assertIn("#7", context)
 
-    def test_gemini_failure_falls_back_to_canned_help(self):
+    def test_gemini_failure_is_reported_not_canned(self):
         slack = FakeSlack([{"ts": "1.1", "text": "triage: what should happen next?"}])
         run_agent(slack, ask_gemini=lambda q, c: None)
-        self.assertEqual(slack.posts[0]["text"], slack_agent.HELP)
+        self.assertIn("reasoning failed", slack.posts[0]["text"])
 
     def test_keyword_pings_never_call_gemini(self):
         slack = FakeSlack([{"ts": "1.1", "text": "triage: status"}])

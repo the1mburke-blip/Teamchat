@@ -252,13 +252,13 @@ def fetch_latest_report(repo: str) -> dict[str, Any] | None:
         return None
 
 
-def report_lines(report: dict[str, Any] | None, limit: int = 40) -> list[str]:
+def report_lines(report: dict[str, Any] | None, limit: int | None = None) -> list[str]:
     if not report:
         return ["Route report: none available yet."]
     lines = [f"Route report: generated={report.get('generated_at') or report.get('timestamp') or '?'} "
              f"dry_run={report.get('dry_run')} records={len(report.get('records', []))}",
              "Route records (source | task | status | delegated_to | priority | scope | reason):"]
-    for r in report.get("records", [])[:limit]:
+    for r in report.get("records", [])[:limit] if limit else report.get("records", []):
         route = r.get("route") or {}
         lines.append(
             f"#{r.get('source_issue')} | #{r.get('task_issue')} | {r.get('status')} | "
@@ -270,7 +270,7 @@ def report_lines(report: dict[str, Any] | None, limit: int = 40) -> list[str]:
 
 def build_ask_context(handoffs: list[dict[str, Any]], run: dict[str, Any] | None,
                       report: dict[str, Any] | None = None,
-                      limit: int = 40) -> str:
+                      limit: int | None = None) -> str:
     """Rich report context for Gemini reasoning: the same issue data the
     route half sees (chair, priority, scope, labels, age), not just counts.
     Awaiting-claim handoffs first, then claimed, then blocked."""
@@ -284,13 +284,13 @@ def build_ask_context(handoffs: list[dict[str, Any]], run: dict[str, Any] | None
     lines = [f"Open handoffs: {len(handoffs)}; by state: {counts}",
              _run_line(run).replace("*", ""),
              "Handoffs (task | issue | state | assigned chair | priority | created | labels | title | scope):"]
-    for h in ranked[:limit]:
+    for h in ranked[:limit] if limit else ranked:
         lines.append(
             f"{h.get('task_id')} | #{h.get('number')} | {h.get('state')} | "
             f"chair={h.get('chair') or 'unassigned'} | {h.get('priority') or '?'} | "
             f"{h.get('created_at') or '?'} | {','.join(h.get('labels') or [])} | "
             f"{str(h.get('title') or '')[:120]} | {str(h.get('scope') or '')[:160]}")
-    if len(ranked) > limit:
+    if limit and len(ranked) > limit:
         lines.append(f"...and {len(ranked) - limit} more handoffs not listed")
     lines += report_lines(report, limit)
     return "\n".join(lines)
@@ -347,7 +347,7 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
             context = build_ask_context(cache.get("handoffs", []), cache.get("run"),
                                         cache.get("report"))
             answer = ask_gemini(question_text(str(message.get("text") or ""), bot_user), context)
-            text = f"*Teamchat triage* — {escape(answer)}" if answer else HELP
+            text = f"*Teamchat triage* — {escape(answer)}" if answer else "*Teamchat triage* — reasoning failed: Gemini returned no answer. Question not answered, not a canned reply."
         else:
             text = render(command, cache.get("handoffs", []), cache.get("run"))
         if post:
