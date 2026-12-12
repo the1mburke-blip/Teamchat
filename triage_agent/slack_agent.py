@@ -85,21 +85,19 @@ def is_ping(message: dict[str, Any], bot_user: str, bot_id: str | None = None) -
 
 
 def parse_command(text: str, bot_user: str) -> str:
-    """Return 'status', 'claims', 'run', 'help' or 'ask' (reasoning ping)."""
+    """Exact commands only get canned replies; everything else is a
+    question for Gemini reasoning. No keyword triggers gating reasoning."""
     t = re.sub(rf"<@{re.escape(bot_user)}(\|[^>]*)?>", " ", text)
     t = PREFIX.sub(" ", t).lower()
     t = re.sub(r"[^a-z0-9 ]+", " ", t).strip()
-    if not t:
+    t = re.sub(r"\s+", " ", t)
+    if t in {"", "status"}:
         return "status"
-    if "claim" in t:
+    if t in {"claims", "claimed"}:
         return "claims"
-    if re.search(r"\b(how|why|which|what|when|who)\b", t):
-        return "ask"  # a real question goes to Gemini, even if it says "open"
-    if re.search(r"\b(run|runs|outcome|latest|last)\b", t):
+    if t in {"run", "last run", "latest run"}:
         return "run"
-    if re.search(r"\b(status|awaiting|open|handoffs?|queue|backlog|blocked|pending)\b", t):
-        return "status"
-    if re.search(r"\b(help|commands?)\b", t):
+    if t in {"help", "commands"}:
         return "help"
     return "ask"
 
