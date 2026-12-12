@@ -126,3 +126,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-12 22:40 UTC** (): Merge pull request #506 from the1mburke-blip/triage-ui/no-key
 - **2026-12-12 22:45 UTC** (): Merge pull request #507 from the1mburke-blip/triage-ui/hybrid-answers
 - **2026-12-12 22:47 UTC** (): [MUSE] Slack job issues:write so hybrid can answer Triage UI questions. STATUS: PARTIAL - live proof pending
+- **2026-12-12 23:01 UTC** (): Merge pull request #511 from the1mburke-blip/triage-ui/fix-failure-mess
