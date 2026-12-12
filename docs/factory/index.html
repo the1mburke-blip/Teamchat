@@ -81,25 +81,36 @@ async function load(){
       return `#${i.number} | chair=${chair} | ${pri} | ${i.created_at} | ${i.title} | ${scope.slice(0,160)}`;
     }).join('\n');
     document.getElementById('headstatus').textContent=`${list.length} open handoffs · latest run ${run?run.event+' '+(run.conclusion||run.status):'none'}`;
-    add('Triage',`Live state loaded: ${list.length} open handoffs. Ask me which chair should move first, or anything about the queue. Ask for status, claims, or the queue. Gemini reasoning runs in the hybrid itself — ping triage: in Slack or dispatch a run.`);
+    add('Triage',`Live state loaded: ${list.length} open handoffs. Ask me which chair should move first, or anything about the queue. Ask anything. Reasoning questions are filed to the hybrid on GitHub; it answers there and the answer shows here.`);
   }catch(e){
     document.getElementById('headstatus').textContent='live state failed';
     add('Triage','Could not load live GitHub state: '+e.message);
   }
 }
 async function ask(q){
-  const lines=report.split('
+  if(/^(status|claims|last run|help)$/i.test(q.trim())){
+    const lines=report.split('
 ').filter(Boolean);
-  const byChair={};
-  lines.forEach(l=>{const c=(l.match(/chair=([^ |]+)/)||[])[1]||'unassigned';byChair[c]=(byChair[c]||0)+1;});
-  const chairs=Object.entries(byChair).map(([c,n])=>`${c}: ${n}`).join(', ');
-  if(/status|queue|how many|open/i.test(q)) return `${lines.length} open handoffs. By chair: ${chairs}.
+    return `${lines.length} open handoffs.
 
 `+lines.slice(0,15).join('
 ');
-  return `Live queue: ${lines.length} open handoffs (${chairs}).
+  }
+  const url=`https://github.com/${REPO}/issues/new?labels=triage-question&title=${encodeURIComponent('[TRIAGE-QUESTION] '+q)}&body=${encodeURIComponent(q)}`;
+  window.open(url,'_blank');
+  return 'Filed to the hybrid on GitHub (confirm the issue in the tab that opened). It reasons from the route report on its next run and posts the answer on that issue; refresh here to see it under Latest answer.';
+}
+async function latestAnswer(){
+  try{
+    const issues=await gh('issues?state=all&labels=triage-question&per_page=5');
+    for(const i of issues){
+      const comments=await gh(`issues/${i.number}/comments?per_page=20`);
+      const a=comments.filter(c=>(c.body||'').includes('[TRIAGE-ANSWER]')).pop();
+      if(a){add('Triage',a.body.replace('[TRIAGE-ANSWER]','').trim()+`
 
-For Gemini reasoning on "${q}", send it to the hybrid: post "triage: ${q}" in #agent-operations, or dispatch a Triage run from the sidebar. The reasoning half answers from the route report inside Actions, where the Gemini secret lives — this page holds no key.`;
+(issue #${i.number})`);return;}
+    }
+  }catch(e){}
 }
 async function send(){
   const input=document.getElementById('input');const q=input.value.trim();if(!q)return;
@@ -111,7 +122,7 @@ async function send(){
 }
 document.getElementById('send').onclick=send;
 document.getElementById('input').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}});
-load();
+load().then(latestAnswer);
 </script>
 </body>
 </html>
