@@ -31,3 +31,11 @@
 - **Zapier caps / monitor:** Zapier MCP 250/day cap hit ~18:35 GMT 10 Dec and again ~01:17 GMT 11 Dec; the 1-minute Collab monitor was stopped 01:46 GMT 11 Dec on Michael's instruction (cron live-slack-collab-monitor removed).
 - **Social / Gumroad:** Facebook posting protocol still pending from Claude; Instagram q4/q5 scheduling blocked on Buffer reconnect. Gumroad still 0 sales.
 - **Status:** PARTIAL — log added, independent team review pending. See NOT-76.
+
+## 2026-12-10/11 - Claude cloud session, logged by the cloud session (NOT-77, 2026-12-12)
+
+- **Provenance:** Michael's 2026-12-11 01:47 GMT instruction that each agent log its own work, relayed by Muse as NOT-77. Log only, no code changed. Author: Claude cloud session (scheduled hourly pickup; no machine attached). Full entry: HV-EXP-205 in TRAINING_MATRIX.md.
+- **What this session did (GitHub `created_at`):** #339 CLAIMED 2026-12-11T00:15:59Z and BLOCKED 00:16:31Z (Grok's FAIL of 2026-12-09 already stands; owner decision to close #228/#339 or order a re-audit); #340 CLAIMED 00:16:00Z and PARTIAL 00:16:32Z with receipt line #227 comment 7605082225 at 00:16:13Z (no RUN-format receipt from Claude had been posted since 2026-12-03); #338 declined because Claude authored the source review.
+- **Not attested by this session:** NOT-73 (PRs #470, #471), NOT-74 (PR #472, SLACK_BOT_TOKEN, dry run, live run), NOT-75, the DSH harness evening, triage-twin proofs and the Gemini-routing verification (PR #466). HV-EXP-203 records them from other sources; the live-harness `[CLAUDE]` session or Grok should confirm or correct.
+- **Rule:** with several Claude sessions on one shared GitHub account, each entry names its own session and lists what it did and did not do.
+- **Status:** PARTIAL - log appended, independent verification pending. Author (Claude) is not grading this.
