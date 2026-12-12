@@ -22,6 +22,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import sys
 import urllib.error
 import urllib.parse
@@ -195,6 +196,36 @@ def render(command: str, handoffs: list[dict[str, Any]], run: dict[str, Any] | N
     return "\n".join(lines)
 
 
+def wait_for_route_job(repo: str, run_id: str | None = None,
+                       timeout_seconds: int = 1500, poll_seconds: int = 20,
+                       sleep: Callable[[float], None] = time.sleep) -> str:
+    """Block until this run's route job completes, so slack never answers
+    from pre-route state. Jobs run in parallel; without this the slack job
+    finishes in seconds while route is still working. Returns route
+    conclusion, 'skipped'/'absent' when route is not in this run (slack-only
+    schedule/dispatch), or 'timeout'. Never raises: on API failure return
+    'unknown' and let the caller answer from latest available report."""
+    run_id = os.environ.get("GITHUB_RUN_ID", "") if run_id is None else run_id
+    if not run_id:
+        return "absent"
+    waited = 0
+    while True:
+        try:
+            data = _gh_json(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=20")
+        except Exception:
+            return "unknown"
+        jobs = data.get("jobs") or []
+        route = next((j for j in jobs if str(j.get("name", "")).strip().lower() == "route"), None)
+        if route is None:
+            return "absent"
+        if route.get("status") == "completed":
+            return str(route.get("conclusion") or "completed")
+        if waited >= timeout_seconds:
+            return "timeout"
+        sleep(poll_seconds)
+        waited += poll_seconds
+
+
 def fetch_latest_report(repo: str) -> dict[str, Any] | None:
     """Latest route-half report artifact (triage-report.json), or None.
 
@@ -207,6 +238,9 @@ def fetch_latest_report(repo: str) -> dict[str, Any] | None:
         arts = [a for a in data.get("artifacts", [])
                 if str(a.get("name", "")).startswith("training-led-triage-")
                 and not a.get("expired")]
+        run_id = os.environ.get("GITHUB_RUN_ID", "")
+        if run_id:
+            arts.sort(key=lambda a: str((a.get("workflow_run") or {}).get("id")) != run_id)
         if not arts:
             return None
         out = subprocess.run(
@@ -266,7 +300,8 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
                  load_handoffs: Callable[[str], list[dict[str, Any]]] = fetch_handoffs,
                  load_run: Callable[[str], dict[str, Any] | None] = fetch_last_run,
                  load_report: Callable[[str], dict[str, Any] | None] = fetch_latest_report,
-                 ask_gemini: Callable[[str, str], str | None] = gemini_answer) -> list[dict[str, Any]]:
+                 ask_gemini: Callable[[str, str], str | None] = gemini_answer,
+                 wait_route: Callable[[str], str] = wait_for_route_job) -> list[dict[str, Any]]:
     """Answer each unanswered ping once. Returns a record per ping (for logs/tests)."""
     now = now or datetime.now(timezone.utc)
     who = api("auth.test", {})
@@ -276,6 +311,8 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
     pings = [m for m in reversed(history.get("messages", [])) if is_ping(m, bot_user, bot_id)]
     results: list[dict[str, Any]] = []
     cache: dict[str, Any] = {}
+    if pings:
+        cache["route_wait"] = wait_route(repo)  # route half first, then answer
     for message in pings:
         if len([r for r in results if r["action"] in {"answered", "would_answer"}]) >= MAX_PINGS:
             break
