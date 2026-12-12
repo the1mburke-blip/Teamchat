@@ -214,6 +214,9 @@ def infer(issue: dict[str, Any], agents: tuple[str, ...]) -> tuple[dict[str, str
     return route, "gemini", ""
 
 
+LAST_ANSWER_ERROR = ""
+
+
 def answer_question(question: str, context: str) -> str | None:
     """Answer a Slack reasoning ping from triage state, or None to fall back.
 
@@ -221,14 +224,20 @@ def answer_question(question: str, context: str) -> str | None:
     key, failed call, or invalid JSON returns None so the caller can send its
     deterministic canned reply instead. Never raises, never prints secrets.
     """
+    global LAST_ANSWER_ERROR
     try:
         runtime = _runtime()
         env_key = os.environ.get("GEMINI_API_KEY", "")
-        if not env_key or not question.strip():
+        if not env_key:
+            LAST_ANSWER_ERROR = "GEMINI_API_KEY not set"
+            return None
+        if not question.strip():
+            LAST_ANSWER_ERROR = "empty question"
             return None
         runtime.KEY = env_key
         candidates, _err = gemini_candidates()
         if not candidates:
+            LAST_ANSWER_ERROR = scrub(_err or "no approved Gemini route", 300)
             return None
         system = (
             "You are Teamchat triage answering one question in Slack. "
@@ -246,6 +255,9 @@ def answer_question(question: str, context: str) -> str | None:
         answer, _used, _error, _hard = runtime.pool(
             system, user, candidates, len(candidates), 0, single_attempt=True,
         )
+        if not answer:
+            LAST_ANSWER_ERROR = scrub(_error or "Gemini returned no answer", 300)
+            return None
         if isinstance(answer, dict):
             nested = answer.get("answer")
             if isinstance(nested, str):
@@ -253,15 +265,22 @@ def answer_question(question: str, context: str) -> str | None:
             elif isinstance(nested, dict) and isinstance(nested.get("answer"), str):
                 text = nested["answer"]
             else:
+                LAST_ANSWER_ERROR = f"invalid answer shape: {type(answer).__name__} keys={sorted(answer)[:10]}"
                 return None
         elif isinstance(answer, str):
             parsed = runtime.parse_json(answer)
             text = parsed["answer"] if isinstance(parsed, dict) and isinstance(parsed.get("answer"), str) else answer
         else:
+            LAST_ANSWER_ERROR = f"invalid answer type: {type(answer).__name__}"
             return None
         text = text.strip()
-        return text or None
-    except Exception:
+        if not text:
+            LAST_ANSWER_ERROR = "Gemini returned empty text"
+            return None
+        LAST_ANSWER_ERROR = ""
+        return text
+    except Exception as exc:
+        LAST_ANSWER_ERROR = scrub(f"{type(exc).__name__}: {exc}", 300)
         return None
 
 

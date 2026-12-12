@@ -117,7 +117,7 @@ def gemini_answer(question: str, context: str) -> str | None:
     try:
         from triage_agent import gemini_route
         answer = gemini_route.answer_question(question, context)
-        LAST_GEMINI_ERROR = "" if answer else "answer_question returned None (missing key, no candidates, failed call, or empty/invalid answer)"
+        LAST_GEMINI_ERROR = "" if answer else (gemini_route.LAST_ANSWER_ERROR or "answer_question returned None with no recorded error")
         return answer
     except Exception as exc:
         LAST_GEMINI_ERROR = f"{type(exc).__name__}: {exc}"
