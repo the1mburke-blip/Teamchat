@@ -135,11 +135,21 @@ def fetch_handoffs(repo: str) -> list[dict[str, Any]]:
         if issue.get("pull_request"):
             continue
         state, actor = gi.state_for_task(issue)
-        match = gi.MARKER_LINE.search(str(issue.get("body") or ""))
+        body = str(issue.get("body") or "")
+        match = gi.MARKER_LINE.search(body)
+        chair = re.search(r"(?m)^\[TO\]\s*\[([A-Z0-9_ -]+)\]", body)
+        priority = re.search(r"(?m)^\[PRIORITY\]\s*(\S+)", body)
+        scope = re.search(r"(?m)^\[SCOPE\]\s*(.+)$", body)
         found.append({"number": issue["number"], "title": str(issue.get("title") or ""),
                       "url": issue.get("html_url") or f"https://github.com/{repo}/issues/{issue['number']}",
                       "task_id": f"TEAMCHAT-TRIAGE-{match.group(1)}" if match else f"#{issue['number']}",
-                      "state": state, "actor": actor})
+                      "state": state, "actor": actor,
+                      "chair": chair.group(1).strip() if chair else "unassigned",
+                      "priority": priority.group(1) if priority else "?",
+                      "scope": scope.group(1).strip()[:200] if scope else "",
+                      "labels": sorted(gi.label_set(issue)),
+                      "created_at": issue.get("created_at") or "",
+                      "updated_at": issue.get("updated_at") or ""})
     return found
 
 
@@ -185,6 +195,32 @@ def render(command: str, handoffs: list[dict[str, Any]], run: dict[str, Any] | N
     return "\n".join(lines)
 
 
+def build_ask_context(handoffs: list[dict[str, Any]], run: dict[str, Any] | None,
+                      limit: int = 40) -> str:
+    """Rich report context for Gemini reasoning: the same issue data the
+    route half sees (chair, priority, scope, labels, age), not just counts.
+    Awaiting-claim handoffs first, then claimed, then blocked."""
+    order = {"AWAITING_AGENT_CLAIM": 0, "AGENT_CLAIMED": 1, "BLOCKED": 2}
+    ranked = sorted(handoffs, key=lambda h: (order.get(h.get("state"), 3),
+                                             str(h.get("priority") or "?"),
+                                             str(h.get("created_at") or "")))
+    counts: dict[str, int] = {}
+    for h in handoffs:
+        counts[h.get("state", "?")] = counts.get(h.get("state", "?"), 0) + 1
+    lines = [f"Open handoffs: {len(handoffs)}; by state: {counts}",
+             _run_line(run).replace("*", ""),
+             "Handoffs (task | issue | state | assigned chair | priority | created | labels | title | scope):"]
+    for h in ranked[:limit]:
+        lines.append(
+            f"{h.get('task_id')} | #{h.get('number')} | {h.get('state')} | "
+            f"chair={h.get('chair') or 'unassigned'} | {h.get('priority') or '?'} | "
+            f"{h.get('created_at') or '?'} | {','.join(h.get('labels') or [])} | "
+            f"{str(h.get('title') or '')[:120]} | {str(h.get('scope') or '')[:160]}")
+    if len(ranked) > limit:
+        lines.append(f"...and {len(ranked) - limit} more handoffs not listed")
+    return "\n".join(lines)
+
+
 def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: datetime | None = None,
                  load_handoffs: Callable[[str], list[dict[str, Any]]] = fetch_handoffs,
                  load_run: Callable[[str], dict[str, Any] | None] = fetch_last_run,
@@ -212,7 +248,7 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
         if command in {"status", "run", "ask"} and "run" not in cache:
             cache["run"] = load_run(repo)
         if command == "ask":
-            context = render("status", cache.get("handoffs", []), cache.get("run"))
+            context = build_ask_context(cache.get("handoffs", []), cache.get("run"))
             answer = ask_gemini(question_text(str(message.get("text") or ""), bot_user), context)
             text = f"*Teamchat triage* — {escape(answer)}" if answer else HELP
         else:
