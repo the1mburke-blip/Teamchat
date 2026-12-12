@@ -130,3 +130,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-12 23:09 UTC** (): Merge pull request #512 from the1mburke-blip/log/hv-exp-207
 - **2026-12-12 23:13 UTC** (): Merge pull request #513 from the1mburke-blip/triage-ui/remove-old-marker
 - **2026-12-12 23:29 UTC** (): Merge pull request #514 from the1mburke-blip/triage-ui/slack-relay
+- **2026-12-12 23:53 UTC** (): Merge pull request #516 from the1mburke-blip/triage-ui/exact-gemini-error
