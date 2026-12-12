@@ -57,7 +57,9 @@ class PingDetectionTests(unittest.TestCase):
         p = slack_agent.parse_command
         self.assertEqual(p(f"<@{BOT}>", BOT), "status")
         self.assertEqual(p("triage: status", BOT), "status")
-        self.assertEqual(p("triage: who claimed what?", BOT), "claims")
+        self.assertEqual(p("triage: claims", BOT), "claims")
+        self.assertEqual(p("triage: who claimed what?", BOT), "ask")
+        self.assertEqual(p("triage: how many code issues remain open?", BOT), "ask")
         self.assertEqual(p(f"<@{BOT}> last run?", BOT), "run")
         self.assertEqual(p("triage: help", BOT), "help")
         self.assertEqual(p("triage: what should happen next?", BOT), "ask")
