@@ -232,24 +232,17 @@ def answer_question(question: str, context: str) -> str | None:
             return None
         system = (
             "You are Teamchat triage answering one question in Slack. "
-            "The triage report provided lists open handoffs with assigned "
-            "chair, priority, scope, labels and age. Reason from that "
-            "report: when asked who should move or take a task, name the "
-            "chair and the specific task/issue numbers, and say why "
-            "(priority, age, weight, blocked/claimed state). Do not "
-            "refuse just because the report does not state the answer "
-            "verbatim; infer the best recommendation and mark uncertainty. "
-            "Only say the report cannot answer when the needed fact is "
-            "genuinely absent. Team reality: CLAUDE and CHATGPT are "
-            "user-triggered, not always on; GROK and MUSE poll on "
-            "schedule; no agent is a real-time listener."
-            + WEIGHT_GUIDANCE
-            + " Be concise (under 150 words), plain text, no markdown "
-            "tables. Do not claim a task is done or PASS. Do not include "
-            "secrets, tokens, or keys. "
-            'Reply with JSON only: {"answer":"string"}.'
+            "The triage report provided is the full current state: open "
+            "handoffs with assigned chair, priority, scope, labels and age, "
+            "plus the route half's records. Reason from it and answer the "
+            "question asked. Infer the best answer the report supports and "
+            "mark uncertainty; only say it cannot answer when the needed "
+            "fact is genuinely absent. Team reality: CLAUDE and CHATGPT are "
+            "user-triggered, not always on; GROK and MUSE poll on schedule; "
+            "no agent is a real-time listener. Plain text. Do not claim a "
+            "task is done or PASS. Do not include secrets, tokens, or keys."
         )
-        user = f"QUESTION: {scrub(question, 500)}\n\nTRIAGE REPORT:\n{context[:12000]}"
+        user = f"QUESTION: {question}\n\nTRIAGE REPORT:\n{context}"
         answer, _used, _error, _hard = runtime.pool(
             system, user, candidates, len(candidates), 0, single_attempt=True,
         )
@@ -263,12 +256,10 @@ def answer_question(question: str, context: str) -> str | None:
                 return None
         elif isinstance(answer, str):
             parsed = runtime.parse_json(answer)
-            if not isinstance(parsed, dict) or not isinstance(parsed.get("answer"), str):
-                return None
-            text = parsed["answer"]
+            text = parsed["answer"] if isinstance(parsed, dict) and isinstance(parsed.get("answer"), str) else answer
         else:
             return None
-        text = scrub(text, 1200)
+        text = text.strip()
         return text or None
     except Exception:
         return None
