@@ -12,8 +12,7 @@ name: Triage
 
 on:
   schedule:
-    - cron: "7 */4 * * *"
-    - cron: "*/5 * * * *"
+    - cron: "7 * * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -38,7 +37,7 @@ concurrency:
 
 jobs:
   route:
-    if: ${{ github.event.schedule == '7 */4 * * *' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'route' || inputs.mode == 'both')) }}
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'route' || inputs.mode == 'both')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -97,7 +96,8 @@ jobs:
           retention-days: 30
 
   slack:
-    if: ${{ github.event.schedule == '*/5 * * * *' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'slack' || inputs.mode == 'both')) }}
+    needs: route
+    if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'slack' || inputs.mode == 'both'))) && (needs.route.result == 'success' || needs.route.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
