@@ -214,6 +214,55 @@ def infer(issue: dict[str, Any], agents: tuple[str, ...]) -> tuple[dict[str, str
     return route, "gemini", ""
 
 
+def answer_question(question: str, context: str) -> str | None:
+    """Answer a Slack reasoning ping from triage state, or None to fall back.
+
+    Reuses the same verified zero-cost Gemini routes as routing. Any missing
+    key, failed call, or invalid JSON returns None so the caller can send its
+    deterministic canned reply instead. Never raises, never prints secrets.
+    """
+    try:
+        runtime = _runtime()
+        env_key = os.environ.get("GEMINI_API_KEY", "")
+        if not env_key or not question.strip():
+            return None
+        runtime.KEY = env_key
+        candidates, _err = gemini_candidates()
+        if not candidates:
+            return None
+        system = (
+            "You are Teamchat triage answering one question in Slack. "
+            "Answer only from the triage state provided; if it does not "
+            "contain the answer, say so plainly. Be concise (under 120 "
+            "words), plain text, no markdown tables. Do not claim a task "
+            "is done or PASS. Do not include secrets, tokens, or keys. "
+            'Reply with JSON only: {"answer":"string"}.'
+        )
+        user = f"QUESTION: {scrub(question, 500)}\n\nTRIAGE STATE:\n{context[:4000]}"
+        answer, _used, _error, _hard = runtime.pool(
+            system, user, candidates, len(candidates), 0, single_attempt=True,
+        )
+        if isinstance(answer, dict):
+            nested = answer.get("answer")
+            if isinstance(nested, str):
+                text = nested
+            elif isinstance(nested, dict) and isinstance(nested.get("answer"), str):
+                text = nested["answer"]
+            else:
+                return None
+        elif isinstance(answer, str):
+            parsed = runtime.parse_json(answer)
+            if not isinstance(parsed, dict) or not isinstance(parsed.get("answer"), str):
+                return None
+            text = parsed["answer"]
+        else:
+            return None
+        text = scrub(text, 1200)
+        return text or None
+    except Exception:
+        return None
+
+
 _AUTHOR_CANNOT_GRADE = re.compile(r"\bauthor\s*\(\s*(claude|grok)\s*\)\s+cannot\s+grade\b", re.IGNORECASE)
 
 

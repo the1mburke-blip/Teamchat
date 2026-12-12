@@ -1451,11 +1451,32 @@ def test_active_executor_publishes_named_routes(monkeypatch, tmp_path):
     assert published["errors"] == 0
 
 
-def test_live_workflow_injects_gemini_key_and_keeps_live_writes():
-    text = Path(".github/workflows/triage-agent-live.yml").read_text(encoding="utf-8")
+def test_combined_workflow_schedule_gating_and_permissions():
+    text = Path(".github/workflows/triage.yml").read_text(encoding="utf-8")
+    # Both former schedules live in the one combined workflow.
     assert 'cron: "7 */4 * * *"' in text
-    assert "GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}" in text
-    # Scheduled runs stay live; only a manual dispatch can turn on dry-run.
+    assert 'cron: "*/5 * * * *"' in text
+    # Jobs are gated to their own schedule / dispatch mode.
+    assert "github.event.schedule == '7 */4 * * *'" in text
+    assert "github.event.schedule == '*/5 * * * *'" in text
+    assert "inputs.mode == 'route'" in text
+    assert "inputs.mode == 'slack'" in text
+    # Shared concurrency so route and slack jobs cannot overlap.
+    assert "group: triage-combined" in text
+    # Route job keeps write permissions; slack job stays read-only.
+    route = text.split("  route:", 1)[1].split("  slack:", 1)[0]
+    slack = text.split("  slack:", 1)[1]
+    assert "issues: write" in route
+    assert "issues: read" in slack
+    assert "issues: write" not in slack
+    # Existing secrets/commands/dry-run defaults preserved.
+    assert "secrets.GEMINI_API_KEY" in route and "secrets.GEMINI_API_KEY" in slack
+    assert "secrets.SLACK_WEBHOOK_URL" in route
+    assert "secrets.SLACK_BOT_TOKEN" in slack
+    assert "python3 -m triage_agent.github_intake" in route
+    assert "python3 -m triage_agent.slack_agent" in slack
     assert "TRIAGE_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}" in text
     assert "default: true" in text.split("workflow_dispatch:", 1)[1].split("permissions:", 1)[0]
-    assert "python3 -m triage_agent.github_intake" in text
+    # The two former workflow files are gone: only the combined one schedules.
+    assert not Path(".github/workflows/triage-agent-live.yml").exists()
+    assert not Path(".github/workflows/triage-slack-agent.yml").exists()
