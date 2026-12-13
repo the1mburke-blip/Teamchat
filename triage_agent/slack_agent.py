@@ -397,9 +397,26 @@ def main() -> int:
         print("GITHUB_REPOSITORY must be owner/repo", file=sys.stderr)
         return 2
     dry = os.environ.get("TRIAGE_DRY_RUN", "").strip().lower() in {"1", "true", "yes", "on"} or "--dry-run" in sys.argv
-    channel = os.environ.get("SLACK_CHANNEL_ID", DEFAULT_CHANNEL)
+    api = slack_api(token)
+    channels = []
+    cursor = None
+    while True:
+        params = {"types": "public_channel,private_channel,mpim,im", "exclude_archived": "true", "limit": 200}
+        if cursor: params["cursor"] = cursor
+        page = api("conversations.list", params)
+        channels.extend(c["id"] for c in page.get("channels", []) if c.get("id"))
+        cursor = (page.get("response_metadata") or {}).get("next_cursor")
+        if not cursor: break
+    if DEFAULT_CHANNEL not in channels: channels.append(DEFAULT_CHANNEL)
+    results = []
     try:
-        results = answer_pings(slack_api(token), channel, repo, post=not dry)
+        for channel in channels:
+            try:
+                results.extend(answer_pings(api, channel, repo, post=not dry))
+            except RuntimeError as exc:
+                if "bot_not_in_channel" in str(exc) or "channel_not_found" in str(exc):
+                    continue
+                raise
     except (RuntimeError, subprocess.SubprocessError) as exc:
         print(f"triage slack agent failed: {exc}", file=sys.stderr)
         return 1
