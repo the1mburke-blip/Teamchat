@@ -262,9 +262,25 @@ def report_lines(report: dict[str, Any] | None, limit: int | None = None) -> lis
     return lines
 
 
+def fetch_repo_activity(repo: str) -> list[str]:
+    lines = ["Recent repo activity (commits and pull requests):"]
+    try:
+        for c in _gh_json(f"repos/{repo}/commits?per_page=30"):
+            msg = str((c.get("commit") or {}).get("message") or "").splitlines()[0][:120]
+            lines.append(f"commit {str(c.get('sha'))[:7]} {(c.get('commit') or {}).get('author',{}).get('date')} {msg}")
+    except Exception as exc:
+        lines.append(f"commits unavailable: {type(exc).__name__}: {exc}")
+    try:
+        for pr in _gh_json(f"repos/{repo}/pulls?state=all&per_page=30&sort=updated&direction=desc"):
+            lines.append(f"PR #{pr.get('number')} {pr.get('state')} updated={pr.get('updated_at')} merged={pr.get('merged_at')} {str(pr.get('title'))[:120]}")
+    except Exception as exc:
+        lines.append(f"pull requests unavailable: {type(exc).__name__}: {exc}")
+    return lines
+
+
 def build_ask_context(handoffs: list[dict[str, Any]], run: dict[str, Any] | None,
                       report: dict[str, Any] | None = None,
-                      limit: int | None = None) -> str:
+                      limit: int | None = None, repo: str | None = None) -> str:
     """Rich report context for Gemini reasoning: the same issue data the
     route half sees (chair, priority, scope, labels, age), not just counts.
     Awaiting-claim handoffs first, then claimed, then blocked."""
@@ -287,6 +303,8 @@ def build_ask_context(handoffs: list[dict[str, Any]], run: dict[str, Any] | None
     if limit and len(ranked) > limit:
         lines.append(f"...and {len(ranked) - limit} more handoffs not listed")
     lines += report_lines(report, limit)
+    if repo:
+        lines += fetch_repo_activity(repo)
     return "\n".join(lines)
 
 
@@ -356,7 +374,7 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
             if "report" not in cache:
                 cache["report"] = load_report(repo)
             context = build_ask_context(cache.get("handoffs", []), cache.get("run"),
-                                        cache.get("report"))
+                                        cache.get("report"), repo=repo)
             answer = ask_gemini(question_text(str(message.get("text") or ""), bot_user), context)
             text = f"*Teamchat triage* — {escape(answer)}" if answer else f"*Teamchat triage* — reasoning failed. Exact failure: {escape(LAST_GEMINI_ERROR or 'Gemini returned no answer')}. Question not answered."
         else:
