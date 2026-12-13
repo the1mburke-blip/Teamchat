@@ -262,11 +262,10 @@ def answer_question(question: str, context: str) -> str | None:
             nested = answer.get("answer")
             if isinstance(nested, str):
                 text = nested
-            elif isinstance(nested, dict) and isinstance(nested.get("answer"), str):
-                text = nested["answer"]
+            elif isinstance(nested, dict):
+                text = chr(10).join(f"{k}: {v}" for k, v in nested.items())
             else:
-                LAST_ANSWER_ERROR = f"invalid answer shape: {type(answer).__name__} keys={sorted(answer)[:10]}"
-                return None
+                text = chr(10).join(f"{k}: {v}" for k, v in answer.items())
         elif isinstance(answer, str):
             parsed = runtime.parse_json(answer)
             text = parsed["answer"] if isinstance(parsed, dict) and isinstance(parsed.get("answer"), str) else answer
