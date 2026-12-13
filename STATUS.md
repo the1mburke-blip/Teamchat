@@ -145,3 +145,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-13 13:19 UTC** (): Triage callable from all Slack sections (#525)
 - **2026-12-13 13:48 UTC** (): Triage slack: per-channel failure must not kill answering (#526)
 - **2026-12-13 14:17 UTC** (): Triage bot joins public Slack channels itself (#527)
+- **2026-12-13 14:52 UTC** (): Triage: natural Slack messages, no syntax required (#528)
