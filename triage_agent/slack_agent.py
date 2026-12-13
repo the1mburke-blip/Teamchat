@@ -32,7 +32,7 @@ from typing import Any, Callable
 
 SLACK_API = "https://slack.com/api/"
 DEFAULT_CHANNEL = "C0CJRV90R0U"  # #agent-operations
-WINDOW = timedelta(days=3650)
+WINDOW = timedelta(days=2)
 MAX_PINGS = 1000000
 MAX_LIST = 5   # handoffs listed per state
 PREFIX = re.compile(r"^\s*triage\s*[:,]", re.I)
@@ -300,13 +300,15 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
     now = now or datetime.now(timezone.utc)
     who = api("auth.test", {})
     bot_user, bot_id = who["user_id"], who.get("bot_id")
-    history = api("conversations.history", {
-        "channel": channel, "limit": 100, "oldest": f"{(now - WINDOW).timestamp():.6f}"})
+    history = api("conversations.history", {"channel": channel, "limit": 100})
     # Pings count top-level and inside threads (Michael asked in-thread
     # 16:45Z and got silence). Each ping carries its thread parent ts.
     pings: list[tuple[dict[str, Any], str]] = []
     thread_replies: dict[str, list[dict[str, Any]]] = {}
+    cutoff = (now - WINDOW).timestamp()
     for m in reversed(history.get("messages", [])):
+        if float(m.get("ts") or 0) < cutoff:
+            continue
         if is_ping(m, bot_user, bot_id):
             pings.append((m, m["ts"]))
         if m.get("reply_count"):
