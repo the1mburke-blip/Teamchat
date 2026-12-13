@@ -32,10 +32,10 @@ from typing import Any, Callable
 
 SLACK_API = "https://slack.com/api/"
 DEFAULT_CHANNEL = "C0CJRV90R0U"  # #agent-operations
-WINDOW = timedelta(days=2)
+WINDOW = timedelta(days=3650)
 MAX_PINGS = 1000000
 MAX_LIST = 5   # handoffs listed per state
-PREFIX = re.compile(r"^\s*triage\s*[:,]", re.I)
+PREFIX = re.compile(r"^\s*triage\b\s*[:,]?\s*", re.I)
 # Messages Slack marks with any other subtype (joins, edits, deletes) are not pings.
 PING_SUBTYPES = {None, "bot_message", "thread_broadcast"}
 STATE_ORDER = (
@@ -300,7 +300,16 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
     now = now or datetime.now(timezone.utc)
     who = api("auth.test", {})
     bot_user, bot_id = who["user_id"], who.get("bot_id")
-    history = api("conversations.history", {"channel": channel, "limit": 100})
+    history_messages = []
+    cursor = None
+    while True:
+        params = {"channel": channel, "limit": 200}
+        if cursor: params["cursor"] = cursor
+        page = api("conversations.history", params)
+        history_messages.extend(page.get("messages", []))
+        cursor = (page.get("response_metadata") or {}).get("next_cursor")
+        if not cursor or len(history_messages) >= 1000: break
+    history = {"messages": history_messages}
     # Pings count top-level and inside threads (Michael asked in-thread
     # 16:45Z and got silence). Each ping carries its thread parent ts.
     pings: list[tuple[dict[str, Any], str]] = []
