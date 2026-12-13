@@ -399,14 +399,17 @@ def main() -> int:
     dry = os.environ.get("TRIAGE_DRY_RUN", "").strip().lower() in {"1", "true", "yes", "on"} or "--dry-run" in sys.argv
     api = slack_api(token)
     channels = []
-    cursor = None
-    while True:
-        params = {"types": "public_channel,private_channel,mpim,im", "exclude_archived": "true", "limit": 200}
-        if cursor: params["cursor"] = cursor
-        page = api("conversations.list", params)
-        channels.extend(c["id"] for c in page.get("channels", []) if c.get("id"))
-        cursor = (page.get("response_metadata") or {}).get("next_cursor")
-        if not cursor: break
+    try:
+        cursor = None
+        while True:
+            params = {"types": "public_channel,private_channel,mpim,im", "exclude_archived": "true", "limit": 200}
+            if cursor: params["cursor"] = cursor
+            page = api("conversations.list", params)
+            channels.extend(c["id"] for c in page.get("channels", []) if c.get("id"))
+            cursor = (page.get("response_metadata") or {}).get("next_cursor")
+            if not cursor: break
+    except RuntimeError as exc:
+        print(f"conversations.list failed ({exc}); falling back to default channel", file=sys.stderr)
     if DEFAULT_CHANNEL not in channels: channels.append(DEFAULT_CHANNEL)
     results = []
     try:
@@ -414,9 +417,8 @@ def main() -> int:
             try:
                 results.extend(answer_pings(api, channel, repo, post=not dry))
             except RuntimeError as exc:
-                if "bot_not_in_channel" in str(exc) or "channel_not_found" in str(exc):
-                    continue
-                raise
+                print(f"channel {channel} skipped: {exc}", file=sys.stderr)
+                continue
     except (RuntimeError, subprocess.SubprocessError) as exc:
         print(f"triage slack agent failed: {exc}", file=sys.stderr)
         return 1
