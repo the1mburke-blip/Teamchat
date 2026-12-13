@@ -37,7 +37,7 @@ MAX_PINGS = 1000000
 MAX_LIST = 5   # handoffs listed per state
 PREFIX = re.compile(r"^\s*triage\s*[:,]", re.I)
 # Messages Slack marks with any other subtype (joins, edits, deletes) are not pings.
-PING_SUBTYPES = {None, "bot_message"}
+PING_SUBTYPES = {None, "bot_message", "thread_broadcast"}
 STATE_ORDER = (
     ("AWAITING_AGENT_CLAIM", "Awaiting claim"),
     ("AGENT_CLAIMED", "Claimed"),
@@ -318,6 +318,12 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
             for r in replies:
                 if r.get("ts") != m["ts"] and is_ping(r, bot_user, bot_id):
                     pings.append((r, m["ts"]))
+    seen_ts = set(); deduped = []
+    for item in pings:
+        ts_key = str(item[0].get("ts", ""))
+        if ts_key not in seen_ts:
+            seen_ts.add(ts_key); deduped.append(item)
+    pings = deduped
     pings.sort(key=lambda item: str(item[0].get("ts", "")))
     results: list[dict[str, Any]] = []
     cache: dict[str, Any] = {}
