@@ -32,7 +32,7 @@ from typing import Any, Callable
 
 SLACK_API = "https://slack.com/api/"
 DEFAULT_CHANNEL = "C0CJRV90R0U"  # #agent-operations
-WINDOW = timedelta(minutes=15)
+WINDOW = timedelta(days=3650)
 MAX_PINGS = 1000000
 MAX_LIST = 5   # handoffs listed per state
 PREFIX = re.compile(r"^\s*triage\b\s*[:,]?\s*", re.I)
@@ -80,7 +80,8 @@ def is_ping(message: dict[str, Any], bot_user: str, bot_id: str | None = None) -
         return False
     if message.get("user") == bot_user or (bot_id and message.get("bot_id") == bot_id):
         return False
-    return bool(str(message.get("text") or "").strip())
+    text = str(message.get("text") or "")
+    return f"<@{bot_user}" in text or bool(PREFIX.match(text)) or bool(re.search(r"@(hybrid|triage)\b", text, re.I))
 
 
 def parse_command(text: str, bot_user: str) -> str:
