@@ -32,8 +32,8 @@ from typing import Any, Callable
 
 SLACK_API = "https://slack.com/api/"
 DEFAULT_CHANNEL = "C0CJRV90R0U"  # #agent-operations
-WINDOW = timedelta(hours=2)  # older pings are never answered
-MAX_PINGS = 5  # answers per run
+WINDOW = timedelta(days=3650)
+MAX_PINGS = 1000000
 MAX_LIST = 5   # handoffs listed per state
 PREFIX = re.compile(r"^\s*triage\s*[:,]", re.I)
 # Messages Slack marks with any other subtype (joins, edits, deletes) are not pings.
@@ -85,20 +85,6 @@ def is_ping(message: dict[str, Any], bot_user: str, bot_id: str | None = None) -
 
 
 def parse_command(text: str, bot_user: str) -> str:
-    """Exact commands only get canned replies; everything else is a
-    question for Gemini reasoning. No keyword triggers gating reasoning."""
-    t = re.sub(rf"<@{re.escape(bot_user)}(\|[^>]*)?>", " ", text)
-    t = PREFIX.sub(" ", t).lower()
-    t = re.sub(r"[^a-z0-9 ]+", " ", t).strip()
-    t = re.sub(r"\s+", " ", t)
-    if t in {"", "status"}:
-        return "status"
-    if t in {"claims", "claimed"}:
-        return "claims"
-    if t in {"run", "last run", "latest run"}:
-        return "run"
-    if t in {"help", "commands"}:
-        return "help"
     return "ask"
 
 
@@ -394,8 +380,14 @@ def answer_ui_questions(repo: str, post: bool = True, api: Api | None = None, ch
             continue
         number = issue["number"]
         comments = _gh_json(f"repos/{repo}/issues/{number}/comments?per_page=20")
-        if any(UI_ANSWER_MARKER in str(c.get("body") or "") and "Gemini reasoning failed" not in str(c.get("body") or "") for c in comments):
-            results.append({"issue": number, "action": "already_answered"})
+        existing = [c for c in comments if UI_ANSWER_MARKER in str(c.get("body") or "") and "Gemini reasoning failed" not in str(c.get("body") or "")]
+        if existing and post and api is not None:
+            relay = str(existing[-1].get("body") or "").replace(UI_ANSWER_MARKER, "").strip()
+            api("chat.postMessage", {"channel": channel,
+                "text": f"*Teamchat triage* — UI question #{number}: {escape(relay)}",
+                "unfurl_links": False, "unfurl_media": False}, post=True)
+            _gh_write(f"repos/{repo}/issues/{number}", "PATCH", {"state": "closed"})
+            results.append({"issue": number, "action": "relayed_existing"})
             continue
         if context is None:
             context = build_ask_context(load_handoffs(repo), load_run(repo), load_report(repo))

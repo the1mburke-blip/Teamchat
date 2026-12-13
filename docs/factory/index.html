@@ -64,7 +64,7 @@ function add(who,text,user=false){
   d.innerHTML=`<div class="avatar">${user?'M':'🏹'}</div><div><div class="who">${who}</div><div class="bubble"></div></div>`;
   d.querySelector('.bubble').textContent=text;chat.appendChild(d);chat.scrollTop=chat.scrollHeight;return d;
 }
-async function gh(path){const r=await fetch(`https://api.github.com/repos/${REPO}/${path}`);if(!r.ok)throw new Error('GitHub '+r.status);return r.json();}
+async function gh(path){const r=await fetch(`https://api.github.com/repos/${REPO}/${path}`,{signal:AbortSignal.timeout(8000)});if(!r.ok)throw new Error('GitHub '+r.status);return r.json();}
 async function load(){
   try{
     const runs=await gh('actions/workflows/triage.yml/runs?per_page=1');
