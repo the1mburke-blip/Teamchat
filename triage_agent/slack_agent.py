@@ -81,7 +81,7 @@ def is_ping(message: dict[str, Any], bot_user: str, bot_id: str | None = None) -
     if message.get("user") == bot_user or (bot_id and message.get("bot_id") == bot_id):
         return False
     text = str(message.get("text") or "")
-    return f"<@{bot_user}" in text or bool(PREFIX.match(text))
+    return f"<@{bot_user}" in text or bool(PREFIX.match(text)) or bool(re.search(r"@(hybrid|triage)\b", text, re.I))
 
 
 def parse_command(text: str, bot_user: str) -> str:
