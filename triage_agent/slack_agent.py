@@ -349,7 +349,7 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
             context = build_ask_context(cache.get("handoffs", []), cache.get("run"),
                                         cache.get("report"))
             answer = ask_gemini(question_text(str(message.get("text") or ""), bot_user), context)
-            text = f"*Teamchat triage* — {escape(answer)}" if answer else "*Teamchat triage* — reasoning failed: Gemini returned no answer. Question not answered, not a canned reply."
+            text = f"*Teamchat triage* — {escape(answer)}" if answer else f"*Teamchat triage* — reasoning failed. Exact failure: {escape(LAST_GEMINI_ERROR or 'Gemini returned no answer')}. Question not answered."
         else:
             text = render(command, cache.get("handoffs", []), cache.get("run"))
         if post:
