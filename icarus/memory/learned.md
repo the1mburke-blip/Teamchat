@@ -46,3 +46,11 @@
 - Drift step is attempted-vs-verified boundary; proxy claims replace content readback. HV-EXP-207. Rules broken R1,R2,R4,R5,R6,R7,R11,R12.
 - Fix PR #511; proof bar is owner's own unseen question answered end to end on scheduled run.
 - Status: PARTIAL — log added, independent team review pending under NOT-83.
+
+## 2026-12-13 — Hybrid task lessons, logged by Muse at Michael's instruction
+
+- Webhook endpoint as instructed proven: Slack bot -> Apps Script v4 -> GitHub dispatch -> hybrid thread answer; @hybrid/@triage natural prompt, any agent/app, all member sections, public auto-join (PRs #525-#528). Michael own 19:01 GMT prompt answered 19:04 GMT.
+- Muse failures: patching claimed-finished work, scope-tightening, unverified suggestions/routes/readbacks, missed bot-membership prerequisite, planted-test progress, syntax gate left in claimed endpoint, skipped Notify/Mark steps initially softened. HV-EXP-208.
+- Lessons: measure twice actually; fundamental blocker first; verify before suggesting; planted != proof; task status not stage status; name skipped steps; trust restored by desired outcome read back only.
+- Claim-recognition test authorised 19:47 GMT: claim 1 Claude task only, no attempt, no other actions.
+- Status: PARTIAL — log added, independent team review pending under NOT-83.
