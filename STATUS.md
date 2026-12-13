@@ -134,3 +134,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-13 00:01 UTC** (): Merge pull request #517 from the1mburke-blip/triage-ui/remove-blockers
 - **2026-12-13 00:04 UTC** (): [MUSE] Remove dry-run and notify-count blockers. STATUS: PARTIAL.
 - **2026-12-13 00:09 UTC** (): Merge pull request #518 from the1mburke-blip/triage-ui/slack-only-route
+- **2026-12-13 00:09 UTC** (): [MUSE] Remove live Triage UI page
