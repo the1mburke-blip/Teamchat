@@ -26,7 +26,7 @@ on:
       dry_run:
         description: "Report/compute only: no issue writes, no Slack posts"
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
@@ -71,7 +71,7 @@ jobs:
         run: python3 -m triage_agent.slack_notify
       - name: Notify Slack #agent-operations
         id: slack_notify
-        if: ${{ steps.slack_payload.outputs.count != '' && steps.slack_payload.outputs.count != '0' }}
+        if: ${{ steps.slack_payload.outcome == 'success' }}
         continue-on-error: true
         uses: slackapi/slack-github-action@v4.1.0
         with:
