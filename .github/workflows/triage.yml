@@ -71,7 +71,7 @@ jobs:
         run: python3 -m triage_agent.slack_notify
       - name: Notify Slack #agent-operations
         id: slack_notify
-        if: ${{ steps.slack_payload.outcome == 'success' }}
+        if: ${{ steps.slack_payload.outputs.count != '' && steps.slack_payload.outputs.count != '0' }}
         continue-on-error: true
         uses: slackapi/slack-github-action@v4.1.0
         with:
