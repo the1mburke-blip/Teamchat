@@ -81,24 +81,17 @@ async function load(){
       return `#${i.number} | chair=${chair} | ${pri} | ${i.created_at} | ${i.title} | ${scope.slice(0,160)}`;
     }).join('\n');
     document.getElementById('headstatus').textContent=`${list.length} open handoffs · latest run ${run?run.event+' '+(run.conclusion||run.status):'none'}`;
-    add('Triage',`Live state loaded: ${list.length} open handoffs. Ask me which chair should move first, or anything about the queue. Ask anything. Reasoning questions are filed to the hybrid on GitHub; it answers there and the answer shows here.`);
+    add('Triage',`Live state loaded: ${list.length} open handoffs. Ask me which chair should move first, or anything about the queue. Ask anything. Reasoning questions route to Slack only; hybrid answers in #agent-operations.`);
   }catch(e){
     document.getElementById('headstatus').textContent='live state failed';
     add('Triage','Could not load live GitHub state: '+e.message);
   }
 }
 async function ask(q){
-  if(/^(status|claims|last run|help)$/i.test(q.trim())){
-    const lines=report.split('
-').filter(Boolean);
-    return `${lines.length} open handoffs.
-
-`+lines.slice(0,15).join('
-');
-  }
-  const url=`https://github.com/${REPO}/issues/new?labels=triage-question&title=${encodeURIComponent('[TRIAGE-QUESTION] '+q)}&body=${encodeURIComponent(q)}`;
-  window.open(url,'_blank');
-  return 'Filed to the hybrid on GitHub (confirm the issue in the tab that opened). It reasons from the route report on its next run and posts the answer on that issue; refresh here to see it under Latest answer.';
+  const ping='triage: '+q;
+  try{await navigator.clipboard.writeText(ping);}catch(e){}
+  window.open('https://mad-scientist-global.slack.com/archives/C0CJRV90R0U','_blank');
+  return 'Route is Slack only. Copied: '+ping+' — paste it in #agent-operations. Hybrid answers in Slack.';
 }
 async function latestAnswer(){
   try{
