@@ -352,76 +352,6 @@ def answer_pings(api: Api, channel: str, repo: str, post: bool = True, now: date
 
 
 
-UI_QUESTION_LABEL = "triage-question"
-UI_ANSWER_MARKER = "[TRIAGE-ANSWER]"
-
-
-def _gh_write(endpoint: str, method: str, fields: dict[str, str]) -> Any:
-    args = ["gh", "api", "-X", method, endpoint]
-    for k, v in fields.items():
-        args += ["-f", f"{k}={v}"]
-    out = subprocess.run(args, capture_output=True, text=True, timeout=60, check=True)
-    return json.loads(out.stdout) if out.stdout.strip() else {}
-
-
-def answer_ui_questions(repo: str, post: bool = True, api: Api | None = None, channel: str = DEFAULT_CHANNEL,
-                        load_handoffs: Callable[[str], list[dict[str, Any]]] = fetch_handoffs,
-                        load_run: Callable[[str], dict[str, Any] | None] = fetch_last_run,
-                        load_report: Callable[[str], dict[str, Any] | None] = fetch_latest_report,
-                        ask_gemini: Callable[[str, str], str | None] = gemini_answer) -> list[dict[str, Any]]:
-    """Answer Triage UI questions filed as GitHub issues labelled
-    triage-question. The hybrid does the work on GitHub; the static page
-    polls the issue comments and shows the answer. Once-only via marker."""
-    issues = _gh_json(f"repos/{repo}/issues?state=open&labels={UI_QUESTION_LABEL}&per_page=20")
-    results: list[dict[str, Any]] = []
-    context: str | None = None
-    for issue in issues:
-        if issue.get("pull_request"):
-            continue
-        number = issue["number"]
-        comments = _gh_json(f"repos/{repo}/issues/{number}/comments?per_page=20")
-        existing = [c for c in comments if UI_ANSWER_MARKER in str(c.get("body") or "") and "Gemini reasoning failed" not in str(c.get("body") or "")]
-        if existing and post and api is not None:
-            relay = str(existing[-1].get("body") or "").replace(UI_ANSWER_MARKER, "").strip()
-            api("chat.postMessage", {"channel": channel,
-                "text": f"*Teamchat triage* — UI question #{number}: {escape(relay)}",
-                "unfurl_links": False, "unfurl_media": False}, post=True)
-            _gh_write(f"repos/{repo}/issues/{number}", "PATCH", {"state": "closed"})
-            results.append({"issue": number, "action": "relayed_existing"})
-            continue
-        if context is None:
-            context = build_ask_context(load_handoffs(repo), load_run(repo), load_report(repo))
-        question = str(issue.get("title") or "").replace("[TRIAGE-QUESTION]", "").strip()
-        body_q = str(issue.get("body") or "").strip()
-        if body_q:
-            question = f"{question}\n{body_q}"
-        answer = ask_gemini(question, context)
-        if not answer:
-            # Failure stays visible and retryable: no marker, no close.
-            failure = LAST_GEMINI_ERROR or "Gemini reasoning returned no answer"
-            if post:
-                _gh_write(f"repos/{repo}/issues/{number}/comments", "POST",
-                          {"body": f"[TRIAGE-FAILED] Exact failure: {failure}. Question stays open for the next run."})
-                if api is not None:
-                    api("chat.postMessage", {"channel": channel,
-                        "text": f"*Teamchat triage* — UI question #{number} FAILED. Exact failure: {escape(failure)}",
-                        "unfurl_links": False, "unfurl_media": False}, post=True)
-            results.append({"issue": number, "action": "failed_open"})
-            continue
-        text = f"{UI_ANSWER_MARKER}\n{answer}"
-        if post:
-            _gh_write(f"repos/{repo}/issues/{number}/comments", "POST", {"body": text})
-            _gh_write(f"repos/{repo}/issues/{number}", "PATCH", {"state": "closed"})
-            if api is not None:
-                api("chat.postMessage", {"channel": channel,
-                    "text": f"*Teamchat triage* — UI question #{number}: {escape(answer)}",
-                    "unfurl_links": False, "unfurl_media": False}, post=True)
-        results.append({"issue": number, "action": "answered" if post else "would_answer", "text": text})
-        if len(results) >= MAX_PINGS:
-            break
-    return results
-
-
 def main() -> int:
     token = os.environ.get("SLACK_BOT_TOKEN", "").strip()
     repo = os.environ.get("GITHUB_REPOSITORY", "")
@@ -435,9 +365,6 @@ def main() -> int:
     channel = os.environ.get("SLACK_CHANNEL_ID", DEFAULT_CHANNEL)
     try:
         results = answer_pings(slack_api(token), channel, repo, post=not dry)
-        ui_results = answer_ui_questions(repo, post=not dry, api=slack_api(token), channel=channel)
-        for r in ui_results:
-            print(f"ui question #{r['issue']}: {r['action']}")
     except (RuntimeError, subprocess.SubprocessError) as exc:
         print(f"triage slack agent failed: {exc}", file=sys.stderr)
         return 1
