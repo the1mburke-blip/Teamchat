@@ -405,7 +405,15 @@ def main() -> int:
             params = {"types": "public_channel,private_channel,mpim,im", "exclude_archived": "true", "limit": 200}
             if cursor: params["cursor"] = cursor
             page = api("conversations.list", params)
-            channels.extend(c["id"] for c in page.get("channels", []) if c.get("id"))
+            for c in page.get("channels", []):
+                if not c.get("id"):
+                    continue
+                channels.append(c["id"])
+                if c.get("is_channel") and not c.get("is_member"):
+                    try:
+                        api("conversations.join", {"channel": c["id"]}, post=True)
+                    except RuntimeError as exc:
+                        print(f"join {c['id']} failed: {exc}", file=sys.stderr)
             cursor = (page.get("response_metadata") or {}).get("next_cursor")
             if not cursor: break
     except RuntimeError as exc:
