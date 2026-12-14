@@ -148,3 +148,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-13 14:52 UTC** (): Triage: natural Slack messages, no syntax required (#528)
 - **2026-12-13 20:04 UTC** (): Log hybrid task lessons HV-EXP-208 STATUS: PARTIAL (#529)
 - **2026-12-14 12:26 UTC** (): Merge pull request #530 from the1mburke-blip/muse/routing-gate-template
+- **2026-12-14 14:10 UTC** (): [MUSE] docs: correct operator checklist diagnostics and branch-only setup path (#431)
