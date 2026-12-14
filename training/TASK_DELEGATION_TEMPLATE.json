@@ -1,9 +1,20 @@
 {
-  "template_version": "v3.0.0",
+  "template_version": "v3.1.0",
   "title": "Immutable Master Task Delegation & Agent Execution Blueprint",
   "authority_scope": "{{AUTHORITY_SCOPE}}",
   "task_id": "{{TASK_ID}}",
   "objective": "{{HIGH_LEVEL_OBJECTIVE_SUMMARY}}",
+  "routing_gate": {
+    "principle": "Strengths first, availability second (Team Routing Rule v1, 2026-12-14). No task starts until every field below is filled. Silent misrouting is prohibited.",
+    "best_fit": "{{WHO_EXCELS_AT_THIS_AND_EVIDENCE_FOR_THAT_CLAIM}}",
+    "owner": "{{OWNER_MUST_EQUAL_BEST_FIT_OR_MISROUTE_ACCEPTED}}",
+    "fallback_prep_only": "{{WHO_MAY_PREPARE_WHILE_OWNER_UNAVAILABLE_AND_WHAT_THEY_MAY_NOT_CLOSE_OR_VERIFY}}",
+    "verifier": "{{NON_AUTHOR_VERIFIER_NEVER_CHATGPT_NEVER_THE_AUTHOR}}",
+    "allowance": "{{WHOSE_POOL_THIS_BURNS_AND_WHY_THAT_BURN_IS_THE_BEST_VALUE_USE_OF_IT}}",
+    "misroute_accepted_by": null,
+    "misroute_rule": "misroute_accepted_by stays null only when owner == best_fit. If owner != best_fit, it must be {\"by\": \"Michael\", \"reason\": \"...\"} or the task does not start.",
+    "pairing_rule": "Builds expected to take more than one session name an architect/reviewer + finisher pair up front (default Claude+Grok, Muse for web builds), not a solo owner."
+  },
   "immutable_execution_rules": {
     "rule_1_pre_execution_route_lock": {
       "principle": "Full upfront route mapping required before any action.",
@@ -69,5 +80,12 @@
     "blocker_condition": "Transition to BLOCKER_DISCOVERED after 3 attempts or 300s timeout; initiate clean-slate peer handoff.",
     "human_escalation_condition": "Tier 3 Escalation triggered if 3rd agent cycle fails or Tier 3 auth/spend scope required.",
     "verification_file": "{{VERIFY_FILE_PATH}}"
-  }
+  },
+  "changelog": [
+    {
+      "version": "v3.1.0",
+      "date": "2026-12-14",
+      "change": "Added routing_gate assignment gate (Team Routing Rule v1): best_fit, owner, fallback_prep_only, verifier (non-author, never ChatGPT), allowance, misroute_accepted_by. Owner != best fit requires Michael's recorded acceptance with reason, or the task does not start."
+    }
+  ]
 }
