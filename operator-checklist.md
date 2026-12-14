@@ -1,8 +1,9 @@
 # Icarus laptop daemon — operator checklist
 
 For whoever is looking after the Icarus daemon on Michael's Windows laptop. Run each command in PowerShell.
-Source of the names and paths below: `icarus/primitives/HANDOFF.md`, `docker/icarus-watchdog.ps1` and
-`docker/install-icarus-watchdog.ps1` (branch `claude/daemon-uptime-guard`; not yet on `main`), and
+Source of the names and paths below: `icarus/primitives/HANDOFF.md` (branch `claude/daemon-uptime-guard`;
+absent from `main`), `docker/icarus-watchdog.ps1` and `docker/install-icarus-watchdog.ps1`
+(branch `claude/daemon-uptime-guard`; not yet on `main`), and
 `icarus/ledger/heartbeat/laptop-daemon.json` (branch `icarus-ledger`).
 
 Never open, print, copy or paste `%USERPROFILE%\.icarus\primitives.env`. It holds the daemon's secrets.
@@ -10,7 +11,8 @@ Never open, print, copy or paste `%USERPROFILE%\.icarus\primitives.env`. It hold
 ## Is it running?
 
 1. **Check Docker Desktop is up.** Run `docker info --format "{{.ServerVersion}}"`. A version number means the
-   engine is running. An error means Docker Desktop is closed or still starting.
+   engine is running. An error proves the engine is unavailable to that command; it does not by itself prove
+   Docker Desktop is closed or still starting. Read the exact error and check Docker Desktop state before acting.
 2. **Check the container is up.** Run `docker ps --filter name=icarus-primitives`. You should see one row named
    `icarus-primitives` with a STATUS starting `Up`. No row means the container is stopped or missing. Go to step 10.
 3. **Check it is not restart-looping.** Run
@@ -41,11 +43,16 @@ Never open, print, copy or paste `%USERPROFILE%\.icarus\primitives.env`. It hold
 
 9. **"OWNER ASSISTANCE REQUIRED" means stop and get Michael.** The watchdog or the harness writes this when it
    cannot fix the problem itself, for example: Docker Desktop is not installed or not found, the `docker` command is
-   missing, or the `icarus-primitives` container does not exist. The line after it, `Blocked On:`, gives the reason.
+   missing, or the `icarus-primitives` container does not exist. In the watchdog log
+   (`docker/icarus-watchdog.ps1`), the reason is on the same line after `OWNER ASSISTANCE REQUIRED -`.
+   The harness runner (`icarus/harness/runner.py`, `escalate()`) instead emits a separate second
+   `Blocked On:` line. Do not expect a separate `Blocked On:` line in the watchdog log.
    Automatic retries will not clear it. It needs a person.
 10. **Container missing or stopped.** If `docker ps -a --filter name=icarus-primitives` shows it as `Exited`, run
     `docker start icarus-primitives`. It reuses its saved settings and never reads the env file. If it does not
-    exist at all, that is an OWNER ASSISTANCE REQUIRED case: Michael recreates it with `docker\setup-primitives.ps1`.
+    exist at all, that is an OWNER ASSISTANCE REQUIRED case: Michael recreates it with
+    `docker\setup-primitives.ps1`. That script is not on `main`; it exists on branch
+    `claude/daemon-uptime-guard`. Do not run it from `main` until it lands there.
 11. **Restart-looping.** Do not keep restarting it. Copy the output of `docker logs --tail 20 icarus-primitives`
     to Michael. (A past cause was Windows line endings in the entrypoint: `set: Illegal option -`.)
 
