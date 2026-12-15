@@ -147,11 +147,11 @@ Routing rule: route analytical reasoning, research, adversarial review, synthesi
 
 ## Twelve-rule governance gates
 
-Every substantive task must apply all 12 immutable rules to the actual work at three points: before execution, throughout execution, and at completion.
+Every task, by every agent, must apply all 12 immutable rules to the actual work at three points: before execution, throughout execution, and at completion.
 
 ### Gate 1 — preflight task-specific rule review
 
-Before substantive execution, review every one of the 12 canonical immutable rules against the exact task.
+Before execution, review every one of the 12 canonical immutable rules against the exact task.
 
 ```text
 RULE_APPLICATION_REVIEW:
@@ -166,7 +166,7 @@ This is not a severity-weighting or scoring exercise. Its purpose is to force th
 
 ### Gate 2 — mapped-route and in-execution compliance
 
-Once the exact route has been mapped—executor, tools, dependencies, cost, owner boundary, evidence path, and blocker conditions—but before substantive execution, check that route against all 12 rules:
+Once the exact route has been mapped—executor, tools, dependencies, cost, owner boundary, evidence path, and blocker conditions—but before execution, check that route against all 12 rules:
 
 ```text
 ROUTE_COMPLIANCE_REVIEW:
