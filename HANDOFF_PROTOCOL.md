@@ -54,6 +54,8 @@ Before the first execution attempt, the active owner must review relevant prior 
 
 After any failed attempt, capture the failure durably before retrying. If the failure creates reusable knowledge, append a verified entry to `TRAINING_MATRIX.md`. The next attempt must be materially different or supported by new evidence.
 
+**Before acting on a blocker, partial, or failure (and before continuing with any changed approach or applying the blocker negotiation rule):** the active agent must first alert the Failure Capture & Learning Specialist with the exact failure/partial signature and evidence, what was attempted, the proposed next different step (or successful recovery path), and the task/issue identity. The Failure Capture specialist documents the attempt(s) and the outcome/step into the Training Matrix format (or a linked draft entry) before the active agent proceeds. The active agent does not continue past the blocker until that alert has been sent and acknowledged.
+
 ## Free-shadow and deterministic escalation
 
 - Read `FREE_CHAIRS.md` and route first to the matching `(or)` shadow when the task is eligible for free inference.
