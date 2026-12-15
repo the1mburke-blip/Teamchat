@@ -149,3 +149,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-13 20:04 UTC** (): Log hybrid task lessons HV-EXP-208 STATUS: PARTIAL (#529)
 - **2026-12-14 12:26 UTC** (): Merge pull request #530 from the1mburke-blip/muse/routing-gate-template
 - **2026-12-14 14:10 UTC** (): [MUSE] docs: correct operator checklist diagnostics and branch-only setup path (#431)
+- **2026-12-15 18:21 UTC** (): docs(rules): require Failure Capture alert before acting on blocker rule
