@@ -152,3 +152,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-15 18:21 UTC** (): docs(rules): require Failure Capture alert before acting on blocker rule
 - **2026-12-15 18:22 UTC** (): docs(protocol): require Failure Capture alert before continuing past blocker
 - **2026-12-15 21:18 UTC** (): NOT-97: G0 Gemini CLI auth test (draft, do not merge without Claude review + Michael) (#534)
+- **2026-12-15 23:39 UTC** (): NOT-97: read-only Gemini CLI integration tests (DRAFT) (#536)
