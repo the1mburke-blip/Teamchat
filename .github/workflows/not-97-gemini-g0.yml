@@ -1,0 +1,194 @@
+# NOT-97 / G0: Gemini CLI auth smoke test.
+# Notion: https://app.notion.com/p/43766f4e9a2781eaba07ea25d52004b9
+#
+# Purpose: prove that the pinned Gemini CLI can authenticate headlessly with the
+# existing unpaid GEMINI_API_KEY and answer one trivial prompt. Nothing else.
+#
+# What this job does NOT have (Claude's conditions for NOT-97 G0):
+#   - no MCP servers: mcp.allowed = ["__none__"] and --allowed-mcp-server-names
+#     __none__, so nothing is started even if a server were configured
+#   - no tools at all: the settings file written below sets tools.core = [] (an
+#     empty built-in tool allowlist). Checked on 0.73.0 against a local mock API:
+#     the request contains no function declarations, so the model cannot call
+#     shell, file-write, file-read or web tools.
+#   - no extensions (-e none), no skills, no hooks, no subagents
+#   - no repository checkout: the CLI runs in an empty temp directory with a
+#     temp HOME, so no workspace .gemini/settings.json from the repo is loaded.
+#     GEMINI_CLI_TRUST_WORKSPACE=true is set only because headless runs exit 55
+#     in an untrusted folder; the folder is that empty temp directory.
+#   - no issue_comment / pull_request / schedule triggers; manual dispatch only
+#   - no write permission of any kind (contents: read only)
+# The key is set only in the env of the one step that calls gemini.
+#
+# Note: workflow_dispatch only appears in the Actions UI / API once this file
+# exists on the DEFAULT branch (main). Until it is merged, it cannot be run.
+name: NOT-97 Gemini G0 auth test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: not-97-gemini-g0
+  cancel-in-progress: false
+
+jobs:
+  g0:
+    name: G0 Gemini CLI headless auth
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Protected environment (required reviewer, main-only branch policy).
+    # secrets.GEMINI_API_KEY resolves to an environment secret of this name if
+    # one exists (it overrides the repo secret), and otherwise to the repo-wide
+    # GEMINI_API_KEY secret.
+    environment: gemini-sandbox
+    permissions:
+      contents: read
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Install pinned Gemini CLI
+        run: npm install -g @google/gemini-cli@0.73.0
+
+      - name: G0 headless auth test
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR: ${{ github.actor }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -u
+          MODEL="gemini-3.1-flash-lite"
+          PROMPT="Reply with exactly: G0-OK"
+          NOW_UTC="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          echo "UTC time: ${NOW_UTC}"
+          CLI_VERSION="$(gemini --version 2>&1 | head -n 1)"
+          echo "Gemini CLI version: ${CLI_VERSION}"
+
+          # Empty temp HOME and working directory: nothing from the repo or the
+          # runner image is picked up. Our own restrictive settings go here.
+          G0_ROOT="$(mktemp -d)"
+          export HOME="${G0_ROOT}/home"
+          G0_WORK="${G0_ROOT}/work"
+          mkdir -p "${HOME}/.gemini" "${G0_WORK}"
+          cat > "${HOME}/.gemini/settings.json" <<'JSON'
+          {
+            "security": { "auth": { "selectedType": "gemini-api-key" } },
+            "tools": { "core": [] },
+            "mcp": { "allowed": ["__none__"] },
+            "skills": { "enabled": false },
+            "hooksConfig": { "enabled": false },
+            "experimental": { "enableAgents": false },
+            "telemetry": { "enabled": false },
+            "general": { "enableAutoUpdate": false }
+          }
+          JSON
+
+          OUT="${G0_ROOT}/out.json"
+          ERR="${G0_ROOT}/err.txt"
+          : > "${OUT}"
+          : > "${ERR}"
+          EC=0
+          if [ -z "${GEMINI_API_KEY:-}" ]; then
+            echo "GEMINI_API_KEY is empty or not available to this job." >"${ERR}"
+            EC=2
+          else
+            # --approval-mode default is NOT a safety gate. Safety comes from the
+            # empty tool allowlist, no MCP, contents: read only, and a prompt
+            # that needs no tools at all.
+            (
+              cd "${G0_WORK}" &&
+              GEMINI_CLI_TRUST_WORKSPACE=true timeout 120 gemini -p "${PROMPT}" \
+                -o json -m "${MODEL}" --approval-mode default \
+                -e none --allowed-mcp-server-names __none__ >"${OUT}" 2>"${ERR}"
+            )
+            EC=$?
+          fi
+          echo "Exit code: ${EC}"
+
+          RESPONSE="$(jq -r '.response // empty' "${OUT}" 2>/dev/null || true)"
+          CONTAINS="no"
+          case "${RESPONSE}" in *G0-OK*) CONTAINS="yes" ;; esac
+          STATS_MODELS="$(jq -r '(.stats.models // {}) | keys | join(",")' "${OUT}" 2>/dev/null || true)"
+          TOOL_CALLS="$(jq -r '.stats.tools.totalCalls // "n/a"' "${OUT}" 2>/dev/null || true)"
+
+          # classify <exit code> <contains G0-OK> <redacted error text>
+          classify() {
+            local ec="$1" contains="$2" text
+            text="$(printf '%s' "$3" | tr '[:upper:]' '[:lower:]')"
+            if [ "${ec}" -eq 0 ] && [ "${contains}" = "yes" ]; then echo "ok"; return; fi
+            if printf '%s' "${text}" | grep -Eq 'user location is not supported|location is not supported|failed_precondition|not available in your (country|region)|terms of service'; then echo "terms/region"; return; fi
+            if printf '%s' "${text}" | grep -Eq '\b429\b|resource_exhausted|quota|rate.?limit|too many requests'; then echo "quota"; return; fi
+            if printf '%s' "${text}" | grep -Eq 'api_key_invalid|api key not valid|invalid api key|api key (is )?(missing|expired|not found)|unauthenticated|permission_denied|\b401\b|\b403\b|auth method|must specify the gemini_api_key|not available to this job'; then echo "auth"; return; fi
+            if printf '%s' "${text}" | grep -Eq '\b404\b|not_found|models?/[^ ]* is not found|model.{0,40}not found|not found.{0,40}model|not supported for generatecontent|unsupported model'; then echo "model_not_found"; return; fi
+            echo "other"
+          }
+
+          ERRFULL=""
+          FAILURE_CLASS="ok"
+          if [ "${EC}" -ne 0 ] || [ "${CONTAINS}" != "yes" ]; then
+            ERRFULL="$(jq -r '.error.message // empty' "${OUT}" 2>/dev/null || true)"
+            if [ -z "${ERRFULL}" ]; then
+              ERRFULL="$(jq -r '.error.message // empty' "${ERR}" 2>/dev/null || true)"
+            fi
+            if [ -z "${ERRFULL}" ]; then
+              ERRFULL="$(head -c 3000 "${ERR}" 2>/dev/null || true)"
+            fi
+            # Redact the literal key, Google API key shapes and any long token-like string.
+            if [ -n "${GEMINI_API_KEY:-}" ]; then
+              ERRFULL="${ERRFULL//"${GEMINI_API_KEY}"/[REDACTED]}"
+            fi
+            ERRFULL="$(printf '%s' "${ERRFULL}" \
+              | sed -E 's/AIza[0-9A-Za-z_-]{20,}/[REDACTED]/g; s/[A-Za-z0-9_-]{32,}/[REDACTED]/g' \
+              | tr -d '\r' | tr -d '\140')"
+            FAILURE_CLASS="$(classify "${EC}" "${CONTAINS}" "${ERRFULL}")"
+          fi
+          ERRMSG="$(printf '%s' "${ERRFULL}" | head -c 600)"
+
+          case "${FAILURE_CLASS}" in
+            ok) HINT="G0 passed on this run. Claude verifies independently; GrokBot does not self-certify." ;;
+            auth|quota|terms/region) HINT="BLOCKED at EUR 0 (auth, quota or terms/region)." ;;
+            model_not_found) HINT="Not a billing or auth block: fix the model name and retry." ;;
+            *) HINT="Unclassified: investigate the redacted error and retry; do not count as BLOCKED yet." ;;
+          esac
+
+          {
+            echo "## NOT-97 G0: Gemini CLI auth test"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| UTC time | ${NOW_UTC} |"
+            echo "| Run ID | ${RUN_ID} (attempt ${RUN_ATTEMPT}) |"
+            echo "| Triggered by | ${ACTOR} |"
+            echo "| Workflow commit | ${WORKFLOW_SHA} |"
+            echo "| Gemini CLI version | ${CLI_VERSION} |"
+            echo "| Model requested | ${MODEL} |"
+            echo "| Model(s) reported in CLI stats | ${STATS_MODELS:-n/a} |"
+            echo "| Tool calls reported in CLI stats | ${TOOL_CALLS} |"
+            echo "| Tool restriction | tools.core=[], mcp.allowed=[__none__], -e none |"
+            echo "| Exit code | ${EC} |"
+            echo "| Response contains G0-OK | ${CONTAINS} |"
+            echo "| failure_class | ${FAILURE_CLASS} |"
+            echo "| Interpretation | ${HINT} |"
+            if [ -n "${ERRMSG}" ]; then
+              echo ""
+              echo "Error (redacted):"
+              echo ""
+              echo '~~~'
+              printf '%s\n' "${ERRMSG}"
+              echo '~~~'
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          if [ "${EC}" -ne 0 ] || [ "${CONTAINS}" != "yes" ]; then
+            echo "G0 FAILED (exit ${EC}, contains G0-OK: ${CONTAINS}, failure_class: ${FAILURE_CLASS})"
+            exit 1
+          fi
+          echo "G0 PASSED"
