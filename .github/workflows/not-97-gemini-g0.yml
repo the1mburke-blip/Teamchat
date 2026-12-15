@@ -1,0 +1,129 @@
+# NOT-97 / G0: Gemini CLI auth smoke test.
+# Notion: https://app.notion.com/p/43766f4e9a2781eaba07ea25d52004b9
+#
+# Purpose: prove that the pinned Gemini CLI can authenticate headlessly with the
+# existing unpaid GEMINI_API_KEY and answer one trivial prompt. Nothing else.
+#
+# Deliberately NOT included (Claude's conditions for NOT-97 G0):
+#   - no MCP servers, no Slack/Notion/GitHub tools, no write tools
+#   - no repository checkout, so no workspace .gemini/settings.json is loaded
+#   - no issue_comment / pull_request / schedule triggers; manual dispatch only
+#   - no write permission of any kind (contents: read only)
+#
+# Note: workflow_dispatch only appears in the Actions UI / API once this file
+# exists on the DEFAULT branch (main). Until it is merged, it cannot be run.
+name: NOT-97 Gemini G0 auth test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: not-97-gemini-g0
+  cancel-in-progress: false
+
+jobs:
+  g0:
+    name: G0 Gemini CLI headless auth
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Protected environment. secrets.GEMINI_API_KEY resolves to an environment
+    # secret of this name if one exists (it overrides the repo secret), and
+    # otherwise to the repo-wide GEMINI_API_KEY secret.
+    environment: gemini-sandbox
+    permissions:
+      contents: read
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Install pinned Gemini CLI
+        run: npm install -g @google/gemini-cli@0.73.0
+
+      - name: G0 headless auth test
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          ACTOR: ${{ github.actor }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -u
+          MODEL="gemini-3.1-flash-lite"
+          PROMPT="Reply with exactly: G0-OK"
+          NOW_UTC="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          echo "UTC time: ${NOW_UTC}"
+          CLI_VERSION="$(gemini --version 2>&1 | head -n 1)"
+          echo "Gemini CLI version: ${CLI_VERSION}"
+
+          OUT="$(mktemp)"
+          ERR="$(mktemp)"
+          EC=0
+          if [ -z "${GEMINI_API_KEY:-}" ]; then
+            echo "GEMINI_API_KEY is empty or not available to this job." >"${ERR}"
+            EC=2
+          else
+            # --approval-mode default is NOT a safety gate. Safety comes from
+            # loading no MCP servers or write tools, contents: read only, and
+            # a prompt that needs no tools at all.
+            timeout 120 gemini -p "${PROMPT}" -o json -m "${MODEL}" \
+              --approval-mode default >"${OUT}" 2>"${ERR}"
+            EC=$?
+          fi
+          echo "Exit code: ${EC}"
+
+          RESPONSE="$(jq -r '.response // empty' "${OUT}" 2>/dev/null || true)"
+          CONTAINS="no"
+          case "${RESPONSE}" in *G0-OK*) CONTAINS="yes" ;; esac
+
+          ERRMSG=""
+          if [ "${EC}" -ne 0 ] || [ "${CONTAINS}" != "yes" ]; then
+            ERRMSG="$(jq -r '.error.message // empty' "${OUT}" 2>/dev/null || true)"
+            if [ -z "${ERRMSG}" ]; then
+              ERRMSG="$(jq -r '.error.message // empty' "${ERR}" 2>/dev/null || true)"
+            fi
+            if [ -z "${ERRMSG}" ]; then
+              ERRMSG="$(head -c 1500 "${ERR}" 2>/dev/null || true)"
+            fi
+            # Redact the literal key, Google API key shapes and any long token-like string.
+            if [ -n "${GEMINI_API_KEY:-}" ]; then
+              ERRMSG="${ERRMSG//"${GEMINI_API_KEY}"/[REDACTED]}"
+            fi
+            ERRMSG="$(printf '%s' "${ERRMSG}" \
+              | sed -E 's/AIza[0-9A-Za-z_-]{20,}/[REDACTED]/g; s/[A-Za-z0-9_-]{32,}/[REDACTED]/g' \
+              | tr -d '\r' | tr -d '\140' | head -c 600)"
+          fi
+
+          {
+            echo "## NOT-97 G0: Gemini CLI auth test"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| UTC time | ${NOW_UTC} |"
+            echo "| Run ID | ${RUN_ID} (attempt ${RUN_ATTEMPT}) |"
+            echo "| Triggered by | ${ACTOR} |"
+            echo "| Workflow commit | ${WORKFLOW_SHA} |"
+            echo "| Gemini CLI version | ${CLI_VERSION} |"
+            echo "| Model requested | ${MODEL} |"
+            echo "| Exit code | ${EC} |"
+            echo "| Response contains G0-OK | ${CONTAINS} |"
+            if [ -n "${ERRMSG}" ]; then
+              echo ""
+              echo "Error (redacted):"
+              echo ""
+              echo '~~~'
+              printf '%s\n' "${ERRMSG}"
+              echo '~~~'
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          if [ "${EC}" -ne 0 ] || [ "${CONTAINS}" != "yes" ]; then
+            echo "G0 FAILED (exit ${EC}, contains G0-OK: ${CONTAINS})"
+            exit 1
+          fi
+          echo "G0 PASSED"
