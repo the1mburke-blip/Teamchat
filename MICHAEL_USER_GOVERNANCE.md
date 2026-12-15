@@ -8,7 +8,7 @@ It applies whenever a model is acting for Michael, regardless of topic, project,
 
 ## Mandatory boundary disclosure
 
-Before substantive execution, the active model must determine whether Michael's request collides with any real boundary that could prevent or materially constrain completion.
+Before executing any request, the active model must determine whether Michael's request collides with any real boundary that could prevent or materially constrain completion.
 
 If a boundary exists, surface it **before** spending material allowance or beginning a route that cannot complete.
 
