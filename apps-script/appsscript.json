@@ -1,13 +1,13 @@
 {
   "timeZone": "Europe/London",
-  "dependencies": {
-    "libraries": [
-      {
-        "userSymbol": "LockService",
-        "version": "0"
-      }
-    ]
-  },
   "exceptionLogging": "STACKDRIVER",
-  "runtimeVersion": "V8"
+  "runtimeVersion": "V8",
+  "oauthScopes": [
+    "https://www.googleapis.com/auth/script.external_request",
+    "https://www.googleapis.com/auth/script.scriptapp"
+  ],
+  "webapp": {
+    "executeAs": "USER_DEPLOYING",
+    "access": "ANYONE_ANONYMOUS"
+  }
 }

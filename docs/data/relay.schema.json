@@ -1,19 +1,24 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "relay.schema.json",
   "title": "Orbital UI Relay Data",
+  "description": "Status document published to docs/data/relay.json by the Apps Script relay. Keep in sync with validatePayload_ in apps-script/relay.gs.",
   "type": "object",
+  "additionalProperties": false,
   "required": ["timestamp", "status", "tasks"],
   "properties": {
     "timestamp": { "type": "string", "format": "date-time" },
     "status": { "type": "string", "enum": ["idle", "processing", "error", "ready"] },
     "tasks": {
       "type": "array",
+      "maxItems": 50,
       "items": {
         "type": "object",
+        "additionalProperties": false,
         "required": ["id", "description", "progress"],
         "properties": {
-          "id": { "type": "string" },
-          "description": { "type": "string" },
+          "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "description": { "type": "string", "maxLength": 200 },
           "progress": { "type": "number", "minimum": 0, "maximum": 100 }
         }
       }
