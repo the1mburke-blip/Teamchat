@@ -53,41 +53,66 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  // Session title as the harness stores it (projcache row "title"); null when absent.
+  function sessionTitle(fullId) {
+    try {
+      const file = join(homedir(), '.dsh', 'storages', 'session_projcache', 'sessions', `${fullId}.json`)
+      const val = JSON.parse(readFileSync(file, 'utf8'))?.record?.rows?.title?.val
+      return typeof val === 'string' && val.trim() ? val.trim() : null
+    } catch { return null }
+  }
+
+  // Observed: top-level dsh agents have ids "session-<uuid>"; sub-agents have bare uuids.
+  function isSubagent(agent) {
+    return !String(agent?.id ?? '').startsWith('session-')
+  }
+
   function describe(agent) {
     const session = agent?.session ?? {}
     const header = session.header ?? {}
-    const sid = String(session.id ?? agent?.id ?? 'unknown').replace(/^session-/, '')
-    const role = String(agent?.preset ?? agent?.options?.preset ?? header.agentPreset ?? header.preset ??
-      (agent?.options?.parentAgent ? 'subagent' : 'root'))
-    const title = session.title ?? header.title ?? session.surface?.title
-    const task = String(title ?? `dsh session ${sid.slice(0, 8)}`).slice(0, 80)
+    const fullId = String(agent?.id ?? session.id ?? 'unknown')
+    const sid = fullId.replace(/^session-/, '')
+    const sub = isSubagent(agent)
+    const preset = agent?.preset ?? agent?.options?.preset ?? header.agentPreset ?? header.preset
+    const role = sub ? `subagent${preset ? ' (' + preset + ')' : ''}` : String(preset ?? 'root')
+    const opt = agent?.options ?? {}
+    const subTask = [opt.title, opt.description, opt.name, opt.task].find((v) => typeof v === 'string' && v.trim())
+    const title = sub ? subTask : (sessionTitle(fullId) ?? session.title ?? header.title)
+    const task = String(title ?? (sub ? `sub-agent ${sid.slice(0, 8)}` : `dsh session ${sid.slice(0, 8)}`)).slice(0, 80)
     const m = lastModel.get(agent)
     const model = m ? `${m.provider}/${m.model}` : 'unknown-model'
     return { id: 'dsh-' + sid.slice(0, 8), role, task, model }
   }
 
-  async function start(agent) {
+  // All posts for one seat go through its queue, so start always reaches the relay first.
+  function send(rec, payload) {
+    rec.queue = rec.queue.then(() => post(payload), () => post(payload))
+    return rec.queue
+  }
+
+  function start(agent) {
     if (seats.has(agent)) return
     const seat = { ...describe(agent), state: 'running' }
-    const rec = { ...seat, timer: null }
+    const rec = { ...seat, timer: null, queue: Promise.resolve() }
     seats.set(agent, rec)
-    journal({ kind: 'seat-shape', agentKeys: Object.keys(agent ?? {}).slice(0, 40), sessionKeys: Object.keys(agent?.session ?? {}).slice(0, 40), headerKeys: Object.keys(agent?.session?.header ?? {}).slice(0, 40) })
-    await post({ action: 'start', ...seat })
+    journal({ kind: 'seat-shape', sub: isSubagent(agent), agentKeys: Object.keys(agent ?? {}).slice(0, 40), optionKeys: Object.keys(agent?.options ?? {}).slice(0, 40), headerKeys: Object.keys(agent?.session?.header ?? {}).slice(0, 40) })
+    send(rec, { action: 'start', ...seat })
     rec.timer = setInterval(() => {
       const cur = seats.get(agent)
       if (!cur) return
       const fresh = describe(agent) // model may resolve after the turn starts
-      post({ action: 'heartbeat', id: cur.id, role: fresh.role, task: fresh.task, model: fresh.model, state: cur.state })
+      Object.assign(cur, { role: fresh.role, task: fresh.task, model: fresh.model })
+      send(cur, { action: 'heartbeat', id: cur.id, role: cur.role, task: cur.task, model: cur.model, state: cur.state })
     }, HEARTBEAT_MS)
     rec.timer.unref?.()
   }
 
-  async function stop(agent) {
+  function stop(agent) {
     const rec = seats.get(agent)
-    if (!rec) return
+    if (!rec) return Promise.resolve()
     clearInterval(rec.timer)
     seats.delete(agent)
-    await post({ action: 'stop', id: rec.id })
+    return send(rec, { action: 'stop', id: rec.id })
   }
 
   ctx.on('agent/request', async (payload, next) => {
@@ -100,7 +125,7 @@ export function apply(ctx, config = {}) {
         const rec = seats.get(agent)
         if (rec && rec.model === 'unknown-model') {
           rec.model = `${route.provider}/${route.model}`
-          post({ action: 'heartbeat', id: rec.id, role: rec.role, task: rec.task, model: rec.model, state: rec.state })
+          send(rec, { action: 'heartbeat', id: rec.id, role: rec.role, task: rec.task, model: rec.model, state: rec.state })
         }
       } else {
         journal({ kind: 'request-shape', payloadKeys: Object.keys(payload ?? {}).slice(0, 30), resolvedKeys: Object.keys(resolved ?? {}).slice(0, 30) })
@@ -111,7 +136,7 @@ export function apply(ctx, config = {}) {
 
   ctx.on('agent/status', ({ agent, status }) => {
     journal({ kind: 'status', agentId: String(agent?.id ?? ''), status })
-    if (status === 'running') start(agent).catch(() => {})
+    if (status === 'running') start(agent)
     else if (status === 'idle') stop(agent).catch(() => {})
   })
 
@@ -129,5 +154,5 @@ export function apply(ctx, config = {}) {
     for (const agent of [...seats.keys()]) stop(agent).catch(() => {})
   })
 
-  journal({ kind: 'activated', pid: process.pid, relayHost: new URL(relay.url).host })
+  journal({ kind: 'activated', rev: 2, pid: process.pid, relayHost: new URL(relay.url).host })
 }
