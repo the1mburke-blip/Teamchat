@@ -90,6 +90,17 @@ export function apply(ctx, config = {}) {
     return rec.queue
   }
 
+  // Pilot (sun) = the most recent top-level session. The relay's pilot has only status + lastPrompt,
+  // so lastPrompt carries "<session title> · <provider/model>" (never the user's prompt text).
+  const pilot = { agent: null, label: '', status: '', queue: Promise.resolve() }
+  function sendPilot(status, rec) {
+    const label = rec ? `${rec.task} · ${rec.model}` : pilot.label
+    if (status === pilot.status && label === pilot.label) return
+    pilot.status = status
+    pilot.label = label
+    pilot.queue = pilot.queue.then(() => post({ action: 'pilot', status, lastPrompt: label }), () => post({ action: 'pilot', status, lastPrompt: label }))
+  }
+
   function start(agent) {
     if (seats.has(agent)) return
     const seat = { ...describe(agent), state: 'running' }
@@ -97,12 +108,14 @@ export function apply(ctx, config = {}) {
     seats.set(agent, rec)
     journal({ kind: 'seat-shape', sub: isSubagent(agent), agentKeys: Object.keys(agent ?? {}).slice(0, 40), optionKeys: Object.keys(agent?.options ?? {}).slice(0, 40), headerKeys: Object.keys(agent?.session?.header ?? {}).slice(0, 40) })
     send(rec, { action: 'start', ...seat })
+    if (!isSubagent(agent)) { pilot.agent = agent; sendPilot('running', rec) }
     rec.timer = setInterval(() => {
       const cur = seats.get(agent)
       if (!cur) return
       const fresh = describe(agent) // model may resolve after the turn starts
       Object.assign(cur, { role: fresh.role, task: fresh.task, model: fresh.model })
       send(cur, { action: 'heartbeat', id: cur.id, role: cur.role, task: cur.task, model: cur.model, state: cur.state })
+      if (pilot.agent === agent) sendPilot('running', cur)
     }, HEARTBEAT_MS)
     rec.timer.unref?.()
   }
@@ -112,6 +125,7 @@ export function apply(ctx, config = {}) {
     if (!rec) return Promise.resolve()
     clearInterval(rec.timer)
     seats.delete(agent)
+    if (pilot.agent === agent) { pilot.agent = null; sendPilot('idle', rec) }
     return send(rec, { action: 'stop', id: rec.id })
   }
 
@@ -126,6 +140,7 @@ export function apply(ctx, config = {}) {
         if (rec && rec.model === 'unknown-model') {
           rec.model = `${route.provider}/${route.model}`
           send(rec, { action: 'heartbeat', id: rec.id, role: rec.role, task: rec.task, model: rec.model, state: rec.state })
+          if (pilot.agent === agent) sendPilot('running', rec)
         }
       } else {
         journal({ kind: 'request-shape', payloadKeys: Object.keys(payload ?? {}).slice(0, 30), resolvedKeys: Object.keys(resolved ?? {}).slice(0, 30) })
@@ -154,5 +169,5 @@ export function apply(ctx, config = {}) {
     for (const agent of [...seats.keys()]) stop(agent).catch(() => {})
   })
 
-  journal({ kind: 'activated', rev: 2, pid: process.pid, relayHost: new URL(relay.url).host })
+  journal({ kind: 'activated', rev: 3, pid: process.pid, relayHost: new URL(relay.url).host })
 }
