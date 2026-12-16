@@ -158,3 +158,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-16 00:13 UTC** (): NOT-97: T1 use object-returning GitHub tool; flag ERROR/ref mismatches (#539)
 - **2026-12-16 00:28 UTC** (): relay: update orbital status
 - **2026-12-16 00:30 UTC** (): relay: update orbital status
+- **2026-12-16 00:43 UTC** (): docs: HV-EXP-209 NOT-97 Gemini CLI post-mortem (#540)
