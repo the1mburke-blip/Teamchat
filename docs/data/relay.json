@@ -1,16 +1,8 @@
 {
-  "timestamp": "2026-12-16T00:28:06.854Z",
+  "timestamp": "2026-12-16T00:29:54.202Z",
   "pilot": {
     "status": "running",
     "lastPrompt": "relay live test"
   },
-  "agents": [
-    {
-      "id": "e2e-test",
-      "role": "TEST",
-      "task": "Pages end-to-end test",
-      "model": "test",
-      "state": "running"
-    }
-  ]
+  "agents": []
 }
