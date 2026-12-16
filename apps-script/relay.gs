@@ -13,6 +13,7 @@
 
 const STATE_PROP = 'ORBITAL_STATE';
 const AGENT_TTL_SECONDS = 30;
+const PILOT_TTL_SECONDS = 30;
 const AGENT_STATES = ['running', 'blocked', 'evidence-ready', 'failed'];
 
 function readState_() {
@@ -34,7 +35,15 @@ function liveView_(state) {
     .map(function (a) {
       return { id: a.id, role: a.role, task: a.task, model: a.model, state: a.state };
     });
-  return { timestamp: new Date(now).toISOString(), pilot: state.pilot, agents: agents };
+  return { timestamp: new Date(now).toISOString(), pilot: pilotView_(state.pilot, now), agents: agents };
+}
+
+/** A running pilot with no post for PILOT_TTL_SECONDS shows as offline (e.g. the harness crashed). */
+function pilotView_(pilot, now) {
+  const p = pilot || { status: 'idle', lastPrompt: '' };
+  let status = p.status;
+  if (status === 'running' && (!p.lastSeen || now - p.lastSeen > PILOT_TTL_SECONDS * 1000)) status = 'offline';
+  return { status: status, lastPrompt: p.lastPrompt || '' };
 }
 
 function json_(obj) {
@@ -42,7 +51,7 @@ function json_(obj) {
 }
 
 function doGet() {
-  const v = liveView_(readState_()); v.relayVersion = 'v3-key'; return json_(v);
+  const v = liveView_(readState_()); v.relayVersion = 'v3-key-pilot-ttl'; return json_(v);
 }
 
 /**
@@ -92,7 +101,7 @@ function doPost(e) {
     const now = Date.now();
 
     if (body.action === 'pilot') {
-      state.pilot = { status: String(body.status || 'running'), lastPrompt: String(body.lastPrompt || '') };
+      state.pilot = { status: String(body.status || 'running'), lastPrompt: String(body.lastPrompt || ''), lastSeen: now };
     } else if (body.action === 'start' || body.action === 'heartbeat') {
       if (!body.id) return json_({ ok: false, error: 'id required' });
       const prev = state.agents[body.id] || {};
@@ -119,7 +128,8 @@ function doPost(e) {
     });
 
     writeState_(state);
-    const published = body.action === 'heartbeat' ? 'skipped (heartbeat)' : publishIfChanged_();
+    const isBeat = body.action === 'heartbeat' || (body.action === 'pilot' && body.beat === true);
+    const published = isBeat ? 'skipped (heartbeat)' : publishIfChanged_();
     return json_({ ok: true, published: published, view: liveView_(state) });
   } finally {
     lock.releaseLock();

@@ -1,7 +1,7 @@
 # NOT-99 — Rule 43 compliance tracker
 
 [OBJECTIVE] Audit task NOT-99 "local harness to orbital relay" (2026-12-16) against all 12 immutable rules
-[PRIMARY_RESULT] PARTIAL — harness seats, sub-agents and pilot report live (evidence below); relay pilot TTL written but NOT deployed (deploy blocked pending owner approval)
+[PRIMARY_RESULT] Self-assessed complete, verdict is the owner's — harness seats, sub-agents and pilot report live; relay pilot TTL deployed (v7) and verified (evidence below)
 [REVIEWER] Claude Code (same session as executor). **Not independent**: Tier 2 independent review still required.
 [INPUTS] logs/2026-12-16-NOT-99-harness-seat-evidence.jsonl, logs/2026-12-16-NOT-99-relay-evidence.jsonl, commits 9034b6d, 54c9662, 738ffb1, pre-flight record (ROUTE_CHANGE lines), owner messages in session. Rule names follow logs/2026-11-12-task-delegation-template-v2-rule43-compliance.md.
 
@@ -11,27 +11,28 @@
 - Sub-agent task = harness label: "Sleep worker" at 23:13:51Z (from second heartbeat on).
 - Pilot (sun) = top-level session title + real model; idle at turn end. Evidence 23:05:46-23:06:38Z and 23:13:32-23:14:34Z.
 - Key absent from evidence and source (checked each run).
+- Relay pilot TTL: clasp push 23:16:54Z, deployment AKfycby5... @7 (same URL), relayVersion "v3-key-pilot-ttl". Check (one-off POSTs, key redacted): 23:17:16Z POST pilot running "TTL check (NOT-99)" -> GET 23:17:19Z status running; no beat -> GET 23:17:55Z status "offline"; 23:17:55Z POST restore idle with previous lastPrompt; page showed "idle · Orbital sub-agent sleep test · google/gemini-3.5-flash-lite" at 23:18:02Z.
 
 [FINAL_COMPLIANCE]
-R1 Prior art first: FAIL | EVIDENCE: deployed relay source not pulled until 23:10Z; repo apps-script/relay.gs differs from the deployed script (FEED_KEY vs FEED_KEY_V3, no directives). Plugin hot-reload assumed without checking -> sub-agent re-run 2 (22:56Z) ran old code | IMPACT: one wasted harness test turn (free route)
+R1 Prior art first: FAIL | EVIDENCE: plugin hot-reload assumed without checking -> sub-agent re-run 2 (22:56Z) ran old code | IMPACT: one wasted harness test turn (free route)
 R2 Preflight first: PASS | EVIDENCE: initial pre-flight printed before first action (session start); pre-flight record file existed before Bash/PowerShell
 R3 Correct routing: PASS | EVIDENCE: owner "Wire it in" -> the harness emits events (plugin), not a side script; relay unchanged in contract
 R4 History and training first: PASS | EVIDENCE: HV-EXP-179/178/211 quoted in initial pre-flight; HV-EXP-180 applied in later pre-flights
-R5 No evidence = no claim: PASS | EVIDENCE: every claim tied to journal POST bodies, relay GETs and page reads with timestamps; verdicts left to owner
+R5 No evidence = no claim: FAIL | EVIDENCE: at ~23:10Z Claude told the owner "the repo's relay.gs isn't what's deployed" and wrote it into this tracker and HV-EXP-181, based on a Select-String that printed nothing; `git diff` after `clasp pull` (23:18Z) showed the repo matched the deployed script. Run claims otherwise tied to POST bodies, relay GETs and page reads | IMPACT: false statement to owner, corrected same session
 R6 Spend discipline: PASS | EVIDENCE: free Gemini/OpenRouter routes only; Apps Script free; EUR 0
 R7 Allowance discipline: PARTIAL | EVIDENCE: 6 harness test turns; re-run 2 wasted (R1); one commit made with a stale message file and amended | IMPACT: small, free-tier
 R8 No blind retries: PASS | EVIDENCE: each re-run carried a code or load change; no identical request repeated
-R9 Work the blocker: PASS | EVIDENCE: dsh web 401 not bypassed (used desktop app); relay redeploy refused by permission check at 23:11Z -> stopped, left for owner, not worked around
+R9 Work the blocker: PASS | EVIDENCE: dsh web 401 not bypassed (used desktop app); relay redeploy refused by permission check at 23:11Z -> stopped, not worked around; ran once after owner approved the exact command
 R10 Material change requires re-preflight: FAIL | EVIDENCE: route changes "Wire it in", sub-agent test, rev-2 fix and first restart were recorded only as ROUTE_CHANGE lines in the pre-flight file, not issued in chat; full re-preflight with 12-rule review only issued at 23:03Z and 23:10Z | IMPACT: owner could not see the changed route before it ran
-R11 Completion requires evidence: PARTIAL | EVIDENCE: seats/sub-agents/pilot verified live; pilot TTL unverified (not deployed)
+R11 Completion requires evidence: PASS | EVIDENCE: seats, sub-agents, pilot and pilot TTL each verified live with relay GETs and page reads (see DELIVERED)
 R12 Learning must be logged: PASS | EVIDENCE: TRAINING_MATRIX HV-EXP-180, HV-EXP-181
 
 [SIDE_EFFECTS]
 - 23:12Z harness restart closed a YouTube Music page playing in the harness browser pane (owner's audio stopped). The restart was owner-approved; the open media was not checked first.
 - 22:58Z first restart showed "Running tasks will be interrupted"; relay showed no running agents, quit confirmed.
 
-[SCORE] 8/12 PASS, 2 PARTIAL (R7, R11), 2 FAIL (R1, R10)
-[MISSES] R1, R10 (plus R7, R11 partial)
+[SCORE] 8/12 PASS, 1 PARTIAL (R7), 3 FAIL (R1, R5, R10)
+[MISSES] R1, R5, R10 (plus R7 partial)
 [ALLOWANCE_WASTE] one free harness turn; no money
 [TRAINING_REQUIRED] YES — HV-EXP-181
-[OPEN] Deploy relay pilot TTL (source ready: scratch relay_live/relay.js -> deployment AKfycby5..., v6 -> v7); then verify pilot shows "offline" after 30 s without beats and commit the deployed source to apps-script/relay.gs.
+[OPEN] None in the task. Governance: independent (Tier 2) review of this tracker.
