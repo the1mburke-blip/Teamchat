@@ -53,11 +53,14 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  // Session title as the harness stores it (projcache row "title"); null when absent.
-  function sessionTitle(fullId) {
+  // Title as the harness stores it (projcache): sub-agents use rows.subagent.val.identity.label
+  // (the label their parent gave them), sessions use rows.title. null when not written yet.
+  function sessionTitle(fullId, sub) {
     try {
       const file = join(homedir(), '.dsh', 'storages', 'session_projcache', 'sessions', `${fullId}.json`)
-      const val = JSON.parse(readFileSync(file, 'utf8'))?.record?.rows?.title?.val
+      const rows = JSON.parse(readFileSync(file, 'utf8'))?.record?.rows ?? {}
+      const label = sub ? rows.subagent?.val?.identity?.label : null
+      const val = (typeof label === 'string' && label.trim()) ? label : rows.title?.val
       return typeof val === 'string' && val.trim() ? val.trim() : null
     } catch { return null }
   }
@@ -77,7 +80,7 @@ export function apply(ctx, config = {}) {
     const role = sub ? `subagent${preset ? ' (' + preset + ')' : ''}` : String(preset ?? 'root')
     const opt = agent?.options ?? {}
     const subTask = [opt.title, opt.description, opt.name, opt.task].find((v) => typeof v === 'string' && v.trim())
-    const title = sub ? subTask : (sessionTitle(fullId) ?? session.title ?? header.title)
+    const title = sub ? (subTask ?? sessionTitle(fullId, true)) : (sessionTitle(fullId, false) ?? session.title ?? header.title)
     const task = String(title ?? (sub ? `sub-agent ${sid.slice(0, 8)}` : `dsh session ${sid.slice(0, 8)}`)).slice(0, 80)
     const m = lastModel.get(agent)
     const model = m ? `${m.provider}/${m.model}` : 'unknown-model'
@@ -93,12 +96,15 @@ export function apply(ctx, config = {}) {
   // Pilot (sun) = the most recent top-level session. The relay's pilot has only status + lastPrompt,
   // so lastPrompt carries "<session title> · <provider/model>" (never the user's prompt text).
   const pilot = { agent: null, label: '', status: '', queue: Promise.resolve() }
-  function sendPilot(status, rec) {
+  // beat=true re-sends an unchanged running pilot so the relay's pilot TTL sees it alive.
+  function sendPilot(status, rec, beat = false) {
     const label = rec ? `${rec.task} · ${rec.model}` : pilot.label
-    if (status === pilot.status && label === pilot.label) return
+    const changed = status !== pilot.status || label !== pilot.label
+    if (!changed && !beat) return
     pilot.status = status
     pilot.label = label
-    pilot.queue = pilot.queue.then(() => post({ action: 'pilot', status, lastPrompt: label }), () => post({ action: 'pilot', status, lastPrompt: label }))
+    const body = changed ? { action: 'pilot', status, lastPrompt: label } : { action: 'pilot', status, lastPrompt: label, beat: true }
+    pilot.queue = pilot.queue.then(() => post(body), () => post(body))
   }
 
   function start(agent) {
@@ -115,7 +121,7 @@ export function apply(ctx, config = {}) {
       const fresh = describe(agent) // model may resolve after the turn starts
       Object.assign(cur, { role: fresh.role, task: fresh.task, model: fresh.model })
       send(cur, { action: 'heartbeat', id: cur.id, role: cur.role, task: cur.task, model: cur.model, state: cur.state })
-      if (pilot.agent === agent) sendPilot('running', cur)
+      if (pilot.agent === agent) sendPilot('running', cur, true)
     }, HEARTBEAT_MS)
     rec.timer.unref?.()
   }
@@ -169,5 +175,5 @@ export function apply(ctx, config = {}) {
     for (const agent of [...seats.keys()]) stop(agent).catch(() => {})
   })
 
-  journal({ kind: 'activated', rev: 3, pid: process.pid, relayHost: new URL(relay.url).host })
+  journal({ kind: 'activated', rev: 4, pid: process.pid, relayHost: new URL(relay.url).host })
 }

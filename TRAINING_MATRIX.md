@@ -2472,3 +2472,11 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - evidence: logs/2026-12-16-NOT-99-harness-seat-evidence.jsonl — 22:14:03Z start, heartbeats 22:14:19.8/34.8/49.8Z (15.0 s), 22:14:51.6Z idle -> stop, relay agents [] after stop; Orbital UI showed dsh-6afbad4f then agents 0.
 - reusable principle: when the task names a system ("harness to relay"), the system must emit the events; a script you run beside it is only a route test.
 - status: PARTIAL (self-recorded; independent verification pending).
+
+## HV-EXP-181 — Read the deployed source and the load path before changing a live system (2026-12-16, NOT-99)
+- recorded by [CLAUDE]; cost: €0.
+- rule checked: R1 prior art first, R10 material change requires re-preflight.
+- miss: (1) the repo's apps-script/relay.gs was assumed to be the relay; the deployed script differs (FEED_KEY_V3, directives). (2) dsh plugins were assumed to hot-reload; a changed module (even with a new ?rev= URL) loads only after a harness restart, so one test ran old code. (3) route changes were logged to the pre-flight file but not re-issued in chat. (4) a restart closed media the owner had open in the harness browser pane.
+- fix: `clasp pull` into scratch before editing the relay; bump ?rev= in cordis.patch.yml and restart the harness, then confirm the "activated rev N" journal line before testing; print each re-preflight in chat; screenshot the harness before Exit and name what will close.
+- reusable principle: the live system, not the repo copy, is the source of truth; prove the new code is loaded before testing it.
+- status: PARTIAL (self-recorded; independent verification pending).
