@@ -1,11 +1,16 @@
 {
-  "timestamp": "2026-12-15T23:10:00Z",
-  "status": "ready",
-  "tasks": [
+  "timestamp": "2026-12-16T00:28:06.854Z",
+  "pilot": {
+    "status": "running",
+    "lastPrompt": "relay live test"
+  },
+  "agents": [
     {
-      "id": "task-001",
-      "description": "Orbital UI sync",
-      "progress": 100
+      "id": "e2e-test",
+      "role": "TEST",
+      "task": "Pages end-to-end test",
+      "model": "test",
+      "state": "running"
     }
   ]
 }
