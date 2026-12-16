@@ -2456,3 +2456,10 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - not proven: any job originated by Icarus himself; any real business task completed.
 - reusable principle: report proven vs not proven from primary records; an owner- or agent-authored job proves the executor only; read the receipt text before interpreting its outcome field.
 - status: PARTIAL (self-verified; independent verification pending).
+
+## HV-EXP-179 — Retrieve the assigned task before executing a guessed one (2026-12-15)
+- recorded by Claude; cost: €0.
+- rule checked: rule_1 (measure twice), rule_11 (history first), owner goal in Michael's words.
+- miss: Claude treated the session's first message (pop-up panels) as the whole task, missed the assigned task (Neon prompt; fix the Orbital UI and wire it to Google Apps Script), guessed what "pop-up panels" meant, added unrequested behaviour, changed route three times, and surfaced owner-only steps (Google consent, GitHub token) late and in pieces. Owner: "you've made this complete mess."
+- reusable principle: when a request refers to prior work, search session transcripts and the repo for the assigned task first; list every owner-only step (sign-in, consent, tokens) once, up front, before building; never add behaviour the owner did not ask for.
+- status: PARTIAL (self-recorded; independent review pending).

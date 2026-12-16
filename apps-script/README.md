@@ -1,15 +1,27 @@
-# Status Relay
+# Orbital UI relay (Google Apps Script)
 
-This script updates `docs/data/relay.json` on the GitHub Pages site via the GitHub Contents API.
+The Orbital UI (`orbital-ui.html`) polls this web app. It shows only the Pilot sun until
+sub-agents report in; each connected sub-agent appears as an orbiting planet and disappears
+on `stop`, or after 30 s without a heartbeat.
 
-## Owner Steps
-1. Create a GitHub fine-grained token for `the1mburke-blip/Teamchat` with **Contents: Read/Write** permission.
-2. In the Google Apps Script project:
-    - Set `GH_RELAY_TOKEN` to your token.
-    - Set `GITHUB_REPO` to `the1mburke-blip/Teamchat`.
-    - Set `RELAY_PATH` to `docs/data/relay.json`.
-3. Deploy the script.
-4. Set a time-driven trigger to run `publishStatus` periodically.
+## Pieces
+- `relay.gs`: `doGet` serves `{timestamp, pilot, agents[]}`; `doPost` accepts feeder updates (needs `FEED_KEY`).
+- `orbital_feed.py`: local feeder (`pilot`, `start`, `stop`, `clear`, `show`).
+- `publishStatus()` (optional): copies the live view to `docs/data/relay.json` on GitHub Pages.
+
+## Owner steps (once)
+1. Turn on the Apps Script API: https://script.google.com/home/usersettings
+2. `clasp login` (Google sign-in).
+
+## Deploy
+```
+cd apps-script
+clasp create --type standalone --title "Orbital UI Relay" --rootDir .
+clasp push -f
+clasp create-deployment --description "orbital relay"
+```
+Set Script Property `FEED_KEY` (Project Settings > Script Properties) to a random secret, and put
+the web app URL + key in `~/.orbital_relay.json` (`{"url": "...", "key": "..."}`). Never commit the key.
 
 ## Rollback
-Simply update the file manually on GitHub or remove the trigger in the Apps Script project.
+Archive the deployment in the Apps Script editor; the UI falls back to `./state.json` (sun only).
