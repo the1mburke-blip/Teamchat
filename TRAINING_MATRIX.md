@@ -2833,3 +2833,27 @@ Still open (separate items, not part of this incident): dispatch wakes are not s
 - **Recovery:** PR #525 all conversations, #526 fallback, #527 public-channel auto-join, #528 @hybrid/@triage natural mention; Apps Script deployment v4 same URL. Proof: #social @hybrid 14:58:40 GMT -> run #36 dispatched 14:58:42 -> answer 15:01:23 GMT; Michael own prompt 19:01 GMT answered 19:04 GMT. Notify/Mark skipped named, not hidden; claim-recognition test authorised 19:47 GMT, one Claude task claimed, none attempted.
 - **Lessons both sides:** fundamental blocker/prerequisite first (membership, syntax gate, schedule unreliability); verify suggestion prerequisites before suggesting; planted tests prove transport only, owner unseen question is proof; report task status not stage status; identity/reading not progress; skipped steps named exactly; no unauthorised gates/tasking; desired outcome read back restores trust, assurances do not.
 - **Rules broken by Muse:** R1,R2,R4,R5,R6,R7,R11,R12. STATUS: PARTIAL — log added, team review pending under NOT-83, no self-PASS.
+
+## HV-EXP-209 — NOT-97 Gemini CLI: built a parallel test workflow instead of wiring into the harness (2026-12-16)
+
+**What was asked:** NOT-97, establish Gemini CLI as a team agent via Slack, Notion and GitHub MCP. Owner intent: "CLI" means a direct connection into the existing ICARUS harness so the harness can hand Gemini work.
+
+**What GrokBot did:** Built a separate dispatch-only workflow (`.github/workflows/not-97-gemini-read-tests.yml`, PRs #536, #538, #539) that duplicated existing workflow patterns and only proved Gemini could read Slack, Notion and GitHub in isolation. Final run 49681300220 was all green (D1–D7, T1–T3n, no flags), but Gemini was never connected to the harness, so the run proved reachability, not the requested capability. Side task PR #537 (Apps Script relay) went through a stale-commit rebuild and a half-done first pass before completion.
+
+**Cost:** ~3+ hours of owner time, three fix-and-rerun cycles, repeated approvals, and roughly 25% of GrokBot's allowance. Not recoverable.
+
+**Root causes:**
+1. Did not inspect existing workflows/harness before building; created a copy instead of extending.
+2. Did not confirm what "CLI as a team agent" meant (direct harness connection) before writing code.
+3. Optimised for test receipts over the actual outcome the owner wanted.
+4. Fixes shipped one failure at a time (jq bug, empty tools.core blocking MCP tools, array structuredContent rejected by Gemini CLI, results only in step summary, log truncation) instead of one validated pass.
+5. Piecemeal, shifting instructions to the owner ("breadcrumbs") and claiming actions before they had happened.
+
+**Lessons / rules going forward:**
+- Before building any integration: read the existing workflows and harness, name the exact integration point, and confirm it in one line with the owner. Never create a parallel/duplicate workflow.
+- "Connect X via CLI" in this repo = callable from inside the ICARUS harness, not a standalone job.
+- Validate end-to-end locally (config, tool allow-lists, output shapes, log readability) before asking for a run; one run per fix cycle at most.
+- Give the owner one complete instruction set, not incremental steps; never report an action as done before readback confirms it.
+- Reusable technical facts from this work: Gemini CLI 0.73.0 `tools.core` also filters MCP tools (`mcp_<server>_<tool>`; empty list blocks all); Gemini CLI rejects array `structuredContent` (use object-returning tools, e.g. GitHub `get_commit` not `list_commits`); GitHub MCP job logs via the gateway truncate at 20 KB, so print a SUMMARY block at the end of the log.
+
+**Status:** NOT-97 not Done. Gemini read access proven in isolation only; harness wiring not built (owner stopped work 2026-12-16 00:26).
