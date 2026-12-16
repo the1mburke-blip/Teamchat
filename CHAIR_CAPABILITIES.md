@@ -139,6 +139,18 @@ OpenRouter routes come after every Google route and are skipped unless the `OPEN
 12. **Output-budget caveat** (HV-EXP-072). Transport success is not artifact success.
 13. **Wrapper caveat** (HV-EXP-179). Before routing long tool-heavy work through a wrapper around a model CLI, check whether it persists the session or re-sends history.
 14. **Material route change** (rule 37). Stop and issue a fresh preflight.
+15. **Script or filter change check** (added 2026-12-16). Can a script or filter do the change check? If yes, the model wakes only on a diff. This does not waive steps 1–14: when the model does wake, the full retrieval and preflight gates still apply.
+
+## Quota efficiency for Grok Bot routines (added 2026-12-16)
+
+Applies when routing work to Grok Bot routines. It adds to the rules above and does not replace or relax any of them. Every point below is subject to the preflight and retrieval gates (steps 1–14; OPERATING_RULES.md rules 11–15, 30–32, 36–42), the evidence rules (rules 2 and 18) and the €0 rules (rule 3; rules 24–29).
+
+- **Script-first change detection.** A small script (for example about 10 lines) or an event filter checks for diffs, and the bot wakes only on a real change. No timed polling just to look. A script or filter result is a routing signal, not proof that a task is done; any later PASS still needs task-appropriate readback.
+- **Code mode for repeatable mechanical work.** When routing a recurring task to a Grok Bot, prefer a routine that runs a saved script over one that reasons through every step, where the script can satisfy the task's PASS evidence. The saved script does not exempt the run from retrieval, the training quote, the allowance estimate or failure capture.
+- **Research cache.** Shared research lives in a file, each item with its date and source. Bots read the cache before fetching, and re-fetch only stale or missing items. A cached item is prior evidence with its date, not a fresh live read; if a claim depends on current state, check the item's date and re-verify when it may be stale. Do not store credentials, secrets or private data in the cache.
+- **Cost order.** Extend the HV-EXP-044 cheapest-capable rule to Grok Bot work: script, then event filter, then light routine, then full agent run. Move to the next step only when the cheaper one is evidence-disqualified by capability, safety, privacy, authentication or endpoint-quality requirements, as HV-EXP-044 requires. Keep €0: no paid route, credit or API without Michael's explicit approval.
+- **Evidence rule.** A Grok Bot product post claims code mode makes routines run twice as fast and use 30% fewer tokens on complex tasks. That claim is **UNVERIFIED**. Source: Michael's X bookmarks, 2026-12-16; no official changelog confirmation was found. Adopt it as a basis for routing only after a before/after measurement on one of our own routines, with the measured figures recorded. A claim that weekly limits last about 3x longer is likewise UNVERIFIED and is not adopted here. A "botskills101" post is a secondary source for the 10-line-script and save-research-to-files tips; those tips are practices to try, not measured results.
+- **Measurement.** Before and after any change made for quota efficiency, record the allowance estimate and the measured usage (or a clearly labelled estimate) per rule 15, so any saving is shown by evidence rather than asserted.
 
 ## Gaps and open questions
 
