@@ -2463,3 +2463,12 @@ I want you to log this verbatim in your memory files, in Icarus's learning files
 - miss: Claude treated the session's first message (pop-up panels) as the whole task, missed the assigned task (Neon prompt; fix the Orbital UI and wire it to Google Apps Script), guessed what "pop-up panels" meant, added unrequested behaviour, changed route three times, and surfaced owner-only steps (Google consent, GitHub token) late and in pieces. Owner: "you've made this complete mess."
 - reusable principle: when a request refers to prior work, search session transcripts and the repo for the assigned task first; list every owner-only step (sign-in, consent, tokens) once, up front, before building; never add behaviour the owner did not ask for.
 - status: PARTIAL (self-recorded; independent review pending).
+
+## HV-EXP-180 — A one-off feeder proves the route, not the harness wiring (2026-12-16, NOT-99)
+- recorded by [CLAUDE]; cost: €0. Number taken from this branch's last entry (179); renumber if main already holds 180.
+- rule checked: rule_2 (no evidence = no claim), HV-EXP-178 (authored canary proves the executor only).
+- miss: the first NOT-99 run posted the seat from a scratch script that read dsh session files; it met the literal proof but the harness itself did not report. Owner asked "does your work satisfy your task"; answer was no.
+- fix: dsh plugin icarus-orbital-seat (source: icarus/harness/orbital-seat/seat.mjs) hooks agent/status (running -> start + 15 s heartbeat, idle -> stop) and agent/request (real provider/model). Added to cordis.patch.yml; the running harness hot-loaded it without a restart.
+- evidence: logs/2026-12-16-NOT-99-harness-seat-evidence.jsonl — 22:14:03Z start, heartbeats 22:14:19.8/34.8/49.8Z (15.0 s), 22:14:51.6Z idle -> stop, relay agents [] after stop; Orbital UI showed dsh-6afbad4f then agents 0.
+- reusable principle: when the task names a system ("harness to relay"), the system must emit the events; a script you run beside it is only a route test.
+- status: PARTIAL (self-recorded; independent verification pending).
