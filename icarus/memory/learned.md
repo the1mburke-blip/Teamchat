@@ -78,3 +78,12 @@
 - Reusable technical facts from this work: Gemini CLI 0.73.0 `tools.core` also filters MCP tools (`mcp_<server>_<tool>`; empty list blocks all); Gemini CLI rejects array `structuredContent` (use object-returning tools, e.g. GitHub `get_commit` not `list_commits`); GitHub MCP job logs via the gateway truncate at 20 KB, so print a SUMMARY block at the end of the log.
 
 **Status:** NOT-97 not Done. Gemini read access proven in isolation only; harness wiring not built (owner stopped work 2026-12-16 00:26).
+
+## 2026-12-16 — Orbital relay: wrong harness wired, logged by Claude at Michael's instruction
+
+- Task (Michael): wire the harness to the GitHub page. Claude wired Claude Code instead of ICARUS. ICARUS still not wired; page shows nothing from the harness.
+- Built and verified: feeder -> Apps Script relay -> GitHub Pages (via gh login, no token) -> Orbital UI; 48s to appear, 47s to clear; UI directives queue back to a harness hook. PR #541 open.
+- Claude failures: assumed the target, exposed FEED_KEY in a screenshot, rotated keys and left stale heartbeats, guessed fixes repeatedly ("stop guessing"), asked Michael for a token the route never needed, added unrequested hooks, commit missing STATUS: line. HV-EXP-211.
+- Lessons: confirm which system before building; never screenshot secrets pages; two failed fixes = stop and read evidence; look for a no-owner-step route first; outcome not stage status.
+- Next: wire ICARUS (icarus/runtime/icarus_run.py dispatch and terminal points) to orbital_feed.py start/stop.
+- Status: PARTIAL — log added, independent team review pending under NOT-83.

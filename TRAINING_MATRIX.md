@@ -2857,3 +2857,23 @@ Still open (separate items, not part of this incident): dispatch wakes are not s
 - Reusable technical facts from this work: Gemini CLI 0.73.0 `tools.core` also filters MCP tools (`mcp_<server>_<tool>`; empty list blocks all); Gemini CLI rejects array `structuredContent` (use object-returning tools, e.g. GitHub `get_commit` not `list_commits`); GitHub MCP job logs via the gateway truncate at 20 KB, so print a SUMMARY block at the end of the log.
 
 **Status:** NOT-97 not Done. Gemini read access proven in isolation only; harness wiring not built (owner stopped work 2026-12-16 00:26).
+
+## HV-EXP-210 — Retrieve the assigned task before executing a guessed one (2026-12-15)
+- recorded by Claude; cost: €0.
+- rule checked: rule_1 (measure twice), rule_11 (history first), owner goal in Michael's words.
+- miss: Claude treated the session's first message (pop-up panels) as the whole task, missed the assigned task (Neon prompt; fix the Orbital UI and wire it to Google Apps Script), guessed what "pop-up panels" meant, added unrequested behaviour, changed route three times, and surfaced owner-only steps (Google consent, GitHub token) late and in pieces. Owner: "you've made this complete mess."
+- reusable principle: when a request refers to prior work, search session transcripts and the repo for the assigned task first; list every owner-only step (sign-in, consent, tokens) once, up front, before building; never add behaviour the owner did not ask for.
+- status: PARTIAL (self-recorded; independent review pending).
+
+## HV-EXP-211 — Wired the wrong harness; detours ate the session (2026-12-16)
+- recorded by Claude at Michael's instruction; cost: one long session of owner time, no spend.
+- rule checked: rule_1 (measure twice), rule_11 (history first), rules 2/18 (no evidence = no claim), rule 33 (boundaries up front), rules 37/42 (re-check at every route change).
+- task in Michael's words: wire the harness to the GitHub page.
+- miss 1, wrong target: Claude assumed "the harness" meant Claude Code and installed Claude Code hooks. The harness is ICARUS (icarus/runtime). ICARUS was never wired, so the page shows nothing from it. Michael: "it was NOT wire claude to the page".
+- miss 2, self-made blockers: Claude screenshotted the Apps Script settings page and exposed FEED_KEY, then rotated keys, left heartbeat processes running with the old key, and saved a settings form that likely emptied GH_RELAY_TOKEN. Each fix was a guess. Michael: "more circling", "stop guessing".
+- miss 3, route found late: the token Michael was asked to paste was never needed; the machine's gh login could publish to Pages. Found only after Michael refused more steps.
+- miss 4, scope creep: unrequested extras (Claude Code hooks, directive path) built and reported as progress while the assigned harness stayed unwired.
+- miss 5, git: local branch shared no history with GitHub main; another agent's relay was already merged (#537); PR #541 commit lacked the STATUS: line the compliance check requires.
+- what did work (verified): harness side -> Apps Script -> GitHub Pages -> UI pipe; agent appears in 48s, gone in 47s; UI directive reaches a hook.
+- reusable principle: name the exact system the owner means before building ("which harness?" answered from the repo, not assumed); never screenshot a settings or secrets page; when a fix fails twice, stop and read the evidence instead of trying another guess; check for a no-owner-step route before asking the owner to act; every commit carries STATUS:.
+- status: PARTIAL (self-recorded; ICARUS wiring not done; independent review pending under NOT-83).
