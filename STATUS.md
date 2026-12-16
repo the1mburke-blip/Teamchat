@@ -154,3 +154,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-15 21:18 UTC** (): NOT-97: G0 Gemini CLI auth test (draft, do not merge without Claude review + Michael) (#534)
 - **2026-12-15 23:39 UTC** (): NOT-97: read-only Gemini CLI integration tests (DRAFT) (#536)
 - **2026-12-15 23:39 UTC** (): WIP: Wire Google Apps Script outbound-only relay for Orbital UI (#537)
+- **2026-12-16 00:03 UTC** (): NOT-97: fix D3 negative target and T1 GitHub MCP tool calls; log results to stdout (#538)
