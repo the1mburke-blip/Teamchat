@@ -188,7 +188,15 @@ export function apply(ctx, config = {}) {
   let orbitalPilot = null
 
   const route = (m) => { const s = String(m); const i = s.indexOf('/'); return i > 0 ? { provider: s.slice(0, i), model: s.slice(i + 1) } : null }
-  const report = (id, fields) => post({ action: 'task', id, ...fields })
+  // One ordered chain per task, so a late progress post can never overwrite the final state.
+  const reportChains = new Map()
+  const report = (id, fields) => {
+    const prev = reportChains.get(id) ?? Promise.resolve()
+    const next = prev.then(() => post({ action: 'task', id, ...fields }), () => post({ action: 'task', id, ...fields }))
+    reportChains.set(id, next)
+    if (['done', 'failed', 'cancelled', 'blocked'].includes(fields.state)) next.finally(() => { if (reportChains.get(id) === next) reportChains.delete(id) })
+    return next
+  }
 
   async function makeAgent(model, parentAgent) {
     if (typeof ctx.agents?.create !== 'function') throw new Error('ctx.agents.create unavailable in this harness build')
@@ -289,7 +297,7 @@ export function apply(ctx, config = {}) {
     for (const agent of [...seats.keys()]) stop(agent).catch(() => {})
   })
 
-  journal({ kind: 'activated', rev: 5, pid: process.pid, relayHost: new URL(relay.url).host, control: { pollMs: POLL_MS, pilotModel, subagentModel, agentsService: typeof ctx.agents?.create === 'function' } })
+  journal({ kind: 'activated', rev: 6, pid: process.pid, relayHost: new URL(relay.url).host, control: { pollMs: POLL_MS, pilotModel, subagentModel, agentsService: typeof ctx.agents?.create === 'function' } })
 }
 
 function deepFreeze(o) { if (o && typeof o === 'object') { Object.values(o).forEach(deepFreeze); Object.freeze(o) } return o }
