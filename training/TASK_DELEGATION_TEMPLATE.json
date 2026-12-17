@@ -1,5 +1,5 @@
 {
-  "template_version": "v3.2.0",
+  "template_version": "v3.3.0",
   "title": "Immutable Master Task Delegation & Agent Execution Blueprint",
   "authority_scope": "{{AUTHORITY_SCOPE}}",
   "task_id": "{{TASK_ID}}",
@@ -21,6 +21,12 @@
     "card_when_quotes": "{{VERBATIM_WHEN_LINE_FROM_EACH_APPLIED_CARD}}",
     "card_proof_bar": "{{PROOF_LINE_FROM_EACH_APPLIED_CARD_HOW_IT_WILL_BE_SATISFIED}}",
     "enforcement": "Missing/blank cards_applied or quotes = task does not start. Verifier rejects any PASS/DONE whose card PROOF is unsatisfied, naming the card. Hybrid flags packets missing routing or CARDS fields."
+  },
+  "proof_shelf_gate": {
+    "principle": "Artifacts as proof (Michael 2026-12-17, NOT-112). Every proof-bar item names its artifact type up front; completion is artifact links, not a summary. Claim without artifact = PARTIAL automatically.",
+    "proof_items": "{{LIST: each item {claim, artifact_type: screenshot|log_output|live_link|drive_file|commit_hash|post_url|readback_timestamp, artifact_url, verifier_opened_utc}}}",
+    "enforcement": "No artifact type named = task does not start. Verifier opens artifacts, not reports, checks content + timestamp per item, records PASS/PARTIAL/BLOCKED per item. Missing or unopened artifact = item PARTIAL, task cannot close Done.",
+    "shelf_location": "Notion task page holds artifact links; files in Drive, code in GitHub, checkpoints in Slack thread."
   },
   "immutable_execution_rules": {
     "rule_1_pre_execution_route_lock": {
@@ -98,6 +104,11 @@
       "version": "v3.2.0",
       "date": "2026-12-17",
       "change": "[MUSE] correction_cards_gate added per Michael instruction; cards in training/cards/CORRECTION-CARDS.md"
+    },
+    {
+      "version": "v3.3.0",
+      "date": "2026-12-17",
+      "change": "[MUSE] proof_shelf_gate added per Michael instruction NOT-112; artifacts-as-proof standard, CARD 8 in training/cards/CORRECTION-CARDS.md"
     }
   ]
 }
