@@ -51,7 +51,7 @@ function json_(obj) {
 }
 
 function doGet() {
-  const v = liveView_(readState_()); v.relayVersion = 'v3-key-pilot-ttl'; return json_(v);
+  const v = liveView_(readState_()); v.relayVersion = 'v4-control'; return json_(v);
 }
 
 /**
@@ -82,19 +82,8 @@ function doPost(e) {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    // Pilot directives (UI -> harness). Kept in their own property: never in doGet or on Pages.
-    if (body.action === 'directive' || body.action === 'take') {
-      const queue = JSON.parse(props.getProperty('DIRECTIVES') || '[]');
-      if (body.action === 'directive') {
-        const text = String(body.text || '').trim().slice(0, 2000);
-        if (!text) return json_({ ok: false, error: 'text required' });
-        queue.push({ text: text, at: new Date().toISOString() });
-        props.setProperty('DIRECTIVES', JSON.stringify(queue.slice(-20)));
-        return json_({ ok: true, queued: queue.length });
-      }
-      props.setProperty('DIRECTIVES', '[]');
-      return json_({ ok: true, directives: queue });
-    }
+    // Control plane (UI <-> harness). Keyed, and never in doGet or on Pages: directive text and results stay private.
+    if (CONTROL_ACTIONS.indexOf(body.action) >= 0) return json_(control_(props, body));
 
     const state = readState_();
     state.agents = state.agents || {};
@@ -134,6 +123,105 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * Control plane. Every call is keyed (checked in doPost). Any harness can implement the harness side.
+ *  UI:      { action: "directive", text, target: "pilot"|"subagent", model? }  -> { id, queuedAt }
+ *           { action: "tasks" }                                                -> { tasks[], pending, harnessSeenAt }
+ *           { action: "cancel", id }                                           -> cancels queued, or asks harness
+ *  Harness: { action: "take" }                                                 -> { directives[], cancels[] }
+ *           { action: "task", id, state, progress?, result?, error?, model?, agent? }
+ * Task states: queued, taken, running, done, failed, cancelled, blocked.
+ * One Script Property per task (TASK_<id>, 9 KB limit each); the newest TASK_LIMIT are kept.
+ */
+const CONTROL_ACTIONS = ['directive', 'take', 'task', 'tasks', 'cancel'];
+const TASK_STATES = ['queued', 'taken', 'running', 'done', 'failed', 'cancelled', 'blocked'];
+const TASK_LIMIT = 15;
+
+function control_(props, body) {
+  const nowIso = new Date().toISOString();
+  const cache = CacheService.getScriptCache();
+  // Fast path for the harness poll: no Properties read unless something was queued (Properties has a
+  // daily read/write quota). A full read still happens at least once a minute in case the cache was evicted.
+  if (body.action === 'take' && cache.get('CTRL_PENDING') !== '1' && cache.get('CTRL_FULLCHECK') === '1') {
+    cache.put('HARNESS_SEEN', nowIso, 21600);
+    return { ok: true, takenAt: nowIso, directives: [], cancels: [] };
+  }
+  if (body.action === 'take') { cache.put('CTRL_FULLCHECK', '1', 60); cache.remove('CTRL_PENDING'); }
+  if (body.action === 'directive' || body.action === 'cancel') cache.put('CTRL_PENDING', '1', 21600);
+  const all = props.getProperties(); // one read for the whole control state
+  const queue = JSON.parse(all.DIRECTIVES || '[]');
+  const cancels = JSON.parse(all.CANCELS || '[]');
+  const ids = JSON.parse(all.TASK_IDS || '[]');
+  const getTask = function (id) { const raw = all['TASK_' + id]; return raw ? JSON.parse(raw) : null; };
+  const putTask = function (t) {
+    t.updatedAt = nowIso;
+    let s = JSON.stringify(t);
+    if (s.length > 8500) { t.result = String(t.result || '').slice(0, 8500 - (s.length - String(t.result || '').length) - 40) + ' …[truncated]'; s = JSON.stringify(t); }
+    props.setProperty('TASK_' + t.id, s);
+    all['TASK_' + t.id] = s;
+  };
+
+  if (body.action === 'directive') {
+    const text = String(body.text || '').trim().slice(0, 2000);
+    if (!text) return { ok: false, error: 'text required' };
+    const target = body.target === 'subagent' ? 'subagent' : 'pilot';
+    const model = String(body.model || '').trim().slice(0, 120);
+    const id = 't-' + Utilities.getUuid().slice(0, 8);
+    queue.push({ id: id, text: text, target: target, model: model, at: nowIso });
+    props.setProperty('DIRECTIVES', JSON.stringify(queue.slice(-20)));
+    putTask({ id: id, text: text.slice(0, 300), target: target, model: model, state: 'queued', progress: '', result: '', queuedAt: nowIso });
+    ids.push(id);
+    while (ids.length > TASK_LIMIT) props.deleteProperty('TASK_' + ids.shift());
+    props.setProperty('TASK_IDS', JSON.stringify(ids));
+    return { ok: true, id: id, queuedAt: nowIso, pending: queue.length };
+  }
+
+  if (body.action === 'take') {
+    // Harness polls every few seconds: liveness goes to the cache (no Properties quota), and the queue
+    // properties are written only when something is pending.
+    CacheService.getScriptCache().put('HARNESS_SEEN', nowIso, 21600);
+    if (queue.length === 0 && cancels.length === 0) return { ok: true, takenAt: nowIso, directives: [], cancels: [] };
+    props.setProperty('DIRECTIVES', '[]');
+    props.setProperty('CANCELS', '[]');
+    queue.forEach(function (d) { const t = getTask(d.id); if (t && t.state === 'queued') { t.state = 'taken'; t.takenAt = nowIso; putTask(t); } });
+    return { ok: true, takenAt: nowIso, directives: queue, cancels: cancels };
+  }
+
+  if (body.action === 'task') {
+    const t = getTask(String(body.id || ''));
+    if (!t) return { ok: false, error: 'unknown task' };
+    if (TASK_STATES.indexOf(body.state) >= 0) t.state = body.state;
+    ['progress', 'error', 'model', 'agent'].forEach(function (k) { if (body[k] !== undefined) t[k] = String(body[k]).slice(0, 300); });
+    if (body.result !== undefined) t.result = String(body.result);
+    if (t.state === 'running' && !t.startedAt) t.startedAt = nowIso;
+    if (['done', 'failed', 'cancelled', 'blocked'].indexOf(t.state) >= 0) t.endedAt = nowIso;
+    CacheService.getScriptCache().put('HARNESS_SEEN', nowIso, 21600);
+    putTask(t);
+    return { ok: true, id: t.id, state: t.state, updatedAt: nowIso };
+  }
+
+  if (body.action === 'cancel') {
+    const id = String(body.id || '');
+    const t = getTask(id);
+    if (!t) return { ok: false, error: 'unknown task' };
+    const left = queue.filter(function (d) { return d.id !== id; });
+    if (left.length !== queue.length) {
+      props.setProperty('DIRECTIVES', JSON.stringify(left));
+      t.state = 'cancelled'; t.progress = 'cancelled before the harness took it'; t.endedAt = nowIso; putTask(t);
+      return { ok: true, id: id, state: 'cancelled' };
+    }
+    if (['done', 'failed', 'cancelled', 'blocked'].indexOf(t.state) >= 0) return { ok: false, error: 'task already ' + t.state };
+    cancels.push({ id: id, at: nowIso });
+    props.setProperty('CANCELS', JSON.stringify(cancels.slice(-20)));
+    t.progress = 'cancel requested ' + nowIso; putTask(t);
+    return { ok: true, id: id, state: 'cancel-requested' };
+  }
+
+  // tasks
+  const tasks = ids.slice().reverse().map(getTask).filter(function (t) { return t; });
+  return { ok: true, at: nowIso, tasks: tasks, pending: queue.length, harnessSeenAt: CacheService.getScriptCache().get('HARNESS_SEEN') || null };
 }
 
 /** Publishes only when pilot/agents differ from the last committed view. */

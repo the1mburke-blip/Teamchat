@@ -6,8 +6,11 @@
 import { readFileSync, appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
+import { randomUUID } from 'node:crypto'
 
 export const name = 'icarus-orbital-seat'
+// rev 5 control plane needs the agent factory (same service icarus-supervisor uses).
+export const inject = ['agents']
 
 const HEARTBEAT_MS = 15000
 
@@ -32,6 +35,7 @@ export function apply(ctx, config = {}) {
 
   const seats = new Map() // agent -> { id, role, task, model, timer, started }
   const lastModel = new WeakMap()
+  const controlLabel = new WeakMap() // agents created for a UI directive -> seat task text
 
   async function post(payload) {
     const t = new Date().toISOString()
@@ -81,7 +85,7 @@ export function apply(ctx, config = {}) {
     const opt = agent?.options ?? {}
     const subTask = [opt.title, opt.description, opt.name, opt.task].find((v) => typeof v === 'string' && v.trim())
     const title = sub ? (subTask ?? sessionTitle(fullId, true)) : (sessionTitle(fullId, false) ?? session.title ?? header.title)
-    const task = String(title ?? (sub ? `sub-agent ${sid.slice(0, 8)}` : `dsh session ${sid.slice(0, 8)}`)).slice(0, 80)
+    const task = String(controlLabel.get(agent) ?? title ?? (sub ? `sub-agent ${sid.slice(0, 8)}` : `dsh session ${sid.slice(0, 8)}`)).slice(0, 80)
     const m = lastModel.get(agent)
     const model = m ? `${m.provider}/${m.model}` : 'unknown-model'
     return { id: 'dsh-' + sid.slice(0, 8), role, task, model }
@@ -171,9 +175,121 @@ export function apply(ctx, config = {}) {
     stop(a).catch(() => {})
   })
 
+  // ---- Control plane (rev 5): UI directive -> relay queue -> this harness -> progress/result back. ----
+  // Pilot directives run in one dedicated root session ("Orbital pilot"); sub-agent directives run in a new
+  // child agent of that session, on the model the UI chose. Nothing here changes permissions or tools: the
+  // agents get the harness's normal tools and gates (icarus-gate still applies).
+  const control = config.control ?? {}
+  const POLL_MS = control.pollMs ?? 5000
+  const pilotModel = control.pilotModel ?? 'google/gemini-3.1-flash-lite'
+  const subagentModel = control.subagentModel ?? 'openrouter/nvidia/nemotron-3.5-lightning:free'
+  const cwd = control.cwd ?? process.cwd()
+  const tasks = new Map() // task id -> { id, agent, text, chunks, lastPost, state }
+  let orbitalPilot = null
+
+  const route = (m) => { const s = String(m); const i = s.indexOf('/'); return i > 0 ? { provider: s.slice(0, i), model: s.slice(i + 1) } : null }
+  const report = (id, fields) => post({ action: 'task', id, ...fields })
+
+  async function makeAgent(model, parentAgent) {
+    if (typeof ctx.agents?.create !== 'function') throw new Error('ctx.agents.create unavailable in this harness build')
+    const r = route(model)
+    if (!r) throw new Error(`model "${model}" is not provider/model`)
+    const handle = await ctx.agents.create({
+      sessionId: (parentAgent ? '' : 'session-') + 'orb' + randomUUID().replaceAll('-', '').slice(0, 13),
+      meta: { cwd },
+      agentOptions: { provider: r.provider, model: r.model },
+      ...(parentAgent ? { parentAgent } : {}),
+    })
+    return handle.agent
+  }
+
+  async function pilotAgent(model) {
+    const want = model || pilotModel
+    if (orbitalPilot && ctx.agents.get(orbitalPilot.agent.id) === orbitalPilot.agent && orbitalPilot.model === want) return orbitalPilot.agent
+    orbitalPilot = { agent: await makeAgent(want, null), model: want }
+    journal({ kind: 'control-pilot', agentId: orbitalPilot.agent.id, model: want })
+    return orbitalPilot.agent
+  }
+
+  async function run(d) {
+    const sub = d.target === 'subagent'
+    const model = d.model || (sub ? subagentModel : pilotModel)
+    const task = { id: d.id, text: d.text, chunks: [], tools: 0, lastPost: 0, state: 'running', agent: null, model }
+    tasks.set(d.id, task)
+    try {
+      const parent = sub ? await pilotAgent(null) : null
+      const agent = sub ? await makeAgent(model, parent) : await pilotAgent(model)
+      task.agent = agent
+      controlLabel.set(agent, (sub ? 'UI sub-agent: ' : 'UI pilot: ') + d.text.replace(/\s+/g, ' ').slice(0, 60))
+      const label = sub ? `subagent ${String(agent.id).slice(0, 8)}` : `orbital pilot ${String(agent.id).replace(/^session-/, '').slice(0, 8)}`
+      await report(d.id, { state: 'running', model, agent: label, progress: 'prompt queued in harness ' + new Date().toISOString() })
+      const message = deepFreeze({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: d.text }], source: { kind: 'user' } })
+      agent.followup(message)
+    } catch (error) {
+      task.state = 'failed'
+      tasks.delete(d.id)
+      await report(d.id, { state: 'failed', error: String(error?.message ?? error).slice(0, 300) })
+    }
+  }
+
+  function taskFor(session) {
+    for (const t of tasks.values()) if (t.agent && t.agent.session === session) return t
+    return null
+  }
+
+  ctx.on('session/event', (session, event) => {
+    const t = taskFor(session)
+    if (!t) return
+    try {
+      const now = Date.now()
+      if (event.type === 'turn/start') report(t.id, { state: 'running', progress: `turn ${event.data?.turn} started` })
+      else if (event.type === 'tool/call') {
+        t.tools += 1
+        if (now - t.lastPost > 3000) { t.lastPost = now; report(t.id, { progress: `tool call ${t.tools}: ${String(event.data?.name ?? event.data?.call?.name ?? 'tool').slice(0, 60)}` }) }
+      } else if (event.type === 'assistant/message') {
+        for (const b of event.data?.message?.content ?? []) if (b?.type === 'text' && b.text) t.chunks.push(b.text)
+        if (now - t.lastPost > 3000) { t.lastPost = now; report(t.id, { progress: `answer streaming (${t.chunks.join('').length} chars)` }) }
+      } else if (event.type === 'turn/end') {
+        const reason = event.data?.reason ?? {}
+        const kind = reason.kind ?? 'unknown'
+        const state = kind === 'aborted' ? 'cancelled' : kind === 'error' ? 'failed' : kind === 'blocked' ? 'blocked' : 'done'
+        const result = t.chunks.join('\n').trim()
+        tasks.delete(t.id)
+        report(t.id, {
+          state,
+          progress: `turn ended: ${kind}${t.tools ? `, ${t.tools} tool calls` : ''}`,
+          result: result || (state === 'done' ? '(the model returned no text)' : ''),
+          ...(kind === 'error' ? { error: String(reason.error?.message ?? 'error').slice(0, 300) } : {}),
+          ...(kind === 'blocked' ? { error: 'turn blocked by a harness gate before the model ran' } : {}),
+        })
+      }
+    } catch { /* never break the session */ }
+  })
+
+  async function poll() {
+    let res
+    try {
+      const r = await fetch(relay.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'take', key: relay.key }), signal: AbortSignal.timeout(30000) })
+      res = JSON.parse(await r.text())
+    } catch (error) { return }
+    if (!res?.ok) return
+    if (res.directives?.length || res.cancels?.length) journal({ kind: 'take', at: res.takenAt, directives: (res.directives ?? []).map((d) => ({ id: d.id, target: d.target, model: d.model, chars: String(d.text).length })), cancels: res.cancels })
+    for (const c of res.cancels ?? []) {
+      const t = tasks.get(c.id)
+      if (t?.agent) { try { t.agent.cancel({ kind: 'user' }); report(c.id, { progress: 'cancel sent to harness ' + new Date().toISOString() }) } catch (e) { report(c.id, { error: 'cancel failed: ' + String(e?.message ?? e) }) } }
+      else report(c.id, { state: 'cancelled', progress: 'not running in this harness when the cancel arrived' })
+    }
+    for (const d of res.directives ?? []) run(d)
+  }
+  const pollTimer = setInterval(() => { poll().catch(() => {}) }, POLL_MS)
+  pollTimer.unref?.()
+
   ctx.effect?.(() => () => {
+    clearInterval(pollTimer)
     for (const agent of [...seats.keys()]) stop(agent).catch(() => {})
   })
 
-  journal({ kind: 'activated', rev: 4, pid: process.pid, relayHost: new URL(relay.url).host })
+  journal({ kind: 'activated', rev: 5, pid: process.pid, relayHost: new URL(relay.url).host, control: { pollMs: POLL_MS, pilotModel, subagentModel, agentsService: typeof ctx.agents?.create === 'function' } })
 }
+
+function deepFreeze(o) { if (o && typeof o === 'object') { Object.values(o).forEach(deepFreeze); Object.freeze(o) } return o }
