@@ -1,5 +1,5 @@
 {
-  "template_version": "v3.1.0",
+  "template_version": "v3.2.0",
   "title": "Immutable Master Task Delegation & Agent Execution Blueprint",
   "authority_scope": "{{AUTHORITY_SCOPE}}",
   "task_id": "{{TASK_ID}}",
@@ -14,6 +14,13 @@
     "misroute_accepted_by": null,
     "misroute_rule": "misroute_accepted_by stays null only when owner == best_fit. If owner != best_fit, it must be {\"by\": \"Michael\", \"reason\": \"...\"} or the task does not start.",
     "pairing_rule": "Builds expected to take more than one session name an architect/reviewer + finisher pair up front (default Claude+Grok, Muse for web builds), not a solo owner."
+  },
+  "correction_cards_gate": {
+    "principle": "Skillforge correction cards (training/cards/CORRECTION-CARDS.md, Michael 2026-12-17). Cards are the trigger layer over TRAINING_MATRIX. No task enters EXECUTING until applicable cards are named and quoted.",
+    "cards_applied": "{{CARD_NAMES_EG_CHECK-LOGS-FIRST_EVIDENCE-BEFORE-STATUS}}",
+    "card_when_quotes": "{{VERBATIM_WHEN_LINE_FROM_EACH_APPLIED_CARD}}",
+    "card_proof_bar": "{{PROOF_LINE_FROM_EACH_APPLIED_CARD_HOW_IT_WILL_BE_SATISFIED}}",
+    "enforcement": "Missing/blank cards_applied or quotes = task does not start. Verifier rejects any PASS/DONE whose card PROOF is unsatisfied, naming the card. Hybrid flags packets missing routing or CARDS fields."
   },
   "immutable_execution_rules": {
     "rule_1_pre_execution_route_lock": {
@@ -86,6 +93,11 @@
       "version": "v3.1.0",
       "date": "2026-12-14",
       "change": "Added routing_gate assignment gate (Team Routing Rule v1): best_fit, owner, fallback_prep_only, verifier (non-author, never ChatGPT), allowance, misroute_accepted_by. Owner != best fit requires Michael's recorded acceptance with reason, or the task does not start."
+    },
+    {
+      "version": "v3.2.0",
+      "date": "2026-12-17",
+      "change": "[MUSE] correction_cards_gate added per Michael instruction; cards in training/cards/CORRECTION-CARDS.md"
     }
   ]
 }
