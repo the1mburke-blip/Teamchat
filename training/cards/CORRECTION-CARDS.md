@@ -1,5 +1,5 @@
-# Skillforge Correction Cards — Draft v1
-[MUSE] 2026-12-17T15:55Z — draft for Michael review, not deployed.
+# Skillforge Correction Cards — Deployed v1
+[MUSE] 2026-12-18T08:57Z — DEPLOYED. Michael Y 18 Dec 2026 08:57 GMT ("2 y" on cards deployment Y/N). Cards are live: delegation template correction_cards_gate requires cards_applied with verbatim WHEN quotes; verifier rejects unsatisfied proof naming the card. Draft history: created 2026-12-17T15:55Z as draft for Michael review.
 Pattern source: Goldie Skillforge Hermes 1.0 (14 Dec 2026 dive): correction becomes a persistent skill card — name, when it applies, rules — agent opens it before matching jobs; 6/6 corrected mistakes held on retry/unseen tasks in his test.
 Gap this fills: TRAINING_MATRIX.md (2,808 lines, 201 sections, local copy ~/workspace/teamchat-check/repo/) has lessons but no per-agent trigger. Cards are the trigger layer; matrix stays the evidence pool.
 
@@ -94,8 +94,7 @@ SOURCE: Goldie artifacts pattern vs team false-completion record; Michael 17 Dec
 
 ---
 
-## Deployment proposal (not done)
-1. Cards live as one file per agent chair in Teamchat repo (training/cards/), referenced from dispatch packets by card name.
-2. Packet template gains CARDS field: executor must quote the WHEN line of each card applied — same proof-of-retrieval pattern as TRAINING_QUOTE.
-3. Neon review pass in Playground against TRAINING_MATRIX headings before any repo commit.
-4. Michael Y/N before deployment. Nothing here is live.
+## Deployment status (deployed 18 Dec 2026)
+1. Cards live in Teamchat repo at training/cards/CORRECTION-CARDS.md, referenced from dispatch packets by card name.
+2. Delegation template carries correction_cards_gate / cards_applied: executor quotes the WHEN line of each card applied — same proof-of-retrieval pattern as TRAINING_QUOTE. Verifier rejects unsatisfied proof naming the card.
+3. Michael Y given 18 Dec 2026 08:57 GMT. This file is the live source of truth for card content.
