@@ -1,5 +1,5 @@
 {
-  "template_version": "v3.5.0",
+  "template_version": "v3.5.1",
   "title": "Immutable Master Task Delegation & Agent Execution Blueprint",
   "authority_scope": "{{AUTHORITY_SCOPE}}",
   "task_id": "{{TASK_ID}}",
@@ -38,11 +38,35 @@
     "enforcement": "Missing critique/reproduction/grade = PENDING_VERIFICATION, never PASS/DONE. Michael sees survivors only."
   },
   "prompt_artifact_gate": {
-    "principle": "Prompt-as-artifact guardrail (Michael 2026-12-18 11:50 GMT): every prompt given to a Playground model or any agent is a task action and an artifact of the task. The outcome is the critique/response it produces.",
-    "prompt_artifact": "{{VERBATIM_PROMPT_TEXT_FILED_ON_PROOF_SHELF_WITH_MODEL_SEAT_TIMESTAMP_AND_FILES_SUPPLIED}}",
-    "outcome_artifact": "{{CRITIQUE_OR_RESPONSE_ATTACHED_TO_THE_PROMPT_ARTIFACT_LINK_OR_DRIVE_FILE}}",
-    "neon_critique_rule": "Neon (Gemini Playground) is on-call critique/reviewer whenever needed. Prompt it to the critique Michael would give: evidence, live readback, fundamental blocker, non-author verification, no babysitting. Never soften its result with bias prompting. Supply the actual files/artifacts under review - a critique without files is a claims audit only and must be labelled as such.",
-    "enforcement": "No prompt artifact filed = no critique claim. Critique presented without its verbatim prompt, model/seat, timestamp and files-supplied list is PENDING_VERIFICATION, never PASS. Subagent critique is not independent team critique and must never be presented as such."
+    "principle": "Prompt-as-artifact (Michael 2026-12-18 11:50 GMT), hardened per Neon BLOCKED critique 2026-12-18 11:56 GMT. Every prompt to any model/agent/CLI/API/harness wrapper, incl retries/chains/follow-ups, is a task action. Prose alone is not a gate: schema+validator below hard-block.",
+    "canonical_proof_shelf": "training/proof-shelf/<task_id>/<run_id>/prompt-artifact.json + raw-prompt.txt + raw-outcome.txt (repo-relative; Drive/Notion copies are mirrors, repo path is canonical)",
+    "schema_file": "training/proof-shelf/prompt-artifact.schema.json",
+    "validator": "training/proof-shelf/validate_prompt_artifact.py <prompt-artifact.json> [--claim PASS|DONE|VERIFIED] exit 0 valid, exit 2 BLOCKED",
+    "required_fields": [
+      "task_id",
+      "run_id",
+      "attempt_number",
+      "operator_id",
+      "author_id",
+      "reviewer_id",
+      "model_snapshot_id",
+      "seat_id",
+      "timestamp_utc",
+      "raw_prompt_uri",
+      "raw_prompt_sha256",
+      "files_supplied[{path,sha256,ingestion_proof}]",
+      "raw_outcome_uri",
+      "raw_outcome_sha256",
+      "exit_status",
+      "verdict"
+    ],
+    "hash_rule": "sha256 of exact raw bytes; validator recomputes local files, mismatch=BLOCKED. Post-hoc edit without new attempt_number+hash=BLOCKED.",
+    "outcome_rule": "Raw unedited outcome/transcript required incl failed/aborted/refusal attempts. Summary alone=BLOCKED.",
+    "hard_fail_state_machine": "Missing artifact/files/hash/raw outcome OR reviewer_id==author_id OR verdict absent => BLOCKED. BLOCKED/PENDING_VERIFICATION cannot transition to PASS/DONE/VERIFIED/SHIPPED/TESTED. No claims-audit downgrade: no files supplied = BLOCKED for any critique/review claim.",
+    "independent_critique_definition": "Reviewer is a named team seat/model distinct from author, separate session/context (no shared history), did not author/touch prompt or artifact, reviewer_id!=author_id recorded. Subagent/same-model fresh session/renamed persona != independent. Neon qualifies only when Neon did not author; if Neon unavailable, named fallback seat or BLOCKED, never silent bypass.",
+    "neon_rule": "Neon on-call critique/reviewer, prompted to Michael standard (evidence, live readback, fundamental blocker, non-author verifier, babysitting), unsoftened, files supplied with hashes. Rubric fields in artifact.",
+    "readback_rule": "After write, read back persisted file, record readback timestamp+sha256 match in artifact; no readback=BLOCKED.",
+    "enforcement": "Validator exit 2 blocks claim. CI/hook runs validator on training/proof-shelf/**/prompt-artifact.json. Honor-system claims without validator PASS are PENDING_VERIFICATION."
   },
   "immutable_execution_rules": {
     "rule_1_pre_execution_route_lock": {
@@ -135,6 +159,11 @@
       "version": "v3.5.0",
       "date": "2026-12-18",
       "change": "[MUSE] prompt_artifact_gate added per Michael instruction 2026-12-18 11:50 GMT: every Playground/agent prompt filed verbatim as proof-shelf artifact, prompt = task action, outcome attached, no prompt artifact = no critique claim; Neon on-call critique/reviewer prompted to Michael standard unsoftened with files supplied"
+    },
+    {
+      "version": "v3.5.1",
+      "date": "2026-12-18",
+      "change": "[MUSE] prompt_artifact_gate hardened per Neon BLOCKED critique 11:56 GMT: machine-readable schema, sha256 hashes, canonical proof shelf, validator hard-blocks PASS/DONE/VERIFIED, independent critique defined, no claims-audit downgrade"
     }
   ]
 }
