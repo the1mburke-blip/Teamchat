@@ -81,6 +81,17 @@ RULES:
 PROOF: Live readback screenshot/link of the exact artefact at the exact destination.
 SOURCE: Wrong orbital design published 15 Dec; bare rebuild substituted for approved Neon design 16 Dec.
 
+
+## CARD 8 — ARTIFACTS-AS-PROOF (all agents)
+WHEN: Writing a task proof bar, reporting completion, or verifying another agent's work.
+RULES:
+1. Every proof-bar item names its artifact type up front: screenshot, log output, live link, Drive file, commit hash, post URL, readback timestamp. No artifact named, task does not start.
+2. Completion report = artifact links, one per proof item. Claim without artifact = PARTIAL automatically.
+3. Verifier opens artifacts, not reports: content + timestamp checked per item, PASS/PARTIAL/BLOCKED recorded per item.
+4. One shelf per task: Notion page holds links; files Drive, code GitHub, checkpoints Slack thread.
+PROOF: Proof shelf on task page with artifact_url + verifier_opened_utc per item, fetch-verified.
+SOURCE: Goldie artifacts pattern vs team false-completion record; Michael 17 Dec 2026, NOT-112.
+
 ---
 
 ## Deployment proposal (not done)
