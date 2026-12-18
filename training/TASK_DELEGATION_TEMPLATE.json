@@ -1,5 +1,5 @@
 {
-  "template_version": "v3.5.4",
+  "template_version": "v3.5.5",
   "title": "Immutable Master Task Delegation & Agent Execution Blueprint",
   "authority_scope": "{{AUTHORITY_SCOPE}}",
   "task_id": "{{TASK_ID}}",
@@ -75,8 +75,8 @@
     "neon_rule": "Neon on-call critique/reviewer, prompted to Michael standard (evidence, live readback, fundamental blocker, non-author verifier, babysitting), unsoftened, files supplied with hashes. Rubric fields in artifact.",
     "readback_rule": "After write, read back persisted file, record readback timestamp+sha256 match in artifact; no readback=BLOCKED.",
     "enforcement": "Validator exit 2 blocks claim. CI/hook runs validator on training/proof-shelf/**/prompt-artifact.json. Honor-system claims without validator PASS are PENDING_VERIFICATION.",
-    "ci_enforcement": "Workflow pull_request [opened,synchronize,reopened,edited], trusted base gate. Any non-record change requires PASS artifact IN DIFF covering ALL changed non-record files; no STATUS claim-sniffing. Multi-attempt append-only: superseded BLOCKED validated structurally, one PASS reviewed in base..head zero drift outside own record dir. Deleted records BLOCKED.",
-    "mechanical_independence": "Validator: normalised author!=reviewer id/seat/session/model, subagent+ChatGPT reviewer rejected, raw URIs confined to record dir, verdict parsed all matches conflicting=BLOCKED, non-completed cannot PASS, claims PASS/DONE/VERIFIED/SHIPPED/TESTED case-insensitive. Self-reported IDs do NOT prove personhood: platform non-author PR approval required before claiming independent verification.",
+    "ci_enforcement": "Workflow pull_request [opened,synchronize,reopened,edited], head-sha checkout, trusted base gate, bootstrap BLOCKED if absent on base, trusted+head suites. Diff merge-base..head --no-renames: deletions require files_deleted hash=merge-base blob, rename=delete+add, existing records append-only (M/D BLOCKED, new trio only), every PASS must validate+cover, reviewed in (merge-base,head].",
+    "mechanical_independence": "Validator: normalised author!=reviewer id/seat/session/model, subagent+ChatGPT reviewer rejected, raw URIs confined to record dir, verdict parsed all matches conflicting=BLOCKED, non-completed cannot PASS, claims PASS/DONE/VERIFIED/SHIPPED/TESTED case-insensitive. Self-reported IDs do NOT prove personhood: platform non-author PR approval required before claiming independent verification. Reviewer allowlist neon/gemini/claude only; whitespace-padded/only strings BLOCKED; raw URIs exactly raw-prompt.txt/raw-outcome.txt no symlink; non-completed verdict=BLOCKED only; structural cannot claim; verdict outside fences/quotes exactly one.",
     "schema_validation": "Validator actually validates against prompt-artifact.schema.json (required/additionalProperties/types/pattern/enum/minLength/minItems/date-time); schema-invalid=BLOCKED.",
     "verdict_rule": "verdict field must equal VERDICT line parsed from raw-outcome.txt; mismatch or unparseable=BLOCKED.",
     "test_suite": "scripts/prompt-artifact-gate/test_ci_gate.py adversarial temp-git suite, all Neon exploits, must be green before re-critique"
@@ -191,6 +191,11 @@
     {
       "date": "2026-12-18",
       "change": "[MUSE] v3.5.4 end-to-end per Neon BLOCKED v3.5.3: adversarial suite first, gate moved scripts/, always-require coverage, multi-attempt, trusted-base CI, edited trigger"
+    },
+    {
+      "version": "v3.5.5",
+      "date": "2026-12-18",
+      "change": "[MUSE fresh owner] Neon BLOCKED v3.5.4: deletions/no-renames/record-tamper/merge-base/multi-PASS, validator whitespace/URI/exit_status/structural/verdict/allowlist, workflow head checkout/bootstrap/head tests, 38-case adversarial suite"
     }
   ]
 }

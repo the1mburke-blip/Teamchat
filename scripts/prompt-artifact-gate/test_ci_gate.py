@@ -95,6 +95,59 @@ vcase("schema additional property", 2, bogus_field="x")
 vcase("readback naive timestamp", 2, readback={"timestamp_utc":"2026-12-18 12:31:00","source":"x"})
 a = artifact(repo,"run-x","PASS",h,["app.py"])
 case("head-sha mismatch enforced (real)", validator(repo,a,"--head-sha","0"*40).returncode, 2)
+
+# --- Neon v3.5.4 exploits ---
+# deletion of non-record file without files_deleted
+repo, base = fresh(); git(repo,"rm","-q","app.py"); git(repo,"commit","-qm","delete app")
+case("deletion unreviewed", gate(repo,base,git(repo,"rev-parse","HEAD")).returncode, 2)
+# deletion properly reviewed via files_deleted
+repo, base = fresh(); app_sha=sha(os.path.join(repo,"app.py")); write(repo,"keep.py","k\n"); git(repo,"add","-A"); git(repo,"commit","-qm","keep")
+git(repo,"rm","-q","app.py"); git(repo,"commit","-qm","delete app")
+h=git(repo,"rev-parse","HEAD"); artifact(repo,"run-1","PASS",h,["keep.py"],files_deleted=[{"path":"app.py","sha256":app_sha}])
+git(repo,"add","-A"); git(repo,"commit","-qm","artifact")
+case("deletion reviewed files_deleted", gate(repo,base,git(repo,"rev-parse","HEAD")).returncode, 0)
+# rename bypass (no-renames: old path deletion unreviewed)
+repo, base = fresh(); git(repo,"mv","app.py","renamed.py"); git(repo,"commit","-qm","rename")
+h=git(repo,"rev-parse","HEAD"); artifact(repo,"run-1","PASS",h,["renamed.py"])
+git(repo,"add","-A"); git(repo,"commit","-qm","artifact")
+case("rename old-path unreviewed", gate(repo,base,git(repo,"rev-parse","HEAD")).returncode, 2)
+# record tamper: modify existing BLOCKED record to PASS
+repo, base0 = fresh(); write(repo,"app.py","v2\n"); git(repo,"add","-A"); git(repo,"commit","-qm","work")
+h=git(repo,"rev-parse","HEAD"); a1=artifact(repo,"run-1","BLOCKED",h,["app.py"])
+git(repo,"add","-A"); git(repo,"commit","-qm","blocked"); base=git(repo,"rev-parse","HEAD")
+write(repo,"training/proof-shelf/task1/run-1/raw-outcome.txt","VERDICT: PASS\ntampered\n")
+import json as _j; _a=_j.load(open(os.path.join(repo,a1))); _a["verdict"]="PASS"
+_a["raw_outcome_sha256"]=sha(os.path.join(repo,"training/proof-shelf/task1/run-1/raw-outcome.txt"))
+write(repo,a1,_j.dumps(_a)); write(repo,"app.py","v3\n"); git(repo,"add","-A"); git(repo,"commit","-qm","tamper record")
+case("record tamper existing", gate(repo,base,git(repo,"rev-parse","HEAD")).returncode, 2)
+# merge-base: reviewed == merge-base (pre-change) rejected
+repo, base = fresh(); write(repo,"app.py","v2\n"); git(repo,"add","-A"); git(repo,"commit","-qm","work")
+artifact(repo,"run-1","PASS",base,["app.py"]); git(repo,"add","-A"); git(repo,"commit","-qm","artifact")
+case("reviewed==merge-base", gate(repo,base,git(repo,"rev-parse","HEAD")).returncode, 2)
+# multi-PASS: one valid + one invalid PASS blocks
+repo, base = fresh(); write(repo,"app.py","v2\n"); git(repo,"add","-A"); git(repo,"commit","-qm","work")
+h=git(repo,"rev-parse","HEAD"); artifact(repo,"run-1","PASS",h,["app.py"],1)
+artifact(repo,"run-2","PASS",h,["app.py"],2,reviewer_id="unknown-reviewer",reviewer_seat_id="x",reviewer_model_id="unknown-model")
+git(repo,"add","-A"); git(repo,"commit","-qm","two pass")
+case("multi-PASS one invalid", gate(repo,base,git(repo,"rev-parse","HEAD")).returncode, 2)
+# validator unit: whitespace, URI, exit_status, structural claim, verdict fence, allowlist
+repo, base = fresh(); write(repo,"app.py","v2\n"); git(repo,"add","-A"); git(repo,"commit","-qm","work")
+h = git(repo,"rev-parse","HEAD")
+def vcase2(name, want, outcome=None, claim=None, extra=(), **over):
+    a = artifact(repo, "run-y", over.pop("verdict","PASS"), h, ["app.py"], outcome=outcome, **over)
+    case(name, validator(repo, a, *(["--claim",claim] if claim else []), *extra).returncode, want)
+vcase2("whitespace rubric", 2, rubric={"evidence":" ","readback_live":"x","fundamental_blocker":"x","non_author_verifier":"x","babysitting":"x"})
+vcase2("whitespace reviewer id pad", 2, reviewer_id=" neon")
+vcase2("uri subdir", 2, raw_prompt_uri="sub/raw-prompt.txt")
+vcase2("uri backslash", 2, raw_prompt_uri="..\\raw-prompt.txt")
+vcase2("exit failed PARTIAL", 2, verdict="PARTIAL", exit_status="failed")
+vcase2("structural cannot claim", 2, claim="PASS", extra=("--structural",))
+vcase2("verdict only in fence", 2, outcome="```\nVERDICT: PASS\n```\n")
+vcase2("verdict blockquote only", 2, outcome="> VERDICT: PASS\n")
+vcase2("unknown reviewer allowlist", 2, reviewer_id="bob", reviewer_seat_id="bob-seat", reviewer_model_id="bob-model")
+vcase2("claude reviewer allowed", 0, reviewer_id="claude", reviewer_seat_id="antigravity-claude", reviewer_model_id="claude-sonnet")
+vcase2("duplicate supplied", 2, files_supplied=[{"path":"app.py","sha256":sha(os.path.join(repo,"app.py"))}]*2)
+
 fails = [r for r in RESULTS if not r[3]]
 print(f"\n{len(RESULTS)-len(fails)}/{len(RESULTS)} passed")
 sys.exit(1 if fails else 0)
