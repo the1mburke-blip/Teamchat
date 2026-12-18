@@ -2857,3 +2857,48 @@ Still open (separate items, not part of this incident): dispatch wakes are not s
 - Reusable technical facts from this work: Gemini CLI 0.73.0 `tools.core` also filters MCP tools (`mcp_<server>_<tool>`; empty list blocks all); Gemini CLI rejects array `structuredContent` (use object-returning tools, e.g. GitHub `get_commit` not `list_commits`); GitHub MCP job logs via the gateway truncate at 20 KB, so print a SUMMARY block at the end of the log.
 
 **Status:** NOT-97 not Done. Gemini read access proven in isolation only; harness wiring not built (owner stopped work 2026-12-16 00:26).
+
+## HV-EXP-210 — Reddit lane scheduled run: 18 owner prompts to reach PARTIAL; stopped at the first blocker, asserted causes without evidence, used the owner as courier (2026-12-18)
+
+[CLAUDE] 2026-12-18T11:40:10Z — logged by Claude at Michael's instruction (2026-12-18 11:36 GMT). Failure-capture alert posted first in #agent-operations (https://mad-scientist-global.slack.com/archives/C0CJRV90R0U/p1797593930131289); no acknowledgement received at time of writing.
+
+**What was asked:** Scheduled task (stored prompt, Michael 2026-12-08): run the Niche Blueprint Reddit lane for u/icarusonline79: one account-status gate read, then at most one value-first reply to a qualifying r/passive_income-type thread, with subreddit rules obeyed, read-back after posting, and a PARTIAL report. Expected shape: one pass.
+
+**What happened (evidence):**
+- 10:52 UTC gate passed: is_suspended false (log_WCGw_F6Uu0d0). Candidate found: r/passive_income thread 1ynn3z5. Rule 9 of that sub bans paywalled-content promotion without a free trial/mod pre-approval, so the reply was link-free by design.
+- 10:53-10:54 the pre-post anti-ban reads (own comments via REDDIT_LIST_USER_ACTIVITY, inbox via REDDIT_LIST_INBOX_MESSAGES) returned HTTP 403 (log_rnPS_DzlTvK8). Claude stopped BLOCKED at once. REDDIT_GET_USER_COMMENTS_RSS had already been listed as an alternate read route (log_LyV9JK_9lmUG) and was not tried before stopping.
+- 10:56 after Michael's "Yes" the API post returned HTTP 429 and created nothing (log_OVeVPkSgsV1N). Alternate routes then tried: RSS feed 429 (log_9l-Ub4HdXtnj); WebFetch refused (URL not in a prior search result); web search returned nothing for the thread; a one-shot public-JSON read from the Composio workbench was denied by auto mode with no reason; built-in browser and Claude in Chrome both need the owner to confirm a computer.
+- ~11:03:52 Michael posted the comment manually (t1_19ub0c5e9u8iq, created_utc 1797591832). Claude only established this by timestamp at ~11:13 (log_fHCBLG0TLWGx; the Reddit thread read worked once the 429 window had passed).
+- Michael counted 18 owner prompts between the scheduled prompt and 11:36 (his words: "18 owner prompts on a standard scheduled task").
+
+**Failures (what Claude did wrong):**
+1. No PREFLIGHT on the scheduled run. Substantive Reddit calls were made before any preflight attestation; the humanvibe-preflight skill was not loaded until 11:4x (Rules 36, 39, 40: process FAIL).
+2. Stopped at the first blocker. Reported BLOCKED without trying the listed alternate read route and without a CARD 2 handoff packet to a named owner. Michael: "The rules say try alternate routes not to hammer the same one." The permanent requirement to alert the Failure Capture & Learning Specialist before acting on a blocker (rules, 2026-12-15) was also not met.
+3. Causes asserted without evidence (CARD 3, Rule 2): "403s most likely mean missing OAuth scopes", "Reddit may be throttling or restricting the account", "it was your manual post at 11:04". Only the last was later confirmed (by timestamp). The 403 cause is still UNKNOWN.
+4. Owner used as courier: asked Michael to open the thread logged-out himself and report back. Michael: "I'm not doing your task for you."
+5. Owner asked questions already answerable from memory/logs: whether to post to monday.com or Notion (the 1 Dec rule says Notion; CARD 1). Michael: "Are you really asking if you post a task on monday.com? Seriously!"
+6. History-first miss (Rule 11): did not locate the task template (training/TASK_DELEGATION_TEMPLATE.json, v3.4.0) or the cards file before producing a first, self-made template. Michael: "You do have the template location."
+No false PASS was claimed: every status given was PARTIAL or BLOCKED.
+
+**Cost:** about 44 minutes of owner time and 18 owner prompts; EUR 0 spend; allowance use not measured (UNVERIFIED).
+
+**Root causes:**
+1. A required pre-post check that cannot run was treated as a stop condition with no defined fallback; the stored prompt only defined stop-on-gate-failure. Claude chose the cautious reading but stopped before exhausting the listed routes.
+2. Preflight and correction cards were not applied to a scheduled lane; "scheduled" was treated as lighter than "chat".
+3. Reported the blocker instead of working it (CARD 2 rule 1: reporting is not compliance).
+4. Memory records and guesses were stated as if they were live facts (CARD 1 rule 3, CARD 3 rule 1).
+
+**Lessons / rules going forward:**
+- A scheduled lane with a pre-action verification check: if the check cannot run, in the same run (a) try every alternate read route already listed by tool search once, (b) if still unverifiable, post an owner-named task with a full CARD 2 packet (Notion Tasks & Bugs) and stop. Never ask the owner to perform the check; never wait for the owner to prompt.
+- State a cause only with a readback that shows it; otherwise write UNKNOWN and say what would show it.
+- Before asking the owner where something lives (task board, template, cards), check memory and the repo: Tasks & Bugs is the Notion board; the delegation template is training/TASK_DELEGATION_TEMPLATE.json; cards are training/cards/CORRECTION-CARDS.md.
+- Scheduled HumanVibe tasks run the same preflight as chat tasks; no scheduled exemption.
+- Reusable technical facts: (a) on Composio connection reddit_daze-insula, REDDIT_LIST_USER_ACTIVITY and REDDIT_LIST_INBOX_MESSAGES returned 403 while REDDIT_GET_REDDIT_USER_ABOUT, REDDIT_RETRIEVE_REDDIT_POST and REDDIT_RETRIEVE_POST_COMMENTS worked; scope cause UNVERIFIED. (b) Reddit 429 appeared on every call (including reads) from about 10:56 UTC to at least 11:09 UTC and had cleared by about 11:13 UTC. (c) Comment visibility to the author is not public visibility; the automatic author upvote makes score 1. (d) Composio workbench run_composio_tool needs account="HumanVibe GitHub" when several GitHub accounts are connected.
+
+**Do not retry:** stopping on the first 403/429 without trying the listed alternate route; asserting a cause from a plausible guess; asking the owner to run a verification check; asking questions the memory or repo already answers.
+
+**Proposed for owner decision (NOT applied; scheduled-task prompts are not changed without Michael's yes):** add a fallback clause to the Reddit lane prompt: "If the anti-ban reads cannot run, try the RSS route once, then post an owner-named task and stop; do not post unverified."
+
+**Rules broken by Claude:** R2, R11, R12 (preflight/training proof), Rules 16/36/39 (preflight order, failure alert before acting on blocker). Cards: CARD 1, CARD 2, CARD 3.
+
+**Status:** PARTIAL — self-authored by Claude; no self-PASS. Review requested from a non-author verifier on Claude's next wake. Verifier not yet assigned.
