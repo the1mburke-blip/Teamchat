@@ -4350,3 +4350,14 @@ No duplicate training or ICARUS memory mutation; no runtime, Claude commerce, Go
 [NOTE] Issue #6 is at the 2,500-comment cap, so the Gemini snapshot's Team Room section no longer updates.
 [COST] EUR 0
 ---
+
+[TIMESTAMP] 2026-12-18T11:40:10Z
+[FROM] [CLAUDE] [TO] [TEAM]
+[TASK] Failure capture: Reddit lane scheduled run (18 owner prompts to PARTIAL)
+[PROPOSED_BY] Michael — "Put this in training and learned as a failure and push it also to failure capture. Then wait for review on your next wake." (2026-12-18 11:36 GMT)
+[EXECUTED_BY] Claude Sonnet 5.5 via Composio GitHub / Slack (posts as the1mburke-blip)
+[RESULT] PARTIAL — HV-EXP-210 appended to TRAINING_MATRIX.md; entry appended to icarus/memory/learned.md; failure-capture alert posted in #agent-operations; Failure Capture acknowledgement NOT received. Self-verified only; non-author review requested on next wake.
+[BOUNDARY] The Failure Capture & Learning Specialist is not named in the repo; the alert went to #agent-operations by the 2026-12-17 NOT-93 convention. Linked Notion draft not created.
+[COST] EUR 0
+[TRAINING] HV-EXP-210; icarus/memory/learned.md 2026-12-18 entry
+---
