@@ -1,5 +1,5 @@
 {
-  "template_version": "v3.5.0",
+  "template_version": "v3.5.5",
   "title": "Immutable Master Task Delegation & Agent Execution Blueprint",
   "authority_scope": "{{AUTHORITY_SCOPE}}",
   "task_id": "{{TASK_ID}}",
@@ -34,15 +34,52 @@
     "reproduction": "{{SECOND_AGENT_OR_READBACK_RE_DERIVES_HEADLINE_RESULT_FROM_ARTIFACTS_ALONE_MATCH_OR_MISMATCH_STATED}}",
     "grade": "{{IMPACT_IF_TRUE_MONEY_TIME_RISK_ONE_LINE_UNGRADED_WORK_DOES_NOT_REACH_MICHAEL}}",
     "forum": "Post to #command-centre/#agent-operations only after critique+reproduction; tag owner; noise stays in task thread.",
-    "cost_discipline": "Critique+reproduction on Gemini seats (agy/dsh, Pro quota) or Muse readback — never Grok pool, never Claude paid bucket for routine grading. Small tasks: Muse readback only. Money/publish/merge tasks: full gate.",
+    "cost_discipline": "Critique+reproduction on Gemini seats (agy/dsh, Pro quota) or Muse readback \u2014 never Grok pool, never Claude paid bucket for routine grading. Small tasks: Muse readback only. Money/publish/merge tasks: full gate.",
     "enforcement": "Missing critique/reproduction/grade = PENDING_VERIFICATION, never PASS/DONE. Michael sees survivors only."
   },
   "prompt_artifact_gate": {
-    "principle": "Prompt-as-artifact guardrail (Michael 2026-12-18 11:50 GMT): every prompt given to a Playground model or any agent is a task action and an artifact of the task. The outcome is the critique/response it produces.",
-    "prompt_artifact": "{{VERBATIM_PROMPT_TEXT_FILED_ON_PROOF_SHELF_WITH_MODEL_SEAT_TIMESTAMP_AND_FILES_SUPPLIED}}",
-    "outcome_artifact": "{{CRITIQUE_OR_RESPONSE_ATTACHED_TO_THE_PROMPT_ARTIFACT_LINK_OR_DRIVE_FILE}}",
-    "neon_critique_rule": "Neon (Gemini Playground) is on-call critique/reviewer whenever needed. Prompt it to the critique Michael would give: evidence, live readback, fundamental blocker, non-author verification, no babysitting. Never soften its result with bias prompting. Supply the actual files/artifacts under review - a critique without files is a claims audit only and must be labelled as such.",
-    "enforcement": "No prompt artifact filed = no critique claim. Critique presented without its verbatim prompt, model/seat, timestamp and files-supplied list is PENDING_VERIFICATION, never PASS. Subagent critique is not independent team critique and must never be presented as such."
+    "principle": "Prompt-as-artifact (Michael 2026-12-18 11:50 GMT), hardened per Neon BLOCKED critique 2026-12-18 11:56 GMT. Every prompt to any model/agent/CLI/API/harness wrapper, incl retries/chains/follow-ups, is a task action. Prose alone is not a gate: schema+validator below hard-block.",
+    "canonical_proof_shelf": "training/proof-shelf/<task_id>/<run_id>/prompt-artifact.json + raw-prompt.txt + raw-outcome.txt (repo-relative; Drive/Notion copies are mirrors, repo path is canonical)",
+    "schema_file": "scripts/prompt-artifact-gate/prompt-artifact.schema.json",
+    "validator": "scripts/prompt-artifact-gate/validate_prompt_artifact.py (exit 0 valid, 2 BLOCKED); gate code in scripts/, never drift-exempt, CI runs trusted base copy",
+    "required_fields": [
+      "task_id",
+      "run_id",
+      "attempt_number",
+      "operator_id",
+      "author_id",
+      "reviewer_id",
+      "author_seat_id",
+      "reviewer_seat_id",
+      "author_session_id",
+      "reviewer_session_id",
+      "author_model_id",
+      "reviewer_model_id",
+      "model_snapshot_id",
+      "timestamp_utc",
+      "exit_status",
+      "verdict",
+      "reviewed_head_sha",
+      "raw_prompt_uri",
+      "raw_prompt_sha256",
+      "raw_outcome_uri",
+      "raw_outcome_sha256",
+      "files_supplied[{path,sha256}]",
+      "readback{timestamp_utc,source}",
+      "rubric{evidence,readback_live,fundamental_blocker,non_author_verifier,babysitting}"
+    ],
+    "hash_rule": "sha256 of exact raw bytes; validator recomputes local files, mismatch=BLOCKED. Post-hoc edit without new attempt_number+hash=BLOCKED.",
+    "outcome_rule": "Raw unedited outcome/transcript required incl failed/aborted/refusal attempts. Summary alone=BLOCKED.",
+    "hard_fail_state_machine": "Missing artifact/files/hash/raw outcome OR reviewer_id==author_id OR verdict absent => BLOCKED. BLOCKED/PENDING_VERIFICATION cannot transition to PASS/DONE/VERIFIED/SHIPPED/TESTED. No claims-audit downgrade: no files supplied = BLOCKED for any critique/review claim.",
+    "independent_critique_definition": "Reviewer is a named team seat/model distinct from author, separate session/context (no shared history), did not author/touch prompt or artifact, reviewer_id!=author_id recorded. Subagent/same-model fresh session/renamed persona != independent. Neon qualifies only when Neon did not author; if Neon unavailable, named fallback seat or BLOCKED, never silent bypass.",
+    "neon_rule": "Neon on-call critique/reviewer, prompted to Michael standard (evidence, live readback, fundamental blocker, non-author verifier, babysitting), unsoftened, files supplied with hashes. Rubric fields in artifact.",
+    "readback_rule": "After write, read back persisted file, record readback timestamp+sha256 match in artifact; no readback=BLOCKED.",
+    "enforcement": "Validator exit 2 blocks claim. CI/hook runs validator on training/proof-shelf/**/prompt-artifact.json. Honor-system claims without validator PASS are PENDING_VERIFICATION.",
+    "ci_enforcement": "Workflow pull_request [opened,synchronize,reopened,edited], head-sha checkout, trusted base gate, bootstrap BLOCKED if absent on base, trusted+head suites. Diff merge-base..head --no-renames: deletions require files_deleted hash=merge-base blob, rename=delete+add, existing records append-only (M/D BLOCKED, new trio only), every PASS must validate+cover, reviewed in (merge-base,head].",
+    "mechanical_independence": "Validator: normalised author!=reviewer id/seat/session/model, subagent+ChatGPT reviewer rejected, raw URIs confined to record dir, verdict parsed all matches conflicting=BLOCKED, non-completed cannot PASS, claims PASS/DONE/VERIFIED/SHIPPED/TESTED case-insensitive. Self-reported IDs do NOT prove personhood: platform non-author PR approval required before claiming independent verification. Reviewer allowlist neon/gemini/claude only; whitespace-padded/only strings BLOCKED; raw URIs exactly raw-prompt.txt/raw-outcome.txt no symlink; non-completed verdict=BLOCKED only; structural cannot claim; verdict outside fences/quotes exactly one.",
+    "schema_validation": "Validator actually validates against prompt-artifact.schema.json (required/additionalProperties/types/pattern/enum/minLength/minItems/date-time); schema-invalid=BLOCKED.",
+    "verdict_rule": "verdict field must equal VERDICT line parsed from raw-outcome.txt; mismatch or unparseable=BLOCKED.",
+    "test_suite": "scripts/prompt-artifact-gate/test_ci_gate.py adversarial temp-git suite, all Neon exploits, must be green before re-critique"
   },
   "immutable_execution_rules": {
     "rule_1_pre_execution_route_lock": {
@@ -135,6 +172,30 @@
       "version": "v3.5.0",
       "date": "2026-12-18",
       "change": "[MUSE] prompt_artifact_gate added per Michael instruction 2026-12-18 11:50 GMT: every Playground/agent prompt filed verbatim as proof-shelf artifact, prompt = task action, outcome attached, no prompt artifact = no critique claim; Neon on-call critique/reviewer prompted to Michael standard unsoftened with files supplied"
+    },
+    {
+      "version": "v3.5.1",
+      "date": "2026-12-18",
+      "change": "[MUSE] prompt_artifact_gate hardened per Neon BLOCKED critique 11:56 GMT: machine-readable schema, sha256 hashes, canonical proof shelf, validator hard-blocks PASS/DONE/VERIFIED, independent critique defined, no claims-audit downgrade"
+    },
+    {
+      "version": "v3.5.2",
+      "date": "2026-12-18",
+      "change": "[MUSE] Neon BLOCKED 12:05 fix: CI gate workflow, mechanical independence seat/session, primary-artifact packet enforcement, verbatim packet+transcripts, proof-shelf record"
+    },
+    {
+      "version": "v3.5.3",
+      "date": "2026-12-18",
+      "change": "[MUSE] Neon BLOCKED 12:11 fix: PR-diff CI binding no evergreen replay, real schema validation, verdict parsed from raw outcome, raw/fixtures attached, pre-baked proof record removed"
+    },
+    {
+      "date": "2026-12-18",
+      "change": "[MUSE] v3.5.4 end-to-end per Neon BLOCKED v3.5.3: adversarial suite first, gate moved scripts/, always-require coverage, multi-attempt, trusted-base CI, edited trigger"
+    },
+    {
+      "version": "v3.5.5",
+      "date": "2026-12-18",
+      "change": "[MUSE fresh owner] Neon BLOCKED v3.5.4: deletions/no-renames/record-tamper/merge-base/multi-PASS, validator whitespace/URI/exit_status/structural/verdict/allowlist, workflow head checkout/bootstrap/head tests, 38-case adversarial suite"
     }
   ]
 }
