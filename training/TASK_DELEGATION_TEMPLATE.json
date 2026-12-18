@@ -1,5 +1,5 @@
 {
-  "template_version": "v3.5.3",
+  "template_version": "v3.5.4",
   "title": "Immutable Master Task Delegation & Agent Execution Blueprint",
   "authority_scope": "{{AUTHORITY_SCOPE}}",
   "task_id": "{{TASK_ID}}",
@@ -40,8 +40,8 @@
   "prompt_artifact_gate": {
     "principle": "Prompt-as-artifact (Michael 2026-12-18 11:50 GMT), hardened per Neon BLOCKED critique 2026-12-18 11:56 GMT. Every prompt to any model/agent/CLI/API/harness wrapper, incl retries/chains/follow-ups, is a task action. Prose alone is not a gate: schema+validator below hard-block.",
     "canonical_proof_shelf": "training/proof-shelf/<task_id>/<run_id>/prompt-artifact.json + raw-prompt.txt + raw-outcome.txt (repo-relative; Drive/Notion copies are mirrors, repo path is canonical)",
-    "schema_file": "training/proof-shelf/prompt-artifact.schema.json",
-    "validator": "training/proof-shelf/validate_prompt_artifact.py <prompt-artifact.json> [--claim PASS|DONE|VERIFIED] [--changed-files <list>] [--head-sha <sha>] exit 0 valid, exit 2 BLOCKED (v3.5.3)",
+    "schema_file": "scripts/prompt-artifact-gate/prompt-artifact.schema.json",
+    "validator": "scripts/prompt-artifact-gate/validate_prompt_artifact.py (exit 0 valid, 2 BLOCKED); gate code in scripts/, never drift-exempt, CI runs trusted base copy",
     "required_fields": [
       "task_id",
       "run_id",
@@ -49,21 +49,24 @@
       "operator_id",
       "author_id",
       "reviewer_id",
-      "model_snapshot_id",
-      "seat_id",
-      "timestamp_utc",
-      "raw_prompt_uri",
-      "raw_prompt_sha256",
-      "files_supplied[{path,sha256,ingestion_proof}]",
-      "raw_outcome_uri",
-      "raw_outcome_sha256",
-      "exit_status",
-      "verdict",
-      "reviewed_head_sha",
       "author_seat_id",
       "reviewer_seat_id",
       "author_session_id",
-      "reviewer_session_id"
+      "reviewer_session_id",
+      "author_model_id",
+      "reviewer_model_id",
+      "model_snapshot_id",
+      "timestamp_utc",
+      "exit_status",
+      "verdict",
+      "reviewed_head_sha",
+      "raw_prompt_uri",
+      "raw_prompt_sha256",
+      "raw_outcome_uri",
+      "raw_outcome_sha256",
+      "files_supplied[{path,sha256}]",
+      "readback{timestamp_utc,source}",
+      "rubric{evidence,readback_live,fundamental_blocker,non_author_verifier,babysitting}"
     ],
     "hash_rule": "sha256 of exact raw bytes; validator recomputes local files, mismatch=BLOCKED. Post-hoc edit without new attempt_number+hash=BLOCKED.",
     "outcome_rule": "Raw unedited outcome/transcript required incl failed/aborted/refusal attempts. Summary alone=BLOCKED.",
@@ -72,10 +75,11 @@
     "neon_rule": "Neon on-call critique/reviewer, prompted to Michael standard (evidence, live readback, fundamental blocker, non-author verifier, babysitting), unsoftened, files supplied with hashes. Rubric fields in artifact.",
     "readback_rule": "After write, read back persisted file, record readback timestamp+sha256 match in artifact; no readback=BLOCKED.",
     "enforcement": "Validator exit 2 blocks claim. CI/hook runs validator on training/proof-shelf/**/prompt-artifact.json. Honor-system claims without validator PASS are PENDING_VERIFICATION.",
-    "ci_enforcement": ".github/workflows/prompt-artifact-gate.yml + training/proof-shelf/ci_gate.py: PR-diff scoped only. STATUS: PASS in PR title/body OR any PR commit message requires a valid PASS prompt-artifact IN THIS DIFF whose files_supplied+raw prompt/outcome are also in diff and reviewed_head_sha is ancestor with zero non-proof-shelf drift to head. Evergreen replay of old artifact=BLOCKED. Branch protection requiring check = owner step until enabled.",
-    "mechanical_independence": "Validator enforces author!=reviewer id AND seat AND session, subagent reviewer rejected, reviewer packet primary artifacts exist locally sha256-match, ingestion_proof cites sha256 prefix. Missing primary artifact=BLOCKED.",
+    "ci_enforcement": "Workflow pull_request [opened,synchronize,reopened,edited], trusted base gate. Any non-record change requires PASS artifact IN DIFF covering ALL changed non-record files; no STATUS claim-sniffing. Multi-attempt append-only: superseded BLOCKED validated structurally, one PASS reviewed in base..head zero drift outside own record dir. Deleted records BLOCKED.",
+    "mechanical_independence": "Validator: normalised author!=reviewer id/seat/session/model, subagent+ChatGPT reviewer rejected, raw URIs confined to record dir, verdict parsed all matches conflicting=BLOCKED, non-completed cannot PASS, claims PASS/DONE/VERIFIED/SHIPPED/TESTED case-insensitive. Self-reported IDs do NOT prove personhood: platform non-author PR approval required before claiming independent verification.",
     "schema_validation": "Validator actually validates against prompt-artifact.schema.json (required/additionalProperties/types/pattern/enum/minLength/minItems/date-time); schema-invalid=BLOCKED.",
-    "verdict_rule": "verdict field must equal VERDICT line parsed from raw-outcome.txt; mismatch or unparseable=BLOCKED."
+    "verdict_rule": "verdict field must equal VERDICT line parsed from raw-outcome.txt; mismatch or unparseable=BLOCKED.",
+    "test_suite": "scripts/prompt-artifact-gate/test_ci_gate.py adversarial temp-git suite, all Neon exploits, must be green before re-critique"
   },
   "immutable_execution_rules": {
     "rule_1_pre_execution_route_lock": {
@@ -183,6 +187,10 @@
       "version": "v3.5.3",
       "date": "2026-12-18",
       "change": "[MUSE] Neon BLOCKED 12:11 fix: PR-diff CI binding no evergreen replay, real schema validation, verdict parsed from raw outcome, raw/fixtures attached, pre-baked proof record removed"
+    },
+    {
+      "date": "2026-12-18",
+      "change": "[MUSE] v3.5.4 end-to-end per Neon BLOCKED v3.5.3: adversarial suite first, gate moved scripts/, always-require coverage, multi-attempt, trusted-base CI, edited trigger"
     }
   ]
 }
