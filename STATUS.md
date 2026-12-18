@@ -161,3 +161,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-16 00:43 UTC** (): docs: HV-EXP-209 NOT-97 Gemini CLI post-mortem (#540)
 - **2026-12-17 16:02 UTC** (): [MUSE] Skillforge correction cards + template v3.2.0 gate (PR #542 merge blocked, Michael direct)
 - **2026-12-18 08:43 UTC** (): [MUSE] NOT-112 proof_shelf_gate + conjectures_gate template v3.4.0 (#543)
+- **2026-12-18 08:58 UTC** (): [MUSE] Deploy correction cards: header/tail reconciled to live status
