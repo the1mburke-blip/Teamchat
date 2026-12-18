@@ -1,5 +1,5 @@
 {
-  "template_version": "v3.5.1",
+  "template_version": "v3.5.2",
   "title": "Immutable Master Task Delegation & Agent Execution Blueprint",
   "authority_scope": "{{AUTHORITY_SCOPE}}",
   "task_id": "{{TASK_ID}}",
@@ -34,14 +34,14 @@
     "reproduction": "{{SECOND_AGENT_OR_READBACK_RE_DERIVES_HEADLINE_RESULT_FROM_ARTIFACTS_ALONE_MATCH_OR_MISMATCH_STATED}}",
     "grade": "{{IMPACT_IF_TRUE_MONEY_TIME_RISK_ONE_LINE_UNGRADED_WORK_DOES_NOT_REACH_MICHAEL}}",
     "forum": "Post to #command-centre/#agent-operations only after critique+reproduction; tag owner; noise stays in task thread.",
-    "cost_discipline": "Critique+reproduction on Gemini seats (agy/dsh, Pro quota) or Muse readback — never Grok pool, never Claude paid bucket for routine grading. Small tasks: Muse readback only. Money/publish/merge tasks: full gate.",
+    "cost_discipline": "Critique+reproduction on Gemini seats (agy/dsh, Pro quota) or Muse readback \u2014 never Grok pool, never Claude paid bucket for routine grading. Small tasks: Muse readback only. Money/publish/merge tasks: full gate.",
     "enforcement": "Missing critique/reproduction/grade = PENDING_VERIFICATION, never PASS/DONE. Michael sees survivors only."
   },
   "prompt_artifact_gate": {
     "principle": "Prompt-as-artifact (Michael 2026-12-18 11:50 GMT), hardened per Neon BLOCKED critique 2026-12-18 11:56 GMT. Every prompt to any model/agent/CLI/API/harness wrapper, incl retries/chains/follow-ups, is a task action. Prose alone is not a gate: schema+validator below hard-block.",
     "canonical_proof_shelf": "training/proof-shelf/<task_id>/<run_id>/prompt-artifact.json + raw-prompt.txt + raw-outcome.txt (repo-relative; Drive/Notion copies are mirrors, repo path is canonical)",
     "schema_file": "training/proof-shelf/prompt-artifact.schema.json",
-    "validator": "training/proof-shelf/validate_prompt_artifact.py <prompt-artifact.json> [--claim PASS|DONE|VERIFIED] exit 0 valid, exit 2 BLOCKED",
+    "validator": "training/proof-shelf/validate_prompt_artifact.py <prompt-artifact.json> [--claim PASS|DONE|VERIFIED] exit 0 valid, exit 2 BLOCKED (v3.5.2)",
     "required_fields": [
       "task_id",
       "run_id",
@@ -66,7 +66,9 @@
     "independent_critique_definition": "Reviewer is a named team seat/model distinct from author, separate session/context (no shared history), did not author/touch prompt or artifact, reviewer_id!=author_id recorded. Subagent/same-model fresh session/renamed persona != independent. Neon qualifies only when Neon did not author; if Neon unavailable, named fallback seat or BLOCKED, never silent bypass.",
     "neon_rule": "Neon on-call critique/reviewer, prompted to Michael standard (evidence, live readback, fundamental blocker, non-author verifier, babysitting), unsoftened, files supplied with hashes. Rubric fields in artifact.",
     "readback_rule": "After write, read back persisted file, record readback timestamp+sha256 match in artifact; no readback=BLOCKED.",
-    "enforcement": "Validator exit 2 blocks claim. CI/hook runs validator on training/proof-shelf/**/prompt-artifact.json. Honor-system claims without validator PASS are PENDING_VERIFICATION."
+    "enforcement": "Validator exit 2 blocks claim. CI/hook runs validator on training/proof-shelf/**/prompt-artifact.json. Honor-system claims without validator PASS are PENDING_VERIFICATION.",
+    "ci_enforcement": ".github/workflows/prompt-artifact-gate.yml required check: validator on every training/proof-shelf/**/prompt-artifact.json + fixture tests; PR claiming STATUS: PASS with no valid PASS artifact fails. Branch protection requiring this check = owner step (Michael, repo Settings>Branches) until enabled.",
+    "mechanical_independence": "Validator enforces author!=reviewer id AND seat AND session, subagent reviewer rejected, reviewer packet primary artifacts exist locally sha256-match, ingestion_proof cites sha256 prefix. Missing primary artifact=BLOCKED."
   },
   "immutable_execution_rules": {
     "rule_1_pre_execution_route_lock": {
@@ -164,6 +166,11 @@
       "version": "v3.5.1",
       "date": "2026-12-18",
       "change": "[MUSE] prompt_artifact_gate hardened per Neon BLOCKED critique 11:56 GMT: machine-readable schema, sha256 hashes, canonical proof shelf, validator hard-blocks PASS/DONE/VERIFIED, independent critique defined, no claims-audit downgrade"
+    },
+    {
+      "version": "v3.5.2",
+      "date": "2026-12-18",
+      "change": "[MUSE] Neon BLOCKED 12:05 fix: CI gate workflow, mechanical independence seat/session, primary-artifact packet enforcement, verbatim packet+transcripts, proof-shelf record"
     }
   ]
 }

@@ -1,1 +1,156 @@
-{"$schema":"https://json-schema.org/draft/2020-12/schema","title":"PromptArtifact v3.5.1","type":"object","required":["task_id","run_id","attempt_number","operator_id","author_id","reviewer_id","model_snapshot_id","seat_id","timestamp_utc","raw_prompt_uri","raw_prompt_sha256","files_supplied","raw_outcome_uri","raw_outcome_sha256","exit_status","verdict","readback"],"properties":{"task_id":{"type":"string","minLength":1},"run_id":{"type":"string","minLength":1},"attempt_number":{"type":"integer","minimum":1},"operator_id":{"type":"string","minLength":1},"author_id":{"type":"string","minLength":1},"reviewer_id":{"type":"string","minLength":1},"model_snapshot_id":{"type":"string","minLength":1},"seat_id":{"type":"string","minLength":1},"timestamp_utc":{"type":"string","format":"date-time"},"raw_prompt_uri":{"type":"string","minLength":1},"raw_prompt_sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"files_supplied":{"type":"array","minItems":1,"items":{"type":"object","required":["path","sha256","ingestion_proof"],"properties":{"path":{"type":"string"},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"ingestion_proof":{"type":"string","minLength":1}}}},"raw_outcome_uri":{"type":"string","minLength":1},"raw_outcome_sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"exit_status":{"type":"string","enum":["completed","failed","aborted","refused"]},"verdict":{"type":"string","enum":["PASS","PARTIAL","BLOCKED"]},"readback":{"type":"object","required":["timestamp_utc","sha256_match"],"properties":{"timestamp_utc":{"type":"string"},"sha256_match":{"type":"boolean"}}}}}
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PromptArtifact v3.5.2",
+  "type": "object",
+  "required": [
+    "task_id",
+    "run_id",
+    "attempt_number",
+    "operator_id",
+    "author_id",
+    "reviewer_id",
+    "model_snapshot_id",
+    "seat_id",
+    "timestamp_utc",
+    "raw_prompt_uri",
+    "raw_prompt_sha256",
+    "files_supplied",
+    "raw_outcome_uri",
+    "raw_outcome_sha256",
+    "exit_status",
+    "verdict",
+    "readback",
+    "author_seat_id",
+    "reviewer_seat_id",
+    "author_session_id",
+    "reviewer_session_id"
+  ],
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "attempt_number": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "operator_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "author_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reviewer_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model_snapshot_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "seat_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "timestamp_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "raw_prompt_uri": {
+      "type": "string",
+      "minLength": 1
+    },
+    "raw_prompt_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "files_supplied": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "sha256",
+          "ingestion_proof"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "ingestion_proof": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "raw_outcome_uri": {
+      "type": "string",
+      "minLength": 1
+    },
+    "raw_outcome_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "exit_status": {
+      "type": "string",
+      "enum": [
+        "completed",
+        "failed",
+        "aborted",
+        "refused"
+      ]
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "PASS",
+        "PARTIAL",
+        "BLOCKED"
+      ]
+    },
+    "readback": {
+      "type": "object",
+      "required": [
+        "timestamp_utc",
+        "sha256_match"
+      ],
+      "properties": {
+        "timestamp_utc": {
+          "type": "string"
+        },
+        "sha256_match": {
+          "type": "boolean"
+        }
+      }
+    },
+    "author_seat_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reviewer_seat_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "author_session_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reviewer_session_id": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "additionalProperties": false
+}

@@ -18,5 +18,9 @@
   "readback": {
     "timestamp_utc": "2026-12-18T12:01:00Z",
     "sha256_match": true
-  }
+  },
+  "author_seat_id": "muse-main",
+  "reviewer_seat_id": "playground-neon",
+  "author_session_id": "muse-session-1",
+  "reviewer_session_id": "neon-session-1"
 }
