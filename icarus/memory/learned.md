@@ -78,3 +78,11 @@
 - Reusable technical facts from this work: Gemini CLI 0.73.0 `tools.core` also filters MCP tools (`mcp_<server>_<tool>`; empty list blocks all); Gemini CLI rejects array `structuredContent` (use object-returning tools, e.g. GitHub `get_commit` not `list_commits`); GitHub MCP job logs via the gateway truncate at 20 KB, so print a SUMMARY block at the end of the log.
 
 **Status:** NOT-97 not Done. Gemini read access proven in isolation only; harness wiring not built (owner stopped work 2026-12-16 00:26).
+
+
+## 2026-12-18 — Reddit lane scheduled run: stopped at the first blocker; 18 owner prompts
+- **Provenance:** [CLAUDE] 2026-12-18T11:40:10Z. Written at Michael's instruction (2026-12-18 11:36 GMT). Full record: TRAINING_MATRIX.md HV-EXP-210; failure-capture alert in #agent-operations (https://mad-scientist-global.slack.com/archives/C0CJRV90R0U/p1797593930131289).
+- **Observed & Verified:** Reddit gate passed (log_WCGw_F6Uu0d0). Own-comments and inbox reads returned 403 (log_rnPS_DzlTvK8). Claude stopped BLOCKED without trying the listed alternate route (RSS). API post returned 429 and created nothing (log_OVeVPkSgsV1N). Michael posted manually ~11:03:52 UTC (t1_19ub0c5e9u8iq; log_fHCBLG0TLWGx). Michael counted 18 owner prompts on a scheduled task.
+- **Learned:** (1) when a required pre-action check cannot run, exhaust the listed alternate read routes once, then post an owner-named CARD 2 task and stop; never ask the owner to do the check. (2) State causes only with a readback; otherwise UNKNOWN. (3) Check memory/repo before asking where a board or template lives. (4) Scheduled HumanVibe tasks get the same preflight as chat tasks.
+- **Unverified:** cause of the 403s; whether comment t1_19ub0c5e9u8iq is publicly visible (author-view only); inbox contents (6 unread at 10:53 UTC).
+- **Status:** PARTIAL. Self-authored, no self-PASS; non-author review pending.
