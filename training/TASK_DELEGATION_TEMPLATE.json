@@ -1,5 +1,5 @@
 {
-  "template_version": "v3.3.0",
+  "template_version": "v3.4.0",
   "title": "Immutable Master Task Delegation & Agent Execution Blueprint",
   "authority_scope": "{{AUTHORITY_SCOPE}}",
   "task_id": "{{TASK_ID}}",
@@ -27,6 +27,15 @@
     "proof_items": "{{LIST: each item {claim, artifact_type: screenshot|log_output|live_link|drive_file|commit_hash|post_url|readback_timestamp, artifact_url, verifier_opened_utc}}}",
     "enforcement": "No artifact type named = task does not start. Verifier opens artifacts, not reports, checks content + timestamp per item, records PASS/PARTIAL/BLOCKED per item. Missing or unopened artifact = item PARTIAL, task cannot close Done.",
     "shelf_location": "Notion task page holds artifact links; files in Drive, code in GitHub, checkpoints in Slack thread."
+  },
+  "conjectures_gate": {
+    "principle": "Conjectures gate (Anthropic Claude Conjectures method, Michael 2026-12-18): leads/results are critiqued by non-author agents, reproduced independently, graded, and only survivors reach Michael. Michael sees survivors only.",
+    "critique": "{{NON_AUTHOR_AGENT_ATTEMPTS_TO_DISPROVE_RESULT_VERDICT_PLUS_EXACT_FAILING_LINE_OR_SURVIVED_CRITIQUE}}",
+    "reproduction": "{{SECOND_AGENT_OR_READBACK_RE_DERIVES_HEADLINE_RESULT_FROM_ARTIFACTS_ALONE_MATCH_OR_MISMATCH_STATED}}",
+    "grade": "{{IMPACT_IF_TRUE_MONEY_TIME_RISK_ONE_LINE_UNGRADED_WORK_DOES_NOT_REACH_MICHAEL}}",
+    "forum": "Post to #command-centre/#agent-operations only after critique+reproduction; tag owner; noise stays in task thread.",
+    "cost_discipline": "Critique+reproduction on Gemini seats (agy/dsh, Pro quota) or Muse readback \u2014 never Grok pool, never Claude paid bucket for routine grading. Small tasks: Muse readback only. Money/publish/merge tasks: full gate.",
+    "enforcement": "Missing critique/reproduction/grade = PENDING_VERIFICATION, never PASS/DONE. Michael sees survivors only."
   },
   "immutable_execution_rules": {
     "rule_1_pre_execution_route_lock": {
@@ -109,6 +118,11 @@
       "version": "v3.3.0",
       "date": "2026-12-17",
       "change": "[MUSE] proof_shelf_gate added per Michael instruction NOT-112; artifacts-as-proof standard, CARD 8 in training/cards/CORRECTION-CARDS.md"
+    },
+    {
+      "version": "v3.4.0",
+      "date": "2026-12-18",
+      "change": "[MUSE] conjectures_gate added per Michael instruction 2026-12-18 08:41 GMT, folded into PR #543: critique-before-human, reproduction, grade, forum-only-survivors (Anthropic Claude Conjectures method)"
     }
   ]
 }
