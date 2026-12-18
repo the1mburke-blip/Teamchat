@@ -1,0 +1,33 @@
+{
+  "task_id": "FIXTURE",
+  "run_id": "run-1",
+  "attempt_number": 1,
+  "operator_id": "muse",
+  "author_id": "muse",
+  "reviewer_id": "neon",
+  "model_snapshot_id": "gemini-4-neon",
+  "seat_id": "playground-neon",
+  "timestamp_utc": "2026-12-18T12:00:00Z",
+  "raw_prompt_uri": "training/proof-shelf/fixtures/raw-prompt.txt",
+  "raw_prompt_sha256": "b4747eab7cb2ba87e13827f75e7e7132f24790283279bae38b0bfe87694c8c7f",
+  "files_supplied": [
+    {
+      "path": "training/proof-shelf/fixtures/supplied.txt",
+      "sha256": "a0763465f7f611c31f219aacbd88d96343c7f51387328b8fb62f7c175ffd172e",
+      "ingestion_proof": "pasted verbatim sha256:a0763465f7f6"
+    }
+  ],
+  "raw_outcome_uri": "training/proof-shelf/fixtures/raw-outcome-blocked.txt",
+  "raw_outcome_sha256": "beca290872e104cbaa1f10e15c76cd3d044df15eca184785c13575497281b6bd",
+  "exit_status": "completed",
+  "verdict": "PASS",
+  "readback": {
+    "timestamp_utc": "2026-12-18T12:01:00Z",
+    "sha256_match": true
+  },
+  "author_seat_id": "muse-main",
+  "reviewer_seat_id": "playground-neon",
+  "author_session_id": "muse-session-1",
+  "reviewer_session_id": "neon-session-1",
+  "reviewed_head_sha": "1111111111111111111111111111111111111111"
+}

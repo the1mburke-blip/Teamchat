@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "PromptArtifact v3.5.2",
+  "title": "PromptArtifact v3.5.3",
   "type": "object",
   "required": [
     "task_id",
@@ -23,7 +23,8 @@
     "author_seat_id",
     "reviewer_seat_id",
     "author_session_id",
-    "reviewer_session_id"
+    "reviewer_session_id",
+    "reviewed_head_sha"
   ],
   "properties": {
     "task_id": {
@@ -92,7 +93,8 @@
             "type": "string",
             "minLength": 1
           }
-        }
+        },
+        "additionalProperties": false
       }
     },
     "raw_outcome_uri": {
@@ -133,7 +135,8 @@
         "sha256_match": {
           "type": "boolean"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "author_seat_id": {
       "type": "string",
@@ -150,6 +153,10 @@
     "reviewer_session_id": {
       "type": "string",
       "minLength": 1
+    },
+    "reviewed_head_sha": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
     }
   },
   "additionalProperties": false

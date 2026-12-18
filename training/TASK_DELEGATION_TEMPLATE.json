@@ -1,5 +1,5 @@
 {
-  "template_version": "v3.5.2",
+  "template_version": "v3.5.3",
   "title": "Immutable Master Task Delegation & Agent Execution Blueprint",
   "authority_scope": "{{AUTHORITY_SCOPE}}",
   "task_id": "{{TASK_ID}}",
@@ -41,7 +41,7 @@
     "principle": "Prompt-as-artifact (Michael 2026-12-18 11:50 GMT), hardened per Neon BLOCKED critique 2026-12-18 11:56 GMT. Every prompt to any model/agent/CLI/API/harness wrapper, incl retries/chains/follow-ups, is a task action. Prose alone is not a gate: schema+validator below hard-block.",
     "canonical_proof_shelf": "training/proof-shelf/<task_id>/<run_id>/prompt-artifact.json + raw-prompt.txt + raw-outcome.txt (repo-relative; Drive/Notion copies are mirrors, repo path is canonical)",
     "schema_file": "training/proof-shelf/prompt-artifact.schema.json",
-    "validator": "training/proof-shelf/validate_prompt_artifact.py <prompt-artifact.json> [--claim PASS|DONE|VERIFIED] exit 0 valid, exit 2 BLOCKED (v3.5.2)",
+    "validator": "training/proof-shelf/validate_prompt_artifact.py <prompt-artifact.json> [--claim PASS|DONE|VERIFIED] [--changed-files <list>] [--head-sha <sha>] exit 0 valid, exit 2 BLOCKED (v3.5.3)",
     "required_fields": [
       "task_id",
       "run_id",
@@ -58,7 +58,12 @@
       "raw_outcome_uri",
       "raw_outcome_sha256",
       "exit_status",
-      "verdict"
+      "verdict",
+      "reviewed_head_sha",
+      "author_seat_id",
+      "reviewer_seat_id",
+      "author_session_id",
+      "reviewer_session_id"
     ],
     "hash_rule": "sha256 of exact raw bytes; validator recomputes local files, mismatch=BLOCKED. Post-hoc edit without new attempt_number+hash=BLOCKED.",
     "outcome_rule": "Raw unedited outcome/transcript required incl failed/aborted/refusal attempts. Summary alone=BLOCKED.",
@@ -67,8 +72,10 @@
     "neon_rule": "Neon on-call critique/reviewer, prompted to Michael standard (evidence, live readback, fundamental blocker, non-author verifier, babysitting), unsoftened, files supplied with hashes. Rubric fields in artifact.",
     "readback_rule": "After write, read back persisted file, record readback timestamp+sha256 match in artifact; no readback=BLOCKED.",
     "enforcement": "Validator exit 2 blocks claim. CI/hook runs validator on training/proof-shelf/**/prompt-artifact.json. Honor-system claims without validator PASS are PENDING_VERIFICATION.",
-    "ci_enforcement": ".github/workflows/prompt-artifact-gate.yml required check: validator on every training/proof-shelf/**/prompt-artifact.json + fixture tests; PR claiming STATUS: PASS with no valid PASS artifact fails. Branch protection requiring this check = owner step (Michael, repo Settings>Branches) until enabled.",
-    "mechanical_independence": "Validator enforces author!=reviewer id AND seat AND session, subagent reviewer rejected, reviewer packet primary artifacts exist locally sha256-match, ingestion_proof cites sha256 prefix. Missing primary artifact=BLOCKED."
+    "ci_enforcement": ".github/workflows/prompt-artifact-gate.yml + training/proof-shelf/ci_gate.py: PR-diff scoped only. STATUS: PASS in PR title/body OR any PR commit message requires a valid PASS prompt-artifact IN THIS DIFF whose files_supplied+raw prompt/outcome are also in diff and reviewed_head_sha is ancestor with zero non-proof-shelf drift to head. Evergreen replay of old artifact=BLOCKED. Branch protection requiring check = owner step until enabled.",
+    "mechanical_independence": "Validator enforces author!=reviewer id AND seat AND session, subagent reviewer rejected, reviewer packet primary artifacts exist locally sha256-match, ingestion_proof cites sha256 prefix. Missing primary artifact=BLOCKED.",
+    "schema_validation": "Validator actually validates against prompt-artifact.schema.json (required/additionalProperties/types/pattern/enum/minLength/minItems/date-time); schema-invalid=BLOCKED.",
+    "verdict_rule": "verdict field must equal VERDICT line parsed from raw-outcome.txt; mismatch or unparseable=BLOCKED."
   },
   "immutable_execution_rules": {
     "rule_1_pre_execution_route_lock": {
@@ -171,6 +178,11 @@
       "version": "v3.5.2",
       "date": "2026-12-18",
       "change": "[MUSE] Neon BLOCKED 12:05 fix: CI gate workflow, mechanical independence seat/session, primary-artifact packet enforcement, verbatim packet+transcripts, proof-shelf record"
+    },
+    {
+      "version": "v3.5.3",
+      "date": "2026-12-18",
+      "change": "[MUSE] Neon BLOCKED 12:11 fix: PR-diff CI binding no evergreen replay, real schema validation, verdict parsed from raw outcome, raw/fixtures attached, pre-baked proof record removed"
     }
   ]
 }
