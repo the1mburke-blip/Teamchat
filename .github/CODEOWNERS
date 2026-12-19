@@ -1,5 +1,15 @@
-# Worker credentials must not be able to act as this owner or change these rules.
+# HARD_WALL: Worker credentials must not be able to act as this owner or change these rules.
+# Self-protection (explicit)
+/.github/CODEOWNERS @the1mburke-blip
+
+# GitHub governance, workflows, manifests, and helper scripts
 /.github/ @the1mburke-blip
+/.github/workflows/ @the1mburke-blip
+/.github/manifests/ @the1mburke-blip
+/.github/scripts/ @the1mburke-blip
+/.github/branch-protection.main.json @the1mburke-blip
+
+# Verifier, harness, gate, and policy sources (existing + planned gates)
 /harness-runner.py @the1mburke-blip
 /harness_runner.py @the1mburke-blip
 /dsh/state_write_gate.py @the1mburke-blip
@@ -7,3 +17,14 @@
 /Dockerfile @the1mburke-blip
 /docker/verify-and-test.py @the1mburke-blip
 /tests/test_state_write_gate.py @the1mburke-blip
+/tests/test_harness_evidence_gate.py @the1mburke-blip
+/triage_agent/policy.py @the1mburke-blip
+/hooks/ @the1mburke-blip
+prompt_artifact_gate* @the1mburke-blip
+conjectures_gate* @the1mburke-blip
+
+# Task delegation templates, preflight policy evaluator, and Composio execution policies
+/training/TASK_DELEGATION_TEMPLATE.json @the1mburke-blip
+/schemas/TASK_DELEGATION_TEMPLATE.json @the1mburke-blip
+/scripts/policy_preflight.* @the1mburke-blip
+/policies/composio-exec/ @the1mburke-blip

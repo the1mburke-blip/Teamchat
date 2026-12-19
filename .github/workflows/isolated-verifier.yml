@@ -1,0 +1,811 @@
+name: Isolated Two-Job Verifier
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+
+# Default-deny permissions for the entire workflow.
+permissions: {}
+
+concurrency:
+  group: isolated-verifier-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # Job 1: Secretless execution against immutable main tests + verifier harness.
+  # - permissions: {} (zero GitHub token permissions, zero secrets, zero Composio creds)
+  # - Never checks out PR working tree or runs PR tests/workflows
+  # - Overlays ONLY diff-scope-approved, non-test, non-verifier source files onto main
+  # - Never uploads Actions artifacts to pass into verify-evidence
+  verify-tests:
+    name: verify-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Run secretless immutable-main tests over diff-scope-approved source overlay
+        shell: bash
+        env:
+          REPO_FULL_NAME: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+
+          # Explicitly scrub any credential/token variables before touching PR code
+          unset GITHUB_TOKEN GH_TOKEN COMPOSIO_API_KEY COMPOSIO_CONSUMER_API_KEY \
+                GEMINI_API_KEY OPENROUTER_API_KEY DEEPSEEK_API_KEY NOTION_API_KEY \
+                SLACK_BOT_TOKEN SLACK_WEBHOOK_URL BUFFER_API_KEY AUDIT_HMAC_KEY \
+                SIDECAR_VERIFIER_TOKEN
+
+          # Strict input validation (zero untrusted interpolation in shell)
+          if [[ ! "$REPO_FULL_NAME" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Invalid repository slug format"
+            exit 1
+          fi
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid PR number"
+            exit 1
+          fi
+          if [[ "$PR_BASE_REF" != "main" ]]; then
+            echo "::error::Unexpected base ref; expected main"
+            exit 1
+          fi
+          if [[ ! "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid PR base SHA"
+            exit 1
+          fi
+          if [[ ! "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid PR head SHA"
+            exit 1
+          fi
+          if [[ ! "$PR_HEAD_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Invalid PR head repo slug"
+            exit 1
+          fi
+
+          export GIT_TERMINAL_PROMPT=0
+          REPO_URL="https://github.com/${REPO_FULL_NAME}.git"
+          MAIN_DIR="$RUNNER_TEMP/main-immutable"
+          PR_GIT_DIR="$RUNNER_TEMP/pr-objects.git"
+          VENV_DIR="$RUNNER_TEMP/verifier-venv"
+          BASELINE_JSON="$RUNNER_TEMP/immutable-baseline.json"
+          OVERLAY_JSON="$RUNNER_TEMP/overlay-report.json"
+
+          rm -rf "$MAIN_DIR" "$PR_GIT_DIR" "$VENV_DIR"
+
+          # 1. Clone immutable main anonymously (zero credentials, hooks disabled)
+          git -c credential.helper= -c core.hooksPath=/dev/null \
+            clone --no-tags --depth 1 --branch main "$REPO_URL" "$MAIN_DIR"
+
+          # 2. Fetch PR head objects into an isolated bare store (never checked out as worktree)
+          git -c core.hooksPath=/dev/null init --bare "$PR_GIT_DIR" >/dev/null
+          git --git-dir="$PR_GIT_DIR" -c credential.helper= -c core.hooksPath=/dev/null \
+            fetch --no-tags --depth 50 "$REPO_URL" "refs/heads/main:refs/heads/main"
+          git --git-dir="$PR_GIT_DIR" -c credential.helper= -c core.hooksPath=/dev/null \
+            fetch --no-tags --depth 50 "$REPO_URL" "refs/pull/${PR_NUMBER}/head:refs/heads/pr-head"
+
+          if ! git --git-dir="$PR_GIT_DIR" cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+            git --git-dir="$PR_GIT_DIR" -c credential.helper= -c core.hooksPath=/dev/null \
+              fetch --no-tags --depth 50 "$REPO_URL" "${PR_BASE_SHA}"
+          fi
+
+          FETCHED_HEAD_SHA="$(git --git-dir="$PR_GIT_DIR" rev-parse refs/heads/pr-head)"
+          if [[ "$FETCHED_HEAD_SHA" != "$PR_HEAD_SHA" ]]; then
+            echo "::error::INTEGRITY_MISMATCH: fetched PR head ($FETCHED_HEAD_SHA) != event head ($PR_HEAD_SHA)"
+            exit 1
+          fi
+
+          if ! DIFF_BASE_SHA="$(git --git-dir="$PR_GIT_DIR" merge-base "${PR_BASE_SHA}" refs/heads/pr-head 2>/dev/null)"; then
+            git --git-dir="$PR_GIT_DIR" -c credential.helper= -c core.hooksPath=/dev/null \
+              fetch --no-tags --unshallow "$REPO_URL" "refs/heads/main:refs/heads/main" "refs/pull/${PR_NUMBER}/head:refs/heads/pr-head" || true
+            DIFF_BASE_SHA="$(git --git-dir="$PR_GIT_DIR" merge-base "${PR_BASE_SHA}" refs/heads/pr-head 2>/dev/null || echo "${PR_BASE_SHA}")"
+          fi
+
+          # 3. Validate diff scope against immutable main manifest and overlay ONLY approved non-test source files
+          MAIN_DIR="$MAIN_DIR" PR_GIT_DIR="$PR_GIT_DIR" DIFF_BASE_SHA="$DIFF_BASE_SHA" \
+          BASELINE_JSON="$BASELINE_JSON" OVERLAY_JSON="$OVERLAY_JSON" \
+          python3 - <<'PY'
+          import fnmatch
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          IMMUTABLE_EXCLUSION_PATTERNS = [
+              ".github/**",
+              "tests/**",
+              "**/test_*.py",
+              "**/*_test.py",
+              "**/*.test.js",
+              "**/*.test.cjs",
+              "**/conftest.py",
+              "pytest.ini",
+              "requirements.txt",
+              "requirements-dev.txt",
+              "Dockerfile",
+              "harness-runner.py",
+              "harness_runner.py",
+              "docker/verify-and-test.py",
+              "icarus/harness/**",
+              "icarus/athena-gas/test-*.js",
+              "dsh/state_write_gate.py",
+              "dsh/execution_integrity.py",
+              "triage_agent/policy.py",
+              "hooks/**",
+              "policies/composio-exec/**",
+              "training/TASK_DELEGATION_TEMPLATE.json",
+              "scripts/policy_preflight.*",
+          ]
+
+          def is_safe_repo_path(path: str) -> bool:
+              if not isinstance(path, str) or not path:
+                  return False
+              if "\x00" in path or "\\" in path or path.startswith("/"):
+                  return False
+              parts = path.split("/")
+              if any(p == "" or p == "." or p == ".." for p in parts):
+                  return False
+              return True
+
+          def match_segments(path_parts, pat_parts) -> bool:
+              if not pat_parts:
+                  return not path_parts
+              head = pat_parts[0]
+              if head == "**":
+                  return match_segments(path_parts, pat_parts[1:]) or (
+                      bool(path_parts) and match_segments(path_parts[1:], pat_parts)
+                  )
+              if not path_parts:
+                  return False
+              if fnmatch.fnmatchcase(path_parts[0], head):
+                  return match_segments(path_parts[1:], pat_parts[1:])
+              return False
+
+          def path_matches(path: str, pattern: str) -> bool:
+              return match_segments(path.split("/"), pattern.split("/"))
+
+          def parse_name_status_z(raw: bytes):
+              tokens = [t.decode("utf-8", errors="surrogateescape") for t in raw.split(b"\x00") if t]
+              entries = []
+              idx = 0
+              while idx < len(tokens):
+                  status = tokens[idx]
+                  idx += 1
+                  code = status[0]
+                  if code in ("R", "C"):
+                      old_path = tokens[idx]
+                      new_path = tokens[idx + 1]
+                      idx += 2
+                      entries.append({"status": code, "previous_filename": old_path, "filename": new_path})
+                  else:
+                      path = tokens[idx]
+                      idx += 1
+                      entries.append({"status": code, "previous_filename": None, "filename": path})
+              return entries
+
+          def snapshot_immutable_hashes(root: pathlib.Path, exclusion_patterns: list) -> dict:
+              hashes = {}
+              for dirpath, dirnames, filenames in os.walk(root):
+                  dirnames[:] = sorted(d for d in dirnames if d != ".git")
+                  for name in sorted(filenames):
+                      full = pathlib.Path(dirpath) / name
+                      if full.is_symlink():
+                          continue
+                      rel = full.relative_to(root).as_posix()
+                      if any(path_matches(rel, pat) for pat in exclusion_patterns):
+                          hashes[rel] = hashlib.sha256(full.read_bytes()).hexdigest()
+              return hashes
+
+          def ensure_no_symlink_components(root: pathlib.Path, rel_path: str):
+              cur = root
+              for part in rel_path.split("/"):
+                  cur = cur / part
+                  if cur.is_symlink():
+                      raise RuntimeError(f"SYMLINK_COMPONENT_BLOCKED: {rel_path}")
+
+          def git_blob_mode_and_bytes(git_dir: str, rev: str, rel_path: str):
+              ls = subprocess.run(
+                  ["git", f"--git-dir={git_dir}", "ls-tree", "-z", rev, "--", rel_path],
+                  capture_output=True,
+                  check=True,
+              ).stdout
+              records = [r for r in ls.split(b"\x00") if r]
+              if len(records) != 1:
+                  raise RuntimeError(f"UNEXPECTED_LS_TREE_COUNT: {rel_path} ({len(records)})")
+              meta, _ = records[0].split(b"\t", 1)
+              mode = meta.decode("ascii").split(" ", 2)[0]
+              if mode not in ("100644", "100755"):
+                  raise RuntimeError(f"UNSAFE_GIT_MODE: {rel_path} mode={mode}")
+              blob = subprocess.run(
+                  ["git", f"--git-dir={git_dir}", "cat-file", "blob", f"{rev}:{rel_path}"],
+                  capture_output=True,
+                  check=True,
+              ).stdout
+              return mode, blob
+
+          main_dir = pathlib.Path(os.environ["MAIN_DIR"])
+          pr_git_dir = os.environ["PR_GIT_DIR"]
+          repo_full = os.environ["REPO_FULL_NAME"]
+          head_repo = os.environ["PR_HEAD_REPO"]
+          head_ref = os.environ["PR_HEAD_REF"]
+          diff_base_sha = os.environ["DIFF_BASE_SHA"]
+
+          # Verify zero secret/token variables leaked into verify-tests
+          forbidden_env_hits = []
+          for k, v in os.environ.items():
+              if not v:
+                  continue
+              ku = k.upper()
+              if ku in ("GITHUB_TOKEN", "GH_TOKEN", "SECRET") or any(
+                  tok in ku
+                  for tok in (
+                      "COMPOSIO",
+                      "API_KEY",
+                      "HMAC_KEY",
+                      "BOT_TOKEN",
+                      "WEBHOOK_URL",
+                      "_SECRET",
+                      "SECRET_",
+                      "SECRETS_",
+                  )
+              ):
+                  forbidden_env_hits.append(k)
+          if forbidden_env_hits:
+              print(f"SECRETLESS_INVARIANT_VIOLATION: {sorted(forbidden_env_hits)}", file=sys.stderr)
+              sys.exit(1)
+
+          manifest_file = main_dir / ".github" / "manifests" / "allowed_paths_schema.json"
+          if not manifest_file.is_file() or manifest_file.is_symlink():
+              print("MISSING_IMMUTABLE_MAIN_MANIFEST: .github/manifests/allowed_paths_schema.json", file=sys.stderr)
+              sys.exit(1)
+          manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+
+          if manifest.get("default_policy") != "deny":
+              print("INVALID_MANIFEST: default_policy must be 'deny'", file=sys.stderr)
+              sys.exit(1)
+          if not manifest.get("allow_fork_prs", False) and head_repo != repo_full:
+              print(f"FORK_PR_BLOCKED: {head_repo} != {repo_full}", file=sys.stderr)
+              sys.exit(1)
+
+          branch_scopes = manifest.get("branch_scopes", {})
+          if manifest.get("require_registered_branch_scope", True) and head_ref not in branch_scopes:
+              print(f"UNREGISTERED_BRANCH_SCOPE: {head_ref}", file=sys.stderr)
+              sys.exit(1)
+
+          allowed_patterns = branch_scopes.get(head_ref, {}).get("allowed_paths", [])
+          denied_patterns = manifest.get("global_denied_patterns", [])
+          exclusion_patterns = list(IMMUTABLE_EXCLUSION_PATTERNS) + list(
+              manifest.get("protected_owner_only_paths", [])
+          )
+
+          raw_diff = subprocess.run(
+              ["git", f"--git-dir={pr_git_dir}", "diff", "--name-status", "-M", "-z", diff_base_sha, "refs/heads/pr-head"],
+              capture_output=True,
+              check=True,
+          ).stdout
+          entries = parse_name_status_z(raw_diff)
+          if not entries:
+              print("EMPTY_PR_DIFF", file=sys.stderr)
+              sys.exit(1)
+
+          # Pre-overlay immutable baseline
+          baseline = snapshot_immutable_hashes(main_dir, exclusion_patterns)
+          pathlib.Path(os.environ["BASELINE_JSON"]).write_text(json.dumps(baseline, sort_keys=True), encoding="utf-8")
+
+          errors = []
+          overlaid = []
+          deleted = []
+          skipped_immutable = []
+
+          for entry in entries:
+              status = entry["status"]
+              fn = entry["filename"]
+              prev = entry["previous_filename"]
+              for p in [x for x in (fn, prev) if x is not None]:
+                  if not is_safe_repo_path(p):
+                      errors.append(f"UNSAFE_PATH: {p!r}")
+                  elif any(path_matches(p, d) for d in denied_patterns):
+                      errors.append(f"GLOBAL_DENY_MATCH: {p}")
+                  elif not any(path_matches(p, a) for a in allowed_patterns):
+                      errors.append(f"DIFF_SCOPE_VIOLATION: {p}")
+
+          if errors:
+              print(json.dumps({"passed": False, "errors": errors}, indent=2), file=sys.stderr)
+              sys.exit(1)
+
+          # Overlay ONLY diff-scope-approved, non-test, non-protected source files onto immutable main
+          for entry in entries:
+              status = entry["status"]
+              fn = entry["filename"]
+              prev = entry["previous_filename"]
+
+              if status == "R" and prev is not None:
+                  if any(path_matches(prev, pat) for pat in exclusion_patterns):
+                      skipped_immutable.append(f"rename-src:{prev}")
+                  else:
+                      ensure_no_symlink_components(main_dir, prev)
+                      old_target = main_dir / prev
+                      if old_target.exists():
+                          old_target.unlink()
+                          deleted.append(prev)
+
+              if any(path_matches(fn, pat) for pat in exclusion_patterns):
+                  skipped_immutable.append(fn)
+                  continue
+
+              ensure_no_symlink_components(main_dir, fn)
+              target = main_dir / fn
+              if status == "D":
+                  if target.exists():
+                      target.unlink()
+                      deleted.append(fn)
+              elif status in ("A", "M", "R", "C", "T"):
+                  mode, blob = git_blob_mode_and_bytes(pr_git_dir, "refs/heads/pr-head", fn)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(blob)
+                  os.chmod(target, 0o755 if mode == "100755" else 0o644)
+                  overlaid.append(fn)
+              else:
+                  raise RuntimeError(f"UNSUPPORTED_GIT_STATUS: {status} ({fn})")
+
+          # Verify immutable test suite & verifier harness were untouched byte-for-byte
+          after = snapshot_immutable_hashes(main_dir, exclusion_patterns)
+          if after != baseline:
+              print("IMMUTABLE_SUITE_TAMPERED: post-overlay hashes diverged from main baseline", file=sys.stderr)
+              sys.exit(1)
+
+          report = {
+              "passed_overlay_gate": True,
+              "secretless_verified": True,
+              "immutable_files_verified": len(baseline),
+              "overlaid_source_files": overlaid,
+              "deleted_source_files": deleted,
+              "skipped_immutable_files": skipped_immutable,
+          }
+          pathlib.Path(os.environ["OVERLAY_JSON"]).write_text(json.dumps(report, indent=2), encoding="utf-8")
+          print(json.dumps(report, indent=2))
+          PY
+
+          # 4. Install deterministic test dependencies strictly from immutable main
+          python3 -m venv "$VENV_DIR"
+          "$VENV_DIR/bin/python" -m pip install --quiet --disable-pip-version-check \
+            -r "$MAIN_DIR/requirements-dev.txt"
+          if [[ -f "$MAIN_DIR/requirements.txt" ]]; then
+            sed -e '/^requirements$/d' -e '/^github-client$/d' -e '/^[[:space:]]*$/d' \
+              "$MAIN_DIR/requirements.txt" > "$RUNNER_TEMP/main-requirements-clean.txt"
+            if [[ -s "$RUNNER_TEMP/main-requirements-clean.txt" ]]; then
+              "$VENV_DIR/bin/python" -m pip install --quiet --disable-pip-version-check \
+                -r "$RUNNER_TEMP/main-requirements-clean.txt"
+            fi
+          fi
+
+          # 5. Execute immutable main deterministic verifier harness & held-out suite
+          (
+            cd "$MAIN_DIR"
+            "$VENV_DIR/bin/python" harness-runner.py --test-suite
+            if [[ -d "$MAIN_DIR/tests/held_out" ]]; then
+              "$VENV_DIR/bin/python" -m pytest -p no:cacheprovider -q tests/held_out
+            fi
+          )
+
+          # 6. Post-test immutable baseline verification (detect test-time mutation of verifier files)
+          MAIN_DIR="$MAIN_DIR" BASELINE_JSON="$BASELINE_JSON" OVERLAY_JSON="$OVERLAY_JSON" \
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import sys
+
+          main_dir = pathlib.Path(os.environ["MAIN_DIR"])
+          baseline = json.loads(pathlib.Path(os.environ["BASELINE_JSON"]).read_text(encoding="utf-8"))
+          for rel, expected_hash in baseline.items():
+              p = main_dir / rel
+              if not p.is_file() or p.is_symlink():
+                  print(f"POST_TEST_IMMUTABLE_MISSING: {rel}", file=sys.stderr)
+                  sys.exit(1)
+              actual = hashlib.sha256(p.read_bytes()).hexdigest()
+              if actual != expected_hash:
+                  print(f"POST_TEST_IMMUTABLE_MUTATED: {rel}", file=sys.stderr)
+                  sys.exit(1)
+
+          report = json.loads(pathlib.Path(os.environ["OVERLAY_JSON"]).read_text(encoding="utf-8"))
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_summary:
+              with open(step_summary, "a", encoding="utf-8") as fh:
+                  fh.write("## Isolated Verifier — Job 1 (`verify-tests`)\n\n")
+                  fh.write("- Result: `PASS`\n")
+                  fh.write("- Permissions: `{}` (secretless)\n")
+                  fh.write(f"- Immutable baseline files verified: `{report['immutable_files_verified']}`\n")
+                  fh.write(f"- Overlaid non-test source files: `{len(report['overlaid_source_files'])}`\n")
+                  fh.write(f"- Skipped immutable/protected files: `{len(report['skipped_immutable_files'])}`\n")
+          PY
+
+  # Job 2: Zero PR code execution; primary-evidence verification strictly via gh api.
+  # - needs: verify-tests
+  # - NEVER checks out PR code, NEVER downloads Actions artifacts, NEVER executes PR files
+  # - Queries gh api directly for commit SHA, blob SHAs, live blob readbacks, CODEOWNERS,
+  #   and cross-checks Builder claims; fails with INTEGRITY_MISMATCH on any discrepancy.
+  verify-evidence:
+    name: verify-evidence
+    needs: verify-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Verify live PR commit, blob SHAs, readbacks, and Builder claims via gh api
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_FULL_NAME: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+
+          # Strict input validation (zero untrusted interpolation in shell)
+          if [[ ! "$REPO_FULL_NAME" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Invalid repository slug format"
+            exit 1
+          fi
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid PR number"
+            exit 1
+          fi
+          if [[ "$PR_BASE_REF" != "main" ]]; then
+            echo "::error::Unexpected base ref; expected main"
+            exit 1
+          fi
+          if [[ ! "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid PR base SHA"
+            exit 1
+          fi
+          if [[ ! "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid PR head SHA"
+            exit 1
+          fi
+          if [[ ! "$PR_HEAD_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Invalid PR head repo slug"
+            exit 1
+          fi
+
+          # Primary-evidence API readbacks only (zero checkout, zero artifact download, zero PR execution)
+          gh api "repos/${REPO_FULL_NAME}/pulls/${PR_NUMBER}" > "$RUNNER_TEMP/pr.json"
+          gh api "repos/${REPO_FULL_NAME}/pulls/${PR_NUMBER}/files" --paginate --slurp > "$RUNNER_TEMP/pr_files.json"
+          gh api "repos/${REPO_FULL_NAME}/pulls/${PR_NUMBER}/commits" --paginate --slurp > "$RUNNER_TEMP/pr_commits.json"
+          gh api "repos/${REPO_FULL_NAME}/git/commits/${PR_HEAD_SHA}" > "$RUNNER_TEMP/head_commit.json"
+          gh api "repos/${REPO_FULL_NAME}/contents/.github/manifests/allowed_paths_schema.json?ref=main" \
+            --jq '.content' | tr -d '\n' | base64 -d > "$RUNNER_TEMP/allowed_paths_schema.json"
+          gh api "repos/${REPO_FULL_NAME}/codeowners/errors?ref=${PR_HEAD_SHA}" > "$RUNNER_TEMP/codeowners_errors.json"
+
+          python3 - <<'PY'
+          import base64
+          import fnmatch
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          CLAIMS_RE = re.compile(
+              r"<!--\s*BUILDER_CLAIMS_START\s*-->(.*?)<!--\s*BUILDER_CLAIMS_END\s*-->",
+              re.DOTALL,
+          )
+          HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+          HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+          def is_safe_repo_path(path: str) -> bool:
+              if not isinstance(path, str) or not path:
+                  return False
+              if "\x00" in path or "\\" in path or path.startswith("/"):
+                  return False
+              parts = path.split("/")
+              if any(p == "" or p == "." or p == ".." for p in parts):
+                  return False
+              return True
+
+          def match_segments(path_parts, pat_parts) -> bool:
+              if not pat_parts:
+                  return not path_parts
+              head = pat_parts[0]
+              if head == "**":
+                  return match_segments(path_parts, pat_parts[1:]) or (
+                      bool(path_parts) and match_segments(path_parts[1:], pat_parts)
+                  )
+              if not path_parts:
+                  return False
+              if fnmatch.fnmatchcase(path_parts[0], head):
+                  return match_segments(path_parts[1:], pat_parts[1:])
+              return False
+
+          def path_matches(path: str, pattern: str) -> bool:
+              return match_segments(path.split("/"), pattern.split("/"))
+
+          def fetch_live_blob(repo_full: str, sha: str) -> bytes:
+              if not HEX40_RE.match(sha or ""):
+                  raise ValueError(f"INVALID_BLOB_SHA: {sha!r}")
+              proc = subprocess.run(
+                  ["gh", "api", f"repos/{repo_full}/git/blobs/{sha}"],
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              )
+              payload = json.loads(proc.stdout)
+              if payload.get("encoding") != "base64":
+                  raise ValueError(f"UNEXPECTED_BLOB_ENCODING: {payload.get('encoding')!r}")
+              return base64.b64decode(payload["content"])
+
+          def verify_evidence(
+              *,
+              repo_full: str,
+              event_base_sha: str,
+              event_head_ref: str,
+              event_head_sha: str,
+              event_head_repo: str,
+              pr: dict,
+              pr_files: list,
+              pr_commits: list,
+              head_commit: dict,
+              manifest: dict,
+              codeowners_errors: dict,
+              blob_fetcher,
+          ):
+              mismatches = []
+              live_head = pr.get("head", {})
+              live_base = pr.get("base", {})
+              live_head_sha = live_head.get("sha", "")
+              live_base_sha = live_base.get("sha", "")
+              live_head_ref = live_head.get("ref", "")
+              live_head_repo = (live_head.get("repo") or {}).get("full_name", "")
+
+              # 1. Live PR & commit SHA integrity
+              if pr.get("state") != "open":
+                  mismatches.append(f"INTEGRITY_MISMATCH: PR_STATE_NOT_OPEN ({pr.get('state')!r})")
+              if live_base.get("ref") != "main":
+                  mismatches.append(f"INTEGRITY_MISMATCH: BASE_REF_MISMATCH ({live_base.get('ref')!r})")
+              if live_head_sha != event_head_sha:
+                  mismatches.append(
+                      f"INTEGRITY_MISMATCH: HEAD_SHA_DRIFT (event={event_head_sha} live={live_head_sha})"
+                  )
+              if live_head_ref != event_head_ref:
+                  mismatches.append(
+                      f"INTEGRITY_MISMATCH: HEAD_REF_MISMATCH (event={event_head_ref!r} live={live_head_ref!r})"
+                  )
+              if live_head_repo != event_head_repo:
+                  mismatches.append(
+                      f"INTEGRITY_MISMATCH: HEAD_REPO_MISMATCH (event={event_head_repo!r} live={live_head_repo!r})"
+                  )
+              if not pr_commits:
+                  mismatches.append("INTEGRITY_MISMATCH: EMPTY_PR_COMMITS")
+              elif pr_commits[-1].get("sha") != live_head_sha:
+                  mismatches.append(
+                      f"INTEGRITY_MISMATCH: TIP_COMMIT_SHA_MISMATCH (tip={pr_commits[-1].get('sha')} live={live_head_sha})"
+                  )
+              if head_commit.get("sha") != live_head_sha:
+                  mismatches.append(
+                      f"INTEGRITY_MISMATCH: GIT_COMMIT_OBJECT_MISMATCH (obj={head_commit.get('sha')} live={live_head_sha})"
+                  )
+              tree_sha = (head_commit.get("tree") or {}).get("sha", "")
+              if not HEX40_RE.match(tree_sha):
+                  mismatches.append(f"INTEGRITY_MISMATCH: INVALID_TREE_SHA ({tree_sha!r})")
+
+              # 2. Independent manifest & diff-scope re-verification (never trusting verify-tests)
+              if manifest.get("default_policy") != "deny":
+                  mismatches.append("INTEGRITY_MISMATCH: INVALID_MANIFEST_DEFAULT_POLICY")
+              if not manifest.get("allow_fork_prs", False) and live_head_repo != repo_full:
+                  mismatches.append(f"INTEGRITY_MISMATCH: FORK_PR_BLOCKED ({live_head_repo} != {repo_full})")
+              branch_scopes = manifest.get("branch_scopes", {})
+              if manifest.get("require_registered_branch_scope", True) and live_head_ref not in branch_scopes:
+                  mismatches.append(f"INTEGRITY_MISMATCH: UNREGISTERED_BRANCH_SCOPE ({live_head_ref!r})")
+              allowed_patterns = branch_scopes.get(live_head_ref, {}).get("allowed_paths", [])
+              denied_patterns = manifest.get("global_denied_patterns", [])
+
+              if not pr_files:
+                  mismatches.append("INTEGRITY_MISMATCH: EMPTY_PR_FILES")
+
+              # 3. Live git blob SHA & SHA-256 readback for every changed file
+              live_blobs = {}
+              live_sha256s = {}
+              live_sizes = {}
+              live_paths = set()
+
+              for entry in pr_files:
+                  fn = entry.get("filename")
+                  prev = entry.get("previous_filename")
+                  status = entry.get("status")
+                  reported_sha = entry.get("sha", "")
+
+                  for p in [x for x in (fn, prev) if x is not None]:
+                      if not is_safe_repo_path(p):
+                          mismatches.append(f"INTEGRITY_MISMATCH: UNSAFE_PATH ({p!r})")
+                          continue
+                      if any(path_matches(p, d) for d in denied_patterns):
+                          mismatches.append(f"INTEGRITY_MISMATCH: GLOBAL_DENY_MATCH ({p})")
+                      elif not any(path_matches(p, a) for a in allowed_patterns):
+                          mismatches.append(f"INTEGRITY_MISMATCH: DIFF_SCOPE_VIOLATION ({p})")
+
+                  if isinstance(fn, str):
+                      live_paths.add(fn)
+
+                  if status == "removed":
+                      continue
+
+                  try:
+                      raw = blob_fetcher(repo_full, reported_sha)
+                  except Exception as exc:
+                      mismatches.append(f"INTEGRITY_MISMATCH: BLOB_READBACK_FAILED ({fn}: {exc})")
+                      continue
+
+                  git_header = f"blob {len(raw)}\x00".encode("ascii")
+                  recomputed_git_sha = hashlib.sha1(git_header + raw).hexdigest()
+                  if recomputed_git_sha != reported_sha:
+                      mismatches.append(
+                          f"INTEGRITY_MISMATCH: BLOB_SHA_READBACK_MISMATCH ({fn}: reported={reported_sha} recomputed={recomputed_git_sha})"
+                      )
+                  live_blobs[fn] = recomputed_git_sha
+                  live_sha256s[fn] = hashlib.sha256(raw).hexdigest()
+                  live_sizes[fn] = len(raw)
+
+              # 4. Live CODEOWNERS parser verification at exact PR_HEAD_SHA
+              co_errs = codeowners_errors.get("errors")
+              if not isinstance(co_errs, list) or len(co_errs) > 0:
+                  mismatches.append(f"INTEGRITY_MISMATCH: CODEOWNERS_PARSE_ERRORS ({co_errs!r})")
+
+              # 5. Cross-check structured Builder claims in PR body against live API readbacks
+              body = pr.get("body") or ""
+              match = CLAIMS_RE.search(body)
+              claims_checked = False
+              if match is None:
+                  if manifest.get("require_builder_claims", False):
+                      mismatches.append("INTEGRITY_MISMATCH: MISSING_BUILDER_CLAIMS")
+              else:
+                  claims_checked = True
+                  try:
+                      claims = json.loads(match.group(1).strip())
+                      if not isinstance(claims, dict):
+                          raise ValueError("claims root must be a JSON object")
+                  except Exception as exc:
+                      mismatches.append(f"INTEGRITY_MISMATCH: MALFORMED_BUILDER_CLAIMS ({exc})")
+                      claims = None
+
+                  if claims is not None:
+                      claimed_head = claims.get("head_sha", claims.get("head_commit_sha"))
+                      if claimed_head is not None and claimed_head != live_head_sha:
+                          mismatches.append(
+                              f"INTEGRITY_MISMATCH: CLAIMED_HEAD_SHA_MISMATCH (claimed={claimed_head} live={live_head_sha})"
+                          )
+
+                      claimed_base = claims.get("base_sha", claims.get("base_commit_sha"))
+                      if claimed_base is not None and claimed_base != live_base_sha:
+                          mismatches.append(
+                              f"INTEGRITY_MISMATCH: CLAIMED_BASE_SHA_MISMATCH (claimed={claimed_base} live={live_base_sha})"
+                          )
+
+                      claimed_files = claims.get("files", claims.get("changed_files"))
+                      if claimed_files is not None:
+                          if not isinstance(claimed_files, list) or set(claimed_files) != live_paths:
+                              mismatches.append(
+                                  f"INTEGRITY_MISMATCH: CLAIMED_FILE_SET_MISMATCH (claimed={sorted(claimed_files) if isinstance(claimed_files, list) else claimed_files!r} live={sorted(live_paths)})"
+                              )
+
+                      claimed_blobs = claims.get("git_blob_shas")
+                      if claimed_blobs is not None:
+                          if not isinstance(claimed_blobs, dict):
+                              mismatches.append("INTEGRITY_MISMATCH: INVALID_CLAIMED_BLOB_SHAS")
+                          else:
+                              if set(claimed_blobs.keys()) != set(live_blobs.keys()):
+                                  mismatches.append(
+                                      f"INTEGRITY_MISMATCH: CLAIMED_BLOB_KEYS_MISMATCH (claimed={sorted(claimed_blobs.keys())} live={sorted(live_blobs.keys())})"
+                                  )
+                              for p, c_sha in claimed_blobs.items():
+                                  l_sha = live_blobs.get(p)
+                                  if c_sha != l_sha:
+                                      mismatches.append(
+                                          f"INTEGRITY_MISMATCH: CLAIMED_BLOB_SHA_MISMATCH ({p}: claimed={c_sha} live={l_sha})"
+                                      )
+
+                      claimed_sha256s = claims.get("sha256s")
+                      if claimed_sha256s is not None:
+                          if not isinstance(claimed_sha256s, dict):
+                              mismatches.append("INTEGRITY_MISMATCH: INVALID_CLAIMED_SHA256S")
+                          else:
+                              for p, c_h in claimed_sha256s.items():
+                                  l_h = live_sha256s.get(p)
+                                  if not isinstance(c_h, str) or not HEX64_RE.match(c_h.lower()) or c_h.lower() != l_h:
+                                      mismatches.append(
+                                          f"INTEGRITY_MISMATCH: CLAIMED_SHA256_MISMATCH ({p}: claimed={c_h} live={l_h})"
+                                      )
+
+                      claimed_sizes = claims.get("byte_sizes")
+                      if claimed_sizes is not None:
+                          if not isinstance(claimed_sizes, dict):
+                              mismatches.append("INTEGRITY_MISMATCH: INVALID_CLAIMED_BYTE_SIZES")
+                          else:
+                              for p, c_sz in claimed_sizes.items():
+                                  l_sz = live_sizes.get(p)
+                                  if c_sz != l_sz:
+                                      mismatches.append(
+                                          f"INTEGRITY_MISMATCH: CLAIMED_BYTE_SIZE_MISMATCH ({p}: claimed={c_sz} live={l_sz})"
+                                      )
+
+              report = {
+                  "passed": len(mismatches) == 0,
+                  "pr_number": pr.get("number"),
+                  "base_sha": live_base_sha,
+                  "head_ref": live_head_ref,
+                  "head_sha": live_head_sha,
+                  "commit_tree_sha": tree_sha,
+                  "verified_file_count": len(live_paths),
+                  "verified_git_blob_shas": live_blobs,
+                  "verified_sha256s": live_sha256s,
+                  "verified_byte_sizes": live_sizes,
+                  "builder_claims_checked": claims_checked,
+                  "mismatches": mismatches,
+              }
+              return len(mismatches) == 0, report
+
+          def flatten_pages(data):
+              if not isinstance(data, list):
+                  return []
+              out = []
+              for item in data:
+                  if isinstance(item, list):
+                      out.extend(item)
+                  else:
+                      out.append(item)
+              return out
+
+          runner_temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          ok, report = verify_evidence(
+              repo_full=os.environ["REPO_FULL_NAME"],
+              event_base_sha=os.environ["PR_BASE_SHA"],
+              event_head_ref=os.environ["PR_HEAD_REF"],
+              event_head_sha=os.environ["PR_HEAD_SHA"],
+              event_head_repo=os.environ["PR_HEAD_REPO"],
+              pr=json.loads((runner_temp / "pr.json").read_text(encoding="utf-8")),
+              pr_files=flatten_pages(json.loads((runner_temp / "pr_files.json").read_text(encoding="utf-8"))),
+              pr_commits=flatten_pages(json.loads((runner_temp / "pr_commits.json").read_text(encoding="utf-8"))),
+              head_commit=json.loads((runner_temp / "head_commit.json").read_text(encoding="utf-8")),
+              manifest=json.loads((runner_temp / "allowed_paths_schema.json").read_text(encoding="utf-8")),
+              codeowners_errors=json.loads((runner_temp / "codeowners_errors.json").read_text(encoding="utf-8")),
+              blob_fetcher=fetch_live_blob,
+          )
+          print(json.dumps(report, indent=2))
+
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_summary:
+              with open(step_summary, "a", encoding="utf-8") as fh:
+                  fh.write("## Isolated Verifier — Job 2 (`verify-evidence`)\n\n")
+                  fh.write(f"- Result: `{'PASS' if ok else 'INTEGRITY_MISMATCH'}`\n")
+                  fh.write("- Checkout / PR code execution: `NONE` (API readbacks only)\n")
+                  fh.write(f"- Head SHA: `{report['head_sha']}`\n")
+                  fh.write(f"- Verified blobs: `{len(report['verified_git_blob_shas'])}`\n")
+                  fh.write(f"- Builder claims checked: `{report['builder_claims_checked']}`\n")
+                  if report["mismatches"]:
+                      fh.write("\n### Integrity Mismatches\n")
+                      for m in report["mismatches"]:
+                          fh.write(f"- `{m}`\n")
+
+          sys.exit(0 if ok else 1)
+          PY

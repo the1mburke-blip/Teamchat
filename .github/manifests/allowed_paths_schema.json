@@ -1,0 +1,48 @@
+{
+  "schema_version": "1.0.0",
+  "task_id": "HARDEN-GH-COMP-20261219-01",
+  "default_policy": "deny",
+  "allow_fork_prs": false,
+  "require_registered_branch_scope": true,
+  "global_denied_patterns": [
+    "**/.env",
+    "**/.env.*",
+    "**/*.pem",
+    "**/*.key",
+    "**/*.p12",
+    "**/.credentials.yaml"
+  ],
+  "protected_owner_only_paths": [
+    ".github/**",
+    "policies/composio-exec/**",
+    "dsh/state_write_gate.py",
+    "dsh/execution_integrity.py",
+    "harness_runner.py",
+    "harness-runner.py",
+    "docker/verify-and-test.py",
+    "triage_agent/policy.py",
+    "hooks/**",
+    "training/TASK_DELEGATION_TEMPLATE.json",
+    "scripts/policy_preflight.*"
+  ],
+  "branch_scopes": {
+    "hardening/github-composio-controls-20261219": {
+      "task_id": "HARDEN-GH-COMP-20261219-01",
+      "owner": "the1mburke-blip",
+      "allowed_paths": [
+        ".github/CODEOWNERS",
+        ".github/workflows/diff-scope-gate.yml",
+        ".github/workflows/isolated-verifier.yml",
+        ".github/workflows/exception-approval.yml",
+        ".github/workflows/risk-hmac-audit.yml",
+        ".github/workflows/weekly-hacker-fixer.yml",
+        ".github/manifests/allowed_paths_schema.json",
+        "training/TASK_DELEGATION_TEMPLATE.json",
+        "policies/composio-exec/**",
+        "scripts/policy_preflight.*",
+        "docs/HARDENING_RUNBOOK.md",
+        "TRAINING_MATRIX.md"
+      ]
+    }
+  }
+}
