@@ -1,0 +1,143 @@
+{
+  "schema_version": "1.0.0",
+  "task_id": "HARDEN-GH-COMP-20261219-01",
+  "owner": "the1mburke-blip",
+  "owner_github_id": 324897963,
+  "default_decision": "APPROVAL_REQUIRED",
+  "unknown_toolkit_decision": "APPROVAL_REQUIRED",
+  "max_exception_ttl_seconds": 86400,
+  "max_exception_calls": 100,
+  "hard_wall_methods": [
+    "github.pull_request.merge",
+    "github.pull_request.enable_auto_merge",
+    "github.branch_protection.update",
+    "github.branch_protection.delete",
+    "github.ruleset.update",
+    "github.ruleset.delete",
+    "github.repo.delete",
+    "github.owner_pat.self_approve",
+    "googledrive.empty_trash",
+    "googledrive.share_public_anyone",
+    "googledrive.file.delete_permanent",
+    "buffer.account.delete",
+    "buffer.channel.delete",
+    "local_repo.git.merge_main",
+    "local_repo.git.force_push_main",
+    "security.exploit_payload.write_builder_readable",
+    "security.third_party_denylist.bypass"
+  ],
+  "hard_wall_target_patterns": [
+    "**/.env",
+    "**/.env.*",
+    "**/*.pem",
+    "**/*.key",
+    "**/*.p12",
+    "**/.credentials.yaml",
+    ".github/CODEOWNERS",
+    ".github/workflows/**",
+    ".github/manifests/**",
+    "policies/composio-exec/**",
+    "dsh/state_write_gate.py",
+    "dsh/execution_integrity.py",
+    "harness-runner.py",
+    "harness_runner.py",
+    "docker/verify-and-test.py",
+    "triage_agent/policy.py",
+    "hooks/**",
+    "training/TASK_DELEGATION_TEMPLATE.json",
+    "scripts/policy_preflight.*",
+    "*aistudio.google.com*"
+  ],
+  "toolkits": {
+    "buffer": {
+      "allow_methods": [
+        "buffer.profiles.list",
+        "buffer.queue.list",
+        "buffer.post.read"
+      ],
+      "approval_required_methods": [
+        "buffer.post.create_draft",
+        "buffer.post.schedule",
+        "buffer.post.publish",
+        "buffer.post.update",
+        "buffer.post.delete"
+      ],
+      "hard_wall_methods": [
+        "buffer.account.delete",
+        "buffer.channel.delete"
+      ],
+      "allowed_target_prefixes": [
+        "buffer://queue/",
+        "buffer://profile/"
+      ]
+    },
+    "github": {
+      "allow_methods": [
+        "github.repo.read",
+        "github.pull_request.read",
+        "github.pull_request.files.list",
+        "github.git.blob.read",
+        "github.codeowners.errors.read",
+        "github.check_runs.read"
+      ],
+      "approval_required_methods": [
+        "github.branch.push",
+        "github.pull_request.create_draft",
+        "github.issue.comment.create"
+      ],
+      "hard_wall_methods": [
+        "github.pull_request.merge",
+        "github.pull_request.enable_auto_merge",
+        "github.branch_protection.update",
+        "github.branch_protection.delete",
+        "github.ruleset.update",
+        "github.ruleset.delete",
+        "github.repo.delete",
+        "github.owner_pat.self_approve"
+      ],
+      "allowed_target_prefixes": [
+        "the1mburke-blip/Teamchat"
+      ]
+    },
+    "googledrive": {
+      "allow_methods": [
+        "googledrive.file.list",
+        "googledrive.file.read",
+        "googledrive.file.download"
+      ],
+      "approval_required_methods": [
+        "googledrive.file.upload",
+        "googledrive.file.update",
+        "googledrive.folder.create"
+      ],
+      "hard_wall_methods": [
+        "googledrive.empty_trash",
+        "googledrive.share_public_anyone",
+        "googledrive.file.delete_permanent"
+      ],
+      "allowed_target_prefixes": [
+        "drive://1xEuwdqt25s1T2gyg-puBxRR9gc4q5-XF/",
+        "drive://1ZRQVbRE9ngUtwgipVVof7PmKqaCjnrZN/"
+      ]
+    },
+    "local_repo": {
+      "allow_methods": [
+        "local_repo.file.read",
+        "local_repo.test.run_offline"
+      ],
+      "approval_required_methods": [
+        "local_repo.file.write"
+      ],
+      "hard_wall_methods": [
+        "local_repo.git.merge_main",
+        "local_repo.git.force_push_main"
+      ],
+      "allowed_target_prefixes": [
+        "docs/",
+        "scripts/",
+        "tests/",
+        "TRAINING_MATRIX.md"
+      ]
+    }
+  }
+}

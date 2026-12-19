@@ -1,0 +1,300 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/the1mburke-blip/Teamchat/policies/composio-exec/telemetry_schema.json",
+  "title": "Hardening Gate JSONL Telemetry Event Schema",
+  "description": "Append-only JSONL telemetry schema strictly separating denied, granted_exception, rule_bug, and allowed gate outcomes. Owner overrides (granted_exception) MUST NEVER be classified as false positives or rule_bug.",
+  "schema_version": "1.0.0",
+  "task_id": "HARDEN-GH-COMP-20261219-01",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "timestamp_utc",
+    "task_id",
+    "gate_name",
+    "decision",
+    "outcome_category",
+    "is_owner_override",
+    "counts_as_false_positive",
+    "toolkit",
+    "method",
+    "exact_target",
+    "policy_rule_id",
+    "reason_code",
+    "exception_hash",
+    "rule_bug_ref"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "event_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{8,128}$"
+    },
+    "timestamp_utc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{3,128}$"
+    },
+    "gate_name": {
+      "type": "string",
+      "enum": [
+        "diff_scope_gate",
+        "isolated_verifier",
+        "policy_preflight",
+        "exception_approval",
+        "risk_hmac_audit",
+        "composio_exec_gate"
+      ]
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "ALLOW",
+        "APPROVAL_REQUIRED",
+        "HARD_WALL"
+      ]
+    },
+    "outcome_category": {
+      "type": "string",
+      "enum": [
+        "denied",
+        "granted_exception",
+        "rule_bug",
+        "allowed"
+      ],
+      "description": "denied = blocked by policy/HARD_WALL; granted_exception = owner-approved scoped exception (NEVER a false positive); rule_bug = confirmed policy defect requiring rule fix; allowed = normal allowlist pass."
+    },
+    "is_owner_override": {
+      "type": "boolean"
+    },
+    "counts_as_false_positive": {
+      "type": "boolean",
+      "description": "True ONLY for confirmed rule_bug records. MUST be false for denied, allowed, and granted_exception (owner overrides)."
+    },
+    "toolkit": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "method": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "exact_target": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "policy_rule_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "reason_code": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "exception_hash": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "rule_bug_ref": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 3,
+      "maxLength": 128
+    },
+    "offline_verified": {
+      "type": "boolean"
+    }
+  },
+  "allOf": [
+    {
+      "description": "Owner-approved scoped exceptions MUST NOT be classified as false positives.",
+      "if": {
+        "required": ["outcome_category"],
+        "properties": {
+          "outcome_category": {
+            "const": "granted_exception"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "const": "ALLOW"
+          },
+          "is_owner_override": {
+            "const": true
+          },
+          "counts_as_false_positive": {
+            "const": false
+          },
+          "exception_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "rule_bug_ref": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "description": "Any owner override event is forbidden from counting as a false positive or rule_bug.",
+      "if": {
+        "required": ["is_owner_override"],
+        "properties": {
+          "is_owner_override": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "outcome_category": {
+            "const": "granted_exception"
+          },
+          "counts_as_false_positive": {
+            "const": false
+          }
+        }
+      }
+    },
+    {
+      "description": "Policy denials and HARD_WALL blocks are never false positives or owner overrides.",
+      "if": {
+        "required": ["outcome_category"],
+        "properties": {
+          "outcome_category": {
+            "const": "denied"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "APPROVAL_REQUIRED",
+              "HARD_WALL"
+            ]
+          },
+          "is_owner_override": {
+            "const": false
+          },
+          "counts_as_false_positive": {
+            "const": false
+          },
+          "rule_bug_ref": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "description": "Confirmed rule bugs require a non-null rule_bug_ref and cannot originate from owner overrides.",
+      "if": {
+        "required": ["outcome_category"],
+        "properties": {
+          "outcome_category": {
+            "const": "rule_bug"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "is_owner_override": {
+            "const": false
+          },
+          "counts_as_false_positive": {
+            "const": true
+          },
+          "rule_bug_ref": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128
+          },
+          "exception_hash": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "description": "Normal allowlist passes are never overrides or false positives.",
+      "if": {
+        "required": ["outcome_category"],
+        "properties": {
+          "outcome_category": {
+            "const": "allowed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "const": "ALLOW"
+          },
+          "is_owner_override": {
+            "const": false
+          },
+          "counts_as_false_positive": {
+            "const": false
+          },
+          "exception_hash": {
+            "type": "null"
+          },
+          "rule_bug_ref": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "description": "HARD_WALL decisions can never be granted an exception.",
+      "if": {
+        "required": ["decision"],
+        "properties": {
+          "decision": {
+            "const": "HARD_WALL"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "outcome_category": {
+            "const": "denied"
+          },
+          "is_owner_override": {
+            "const": false
+          },
+          "counts_as_false_positive": {
+            "const": false
+          },
+          "exception_hash": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ],
+  "x_metrics_aggregation_rules": {
+    "false_positive_numerator": "count(outcome_category == 'rule_bug')",
+    "owner_override_rate": "count(outcome_category == 'granted_exception') / count(outcome_category in ['denied', 'granted_exception'])",
+    "hard_wall_block_count": "count(decision == 'HARD_WALL')",
+    "forbidden_metric_conflation": "NEVER add granted_exception or denied counts into false_positive_numerator."
+  }
+}
