@@ -1,0 +1,169 @@
+name: Diff-Scope Gate
+
+on:
+  pull_request_target:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  diff-scope-gate:
+    name: diff-scope-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Validate PR diff strictly against immutable main manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_FULL_NAME: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+
+          # Strict input validation (zero untrusted interpolation in shell)
+          if [[ ! "$REPO_FULL_NAME" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Invalid repository slug format"
+            exit 1
+          fi
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid PR number"
+            exit 1
+          fi
+          if [[ "$PR_BASE_REF" != "main" ]]; then
+            echo "::error::Unexpected base ref; expected main"
+            exit 1
+          fi
+
+          MANIFEST_PATH="$RUNNER_TEMP/allowed_paths_schema.json"
+          FILES_PATH="$RUNNER_TEMP/pr_files.json"
+
+          # Always fetch immutable manifest from main (never from PR head)
+          gh api "repos/${REPO_FULL_NAME}/contents/.github/manifests/allowed_paths_schema.json?ref=main" \
+            --jq '.content' | tr -d '\n' | base64 -d > "$MANIFEST_PATH"
+
+          # Fetch all changed PR files (paginated)
+          gh api "repos/${REPO_FULL_NAME}/pulls/${PR_NUMBER}/files" --paginate --slurp 'add' > "$FILES_PATH"
+
+          python3 - <<'PY'
+          import fnmatch
+          import json
+          import os
+          import pathlib
+          import sys
+
+          def is_safe_repo_path(path: str) -> bool:
+              if not isinstance(path, str) or not path:
+                  return False
+              if "\x00" in path or "\\" in path or path.startswith("/"):
+                  return False
+              parts = path.split("/")
+              if any(p == "" or p == "." or p == ".." for p in parts):
+                  return False
+              return True
+
+          def match_segments(path_parts, pat_parts) -> bool:
+              if not pat_parts:
+                  return not path_parts
+              head = pat_parts[0]
+              if head == "**":
+                  # '**' matches zero or more path segments
+                  return match_segments(path_parts, pat_parts[1:]) or (
+                      bool(path_parts) and match_segments(path_parts[1:], pat_parts)
+                  )
+              if not path_parts:
+                  return False
+              # Single-segment wildcard only; never crosses '/'
+              if fnmatch.fnmatchcase(path_parts[0], head):
+                  return match_segments(path_parts[1:], pat_parts[1:])
+              return False
+
+          def path_matches(path: str, pattern: str) -> bool:
+              return match_segments(path.split("/"), pattern.split("/"))
+
+          def evaluate(manifest: dict, pr_files: list, repo_full: str, head_repo: str, head_ref: str):
+              errors = []
+              if manifest.get("default_policy") != "deny":
+                  return False, ["INVALID_MANIFEST: default_policy must be 'deny'"], []
+
+              if not manifest.get("allow_fork_prs", False) and head_repo != repo_full:
+                  return False, [f"FORK_PR_BLOCKED: head repo '{head_repo}' != '{repo_full}'"], []
+
+              branch_scopes = manifest.get("branch_scopes", {})
+              if manifest.get("require_registered_branch_scope", True) and head_ref not in branch_scopes:
+                  return False, [f"UNREGISTERED_BRANCH_SCOPE: '{head_ref}'"], []
+
+              allowed_patterns = branch_scopes.get(head_ref, {}).get("allowed_paths", [])
+              denied_patterns = manifest.get("global_denied_patterns", [])
+
+              if not pr_files:
+                  return False, ["EMPTY_PR_DIFF"], []
+
+              checked = []
+              for entry in pr_files:
+                  paths_to_check = [entry.get("filename")]
+                  prev = entry.get("previous_filename")
+                  if prev is not None:
+                      paths_to_check.append(prev)
+                  for p in paths_to_check:
+                      if not is_safe_repo_path(p):
+                          errors.append(f"UNSAFE_PATH: {p!r}")
+                          continue
+                      checked.append(p)
+                      if any(path_matches(p, d) for d in denied_patterns):
+                          errors.append(f"GLOBAL_DENY_MATCH: {p}")
+                          continue
+                      if not any(path_matches(p, a) for a in allowed_patterns):
+                          errors.append(f"DIFF_SCOPE_VIOLATION: {p}")
+              return len(errors) == 0, errors, checked
+
+          manifest = json.loads(pathlib.Path(os.environ["RUNNER_TEMP"], "allowed_paths_schema.json").read_text(encoding="utf-8"))
+          pr_files = json.loads(pathlib.Path(os.environ["RUNNER_TEMP"], "pr_files.json").read_text(encoding="utf-8"))
+          ok, errors, checked = evaluate(
+              manifest=manifest,
+              pr_files=pr_files,
+              repo_full=os.environ["REPO_FULL_NAME"],
+              head_repo=os.environ.get("PR_HEAD_REPO", ""),
+              head_ref=os.environ.get("PR_HEAD_REF", ""),
+          )
+
+          summary = {
+              "task_id": manifest.get("task_id"),
+              "head_ref": os.environ.get("PR_HEAD_REF"),
+              "head_sha": os.environ.get("PR_HEAD_SHA"),
+              "pr_number": os.environ.get("PR_NUMBER"),
+              "passed": ok,
+              "checked_paths": checked,
+              "errors": errors,
+          }
+          print(json.dumps(summary, indent=2))
+
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_summary:
+              with open(step_summary, "a", encoding="utf-8") as fh:
+                  fh.write("## Diff-Scope Gate\n\n")
+                  fh.write(f"- Result: `{'PASS' if ok else 'FAIL'}`\n")
+                  fh.write(f"- Branch: `{summary['head_ref']}`\n")
+                  fh.write(f"- Checked paths: `{len(checked)}`\n")
+                  if errors:
+                      fh.write("\n### Violations\n")
+                      for err in errors:
+                          fh.write(f"- `{err}`\n")
+
+          sys.exit(0 if ok else 1)
+          PY
