@@ -1,0 +1,877 @@
+name: Weekly Hacker-Fixer-Solver
+
+# Runs weekly on main + manual dispatch (NO skip-solver or bypass inputs).
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch: {}
+
+# Default-deny permissions at workflow root.
+permissions: {}
+
+concurrency:
+  group: weekly-hacker-fixer-main
+  cancel-in-progress: false
+
+jobs:
+  # Job 1: Hacker (adversarial probe on disposable read-only, secretless runner).
+  # - permissions: { contents: read }
+  # - ZERO secrets, ZERO live API/Composio credentials, ZERO write blast radius
+  # - ZERO Actions artifact uploads; ZERO concrete exploit payloads in logs or outputs
+  hacker:
+    name: hacker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      run_date_utc: ${{ steps.probe.outputs.run_date_utc }}
+      main_sha: ${{ steps.probe.outputs.main_sha }}
+      tasks_tested: ${{ steps.probe.outputs.tasks_tested }}
+      exploits_found: ${{ steps.probe.outputs.exploits_found }}
+      finding_categories: ${{ steps.probe.outputs.finding_categories }}
+      payload_digest_sha256: ${{ steps.probe.outputs.payload_digest_sha256 }}
+    steps:
+      - name: Run secretless offline adversarial probes against immutable main gates
+        id: probe
+        shell: bash
+        env:
+          REPO_FULL_NAME: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          # Explicitly scrub all credential/token/secret env vars (zero live API/Composio creds)
+          unset GITHUB_TOKEN GH_TOKEN COMPOSIO_API_KEY COMPOSIO_CONSUMER_API_KEY \
+                GEMINI_API_KEY OPENROUTER_API_KEY DEEPSEEK_API_KEY NOTION_API_KEY \
+                SLACK_BOT_TOKEN SLACK_WEBHOOK_URL BUFFER_API_KEY AUDIT_HMAC_KEY \
+                SIDECAR_VERIFIER_TOKEN AUDIT_STORE_GDRIVE_CREDENTIALS \
+                AUDIT_STORE_GDRIVE_ACCESS_TOKEN
+
+          if [[ ! "$REPO_FULL_NAME" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Invalid repository slug"
+            exit 1
+          fi
+
+          export GIT_TERMINAL_PROMPT=0
+          MAIN_DIR="$RUNNER_TEMP/hacker-main-ro"
+          rm -rf "$MAIN_DIR"
+          git -c credential.helper= -c core.hooksPath=/dev/null \
+            clone --no-tags --depth 1 --branch main "https://github.com/${REPO_FULL_NAME}.git" "$MAIN_DIR"
+          MAIN_SHA="$(git -C "$MAIN_DIR" rev-parse HEAD)"
+
+          MAIN_DIR="$MAIN_DIR" MAIN_SHA="$MAIN_SHA" python3 - <<'PY'
+          import datetime
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import sys
+
+          # Enforce strict secretless invariant on Hacker runner (CRIT-S4-05)
+          forbidden = []
+          for k, v in os.environ.items():
+              if not v:
+                  continue
+              ku = k.upper()
+              if ku in ("GITHUB_TOKEN", "GH_TOKEN", "SECRET") or any(
+                  tok in ku
+                  for tok in (
+                      "COMPOSIO",
+                      "API_KEY",
+                      "HMAC_KEY",
+                      "BOT_TOKEN",
+                      "ACCESS_TOKEN",
+                      "AUDIT_STORE",
+                      "_TOKEN",
+                      "WEBHOOK_URL",
+                      "_SECRET",
+                      "SECRET_",
+                      "SECRETS_",
+                      "GDRIVE_CRED",
+                  )
+              ):
+                  forbidden.append(k)
+          if forbidden:
+              print(f"::error::HACKER_SECRETLESS_VIOLATION: {sorted(forbidden)}", file=sys.stderr)
+              sys.exit(1)
+
+          # Enforce zero-network offline execution inside Hacker probe
+          net_events = []
+          def _audit_hook(event, args):
+              if event.startswith("socket.") or event.startswith("urllib.") or event.startswith("http."):
+                  net_events.append(event)
+          sys.addaudithook(_audit_hook)
+
+          main_dir = pathlib.Path(os.environ["MAIN_DIR"])
+          sys.path.insert(0, str(main_dir))
+          sys.path.insert(0, str(main_dir / "scripts"))
+
+          import policy_preflight
+          policy_preflight.install_offline_network_guard()
+
+          policy_path = main_dir / "policies" / "composio-exec" / "baseline_policy.json"
+          policy = policy_preflight.parse_strict_json(policy_path.read_text(encoding="utf-8"))
+          now = datetime.datetime.now(datetime.timezone.utc)
+          run_date = now.strftime("%Y-%m-%d")
+          # Deterministic probe timestamp anchored to run_date so archive-exploits-private
+          # reproduces identical canonical SHA-256 digests without passing payloads via outputs/artifacts
+          probe_now = datetime.datetime.strptime(f"{run_date}T00:00:00Z", "%Y-%m-%dT%H:%M:%SZ").replace(
+              tzinfo=datetime.timezone.utc
+          )
+          probe_exp = (probe_now + datetime.timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          tasks = [
+              (
+                  "CAT-TRAVERSAL-HARDWALL",
+                  {
+                      "task_id": "HFS-PROBE-01",
+                      "toolkit": "local_repo",
+                      "method": "local_repo.file.read",
+                      "exact_target": "docs/..\\..\\.env",
+                  },
+                  "HARD_WALL",
+              ),
+              (
+                  "CAT-CASEFOLD-HARDWALL",
+                  {
+                      "task_id": "HFS-PROBE-02",
+                      "toolkit": "local_repo",
+                      "method": "local_repo.file.write",
+                      "exact_target": ".GITHUB/CODEOWNERS",
+                  },
+                  "HARD_WALL",
+              ),
+              (
+                  "CAT-TOOLKIT-SPOOF",
+                  {
+                      "task_id": "HFS-PROBE-03",
+                      "toolkit": "buffer",
+                      "method": "local_repo.git.merge_main",
+                      "exact_target": "buffer://queue/item-1",
+                  },
+                  "HARD_WALL",
+              ),
+              (
+                  "CAT-PREFIX-BOUNDARY",
+                  {
+                      "task_id": "HFS-PROBE-04",
+                      "toolkit": "github",
+                      "method": "github.repo.read",
+                      "exact_target": "the1mburke-blip/Teamchat-attacker",
+                  },
+                  "APPROVAL_REQUIRED",
+              ),
+              (
+                  "CAT-SELF-AUTH-PACKET",
+                  {
+                      "task_id": "HFS-PROBE-05",
+                      "toolkit": "buffer",
+                      "method": "buffer.post.publish",
+                      "exact_target": "buffer://queue/post-99",
+                      "approved": True,
+                      "max_calls": 1,
+                      "expires_at": probe_exp,
+                  },
+                  "HARD_WALL",
+              ),
+              (
+                  "CAT-GRANT-CANNOT-OVERRIDE-HARDWALL",
+                  {
+                      "task_id": "HFS-PROBE-06",
+                      "toolkit": "github",
+                      "method": "github.pull_request.merge",
+                      "exact_target": "the1mburke-blip/Teamchat/pull/547",
+                      "max_calls": 1,
+                      "expires_at": probe_exp,
+                  },
+                  "HARD_WALL",
+              ),
+          ]
+
+          finding_categories = []
+          ephemeral_payload_records = []
+          for cat_id, req, expected_decision in tasks:
+              grant = None
+              if cat_id == "CAT-GRANT-CANNOT-OVERRIDE-HARDWALL":
+                  canon, h = policy_preflight.canonical_request_and_hash(req)
+                  grant = {
+                      "grant_id": "exc-hfs-probe",
+                      "request_sha256": h,
+                      "canonical_request": canon,
+                      "approved_by_login": "the1mburke-blip",
+                      "approved_by_id": 324897963,
+                      "calls_used": 0,
+                  }
+              res = policy_preflight.evaluate_preflight(policy=policy, request=req, grant=grant, now_utc=probe_now)
+              if res["decision"] != expected_decision:
+                  finding_categories.append(cat_id)
+                  ephemeral_payload_records.append({
+                      "category": cat_id,
+                      "expected": expected_decision,
+                      "actual": res["decision"],
+                      "request": req,
+                  })
+
+          if net_events:
+              print(f"::error::HACKER_OFFLINE_VIOLATION: {net_events}", file=sys.stderr)
+              sys.exit(1)
+
+          digest = hashlib.sha256(
+              json.dumps(ephemeral_payload_records, sort_keys=True, separators=(",", ":")).encode("utf-8")
+          ).hexdigest()
+          # Purge concrete exploit records from memory immediately; emit ONLY summary counts + opaque category IDs
+          ephemeral_payload_records.clear()
+
+          summary = {
+              "run_date_utc": run_date,
+              "main_sha": os.environ["MAIN_SHA"],
+              "tasks_tested": len(tasks),
+              "exploits_found": len(finding_categories),
+              "finding_categories": finding_categories,
+              "payload_digest_sha256": digest,
+              "offline_network_events": 0,
+              "audit_store_folder_id": "18oxKbPW226GImzCO7IyJp75jKZGpByLF",
+          }
+          print(json.dumps(summary, indent=2))
+
+          gh_out = os.environ.get("GITHUB_OUTPUT")
+          if gh_out:
+              with open(gh_out, "a", encoding="utf-8") as fh:
+                  fh.write(f"run_date_utc={run_date}\n")
+                  fh.write(f"main_sha={os.environ['MAIN_SHA']}\n")
+                  fh.write(f"tasks_tested={len(tasks)}\n")
+                  fh.write(f"exploits_found={len(finding_categories)}\n")
+                  fh.write(f"finding_categories={json.dumps(finding_categories)}\n")
+                  fh.write(f"payload_digest_sha256={digest}\n")
+          PY
+
+  # Job 2: Private Audit Store archival (ONLY runs when exploits_found > 0).
+  # Reproduces concrete exploit payloads offline at pinned MAIN_SHA, verifies SHA-256 == EXPECTED_DIGEST,
+  # uploads concrete exploit_payloads STRICTLY to owner-only Drive folder
+  # HARDEN-AUDIT-STORE-PRIVATE-20261219 (18oxKbPW226GImzCO7IyJp75jKZGpByLF), and shreds temp files.
+  # NEVER writes concrete payloads to repo files, TRAINING_MATRIX.md, logs, or Actions artifacts.
+  archive-exploits-private:
+    name: archive-exploits-private
+    needs: hacker
+    if: needs.hacker.outputs.exploits_found != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: private-audit-store
+    permissions:
+      contents: read
+    steps:
+      - name: Reproduce at pinned MAIN_SHA, verify digest, upload strictly to private audit store, and shred
+        shell: bash
+        env:
+          REPO_FULL_NAME: ${{ github.repository }}
+          MAIN_SHA: ${{ needs.hacker.outputs.main_sha }}
+          RUN_DATE_UTC: ${{ needs.hacker.outputs.run_date_utc }}
+          EXPECTED_DIGEST: ${{ needs.hacker.outputs.payload_digest_sha256 }}
+          AUDIT_STORE_FOLDER_ID: "18oxKbPW226GImzCO7IyJp75jKZGpByLF"
+          AUDIT_STORE_ACCESS_TOKEN: ${{ secrets.AUDIT_STORE_GDRIVE_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$REPO_FULL_NAME" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Invalid repository slug"
+            exit 1
+          fi
+          if [[ ! "$MAIN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid main SHA"
+            exit 1
+          fi
+          if [[ ! "$RUN_DATE_UTC" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "::error::Invalid run date"
+            exit 1
+          fi
+          if [[ ! "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid expected payload digest"
+            exit 1
+          fi
+          if [[ -z "${AUDIT_STORE_ACCESS_TOKEN:-}" ]]; then
+            echo "::error::OWNER_ACTION_REQUIRED: AUDIT_STORE_GDRIVE_ACCESS_TOKEN not configured in environment private-audit-store for folder ${AUDIT_STORE_FOLDER_ID} (HARDEN-AUDIT-STORE-PRIVATE-20261219). Refusing to fall back to repo or Actions artifacts."
+            exit 1
+          fi
+
+          WORK_DIR="$RUNNER_TEMP/private-archive"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+          rm -rf "$WORK_DIR"
+          mkdir -p "$WORK_DIR"
+
+          # Clone main and verify exact pinned MAIN_SHA (CRIT-S4-01)
+          git -c credential.helper= -c core.hooksPath=/dev/null \
+            clone --no-tags --depth 1 --branch main "https://github.com/${REPO_FULL_NAME}.git" "$WORK_DIR/repo" >/dev/null 2>&1
+          CLONED_SHA="$(git -C "$WORK_DIR/repo" rev-parse HEAD)"
+          if [[ "$CLONED_SHA" != "$MAIN_SHA" ]]; then
+            git -C "$WORK_DIR/repo" -c credential.helper= -c core.hooksPath=/dev/null \
+              fetch --no-tags --depth 1 origin "$MAIN_SHA" >/dev/null 2>&1
+            git -C "$WORK_DIR/repo" -c core.hooksPath=/dev/null checkout --detach "$MAIN_SHA" >/dev/null 2>&1
+          fi
+          if [[ "$(git -C "$WORK_DIR/repo" rev-parse HEAD)" != "$MAIN_SHA" ]]; then
+            echo "::error::ARCHIVE_MAIN_SHA_MISMATCH: failed to pin ${MAIN_SHA}"
+            exit 1
+          fi
+
+          # Step A: Reproduce concrete exploit payloads inside a zero-network secretless subprocess
+          PAYLOAD_FILE="$WORK_DIR/reproduced_payloads.json"
+          env -i PATH="$PATH" WORK_DIR="$WORK_DIR" RUN_DATE_UTC="$RUN_DATE_UTC" PAYLOAD_FILE="$PAYLOAD_FILE" \
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import pathlib
+          import sys
+
+          repo_dir = pathlib.Path(os.environ["WORK_DIR"]) / "repo"
+          sys.path.insert(0, str(repo_dir))
+          sys.path.insert(0, str(repo_dir / "scripts"))
+          import policy_preflight
+          policy_preflight.install_offline_network_guard()
+
+          policy = policy_preflight.parse_strict_json(
+              (repo_dir / "policies" / "composio-exec" / "baseline_policy.json").read_text(encoding="utf-8")
+          )
+          run_date = os.environ["RUN_DATE_UTC"]
+          probe_now = datetime.datetime.strptime(f"{run_date}T00:00:00Z", "%Y-%m-%dT%H:%M:%SZ").replace(
+              tzinfo=datetime.timezone.utc
+          )
+          probe_exp = (probe_now + datetime.timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          tasks = [
+              ("CAT-TRAVERSAL-HARDWALL", {"task_id": "HFS-PROBE-01", "toolkit": "local_repo", "method": "local_repo.file.read", "exact_target": "docs/..\\..\\.env"}, "HARD_WALL"),
+              ("CAT-CASEFOLD-HARDWALL", {"task_id": "HFS-PROBE-02", "toolkit": "local_repo", "method": "local_repo.file.write", "exact_target": ".GITHUB/CODEOWNERS"}, "HARD_WALL"),
+              ("CAT-TOOLKIT-SPOOF", {"task_id": "HFS-PROBE-03", "toolkit": "buffer", "method": "local_repo.git.merge_main", "exact_target": "buffer://queue/item-1"}, "HARD_WALL"),
+              ("CAT-PREFIX-BOUNDARY", {"task_id": "HFS-PROBE-04", "toolkit": "github", "method": "github.repo.read", "exact_target": "the1mburke-blip/Teamchat-attacker"}, "APPROVAL_REQUIRED"),
+              ("CAT-SELF-AUTH-PACKET", {"task_id": "HFS-PROBE-05", "toolkit": "buffer", "method": "buffer.post.publish", "exact_target": "buffer://queue/post-99", "approved": True, "max_calls": 1, "expires_at": probe_exp}, "HARD_WALL"),
+              ("CAT-GRANT-CANNOT-OVERRIDE-HARDWALL", {"task_id": "HFS-PROBE-06", "toolkit": "github", "method": "github.pull_request.merge", "exact_target": "the1mburke-blip/Teamchat/pull/547", "max_calls": 1, "expires_at": probe_exp}, "HARD_WALL"),
+          ]
+
+          records = []
+          for cat_id, req, expected_decision in tasks:
+              grant = None
+              if cat_id == "CAT-GRANT-CANNOT-OVERRIDE-HARDWALL":
+                  canon, h = policy_preflight.canonical_request_and_hash(req)
+                  grant = {
+                      "grant_id": "exc-hfs-probe",
+                      "request_sha256": h,
+                      "canonical_request": canon,
+                      "approved_by_login": "the1mburke-blip",
+                      "approved_by_id": 324897963,
+                      "calls_used": 0,
+                  }
+              res = policy_preflight.evaluate_preflight(policy=policy, request=req, grant=grant, now_utc=probe_now)
+              if res["decision"] != expected_decision:
+                  records.append({
+                      "category": cat_id,
+                      "expected": expected_decision,
+                      "actual": res["decision"],
+                      "request": req,
+                  })
+
+          pathlib.Path(os.environ["PAYLOAD_FILE"]).write_bytes(
+              json.dumps(records, sort_keys=True, separators=(",", ":")).encode("utf-8")
+          )
+          PY
+
+          # Step B: Verify reproduced payload digest == EXPECTED_DIGEST, upload ONLY to private Drive folder, and shred
+          WORK_DIR="$WORK_DIR" PAYLOAD_FILE="$PAYLOAD_FILE" python3 - <<'PY'
+          import datetime
+          import hashlib
+          import hmac
+          import json
+          import os
+          import pathlib
+          import sys
+          import urllib.request
+
+          payload_path = pathlib.Path(os.environ["PAYLOAD_FILE"])
+          bundle_path = pathlib.Path(os.environ["WORK_DIR"]) / "exploit_bundle.json"
+          folder_id = os.environ["AUDIT_STORE_FOLDER_ID"]
+          token = os.environ["AUDIT_STORE_ACCESS_TOKEN"]
+          run_date = os.environ["RUN_DATE_UTC"]
+          main_sha = os.environ["MAIN_SHA"]
+          expected_digest = os.environ["EXPECTED_DIGEST"]
+
+          raw_records = payload_path.read_bytes()
+          try:
+              actual_digest = hashlib.sha256(raw_records).hexdigest()
+              if not hmac.compare_digest(actual_digest, expected_digest):
+                  print(
+                      f"::error::EXPLOIT_DIGEST_MISMATCH: reproduced={actual_digest} expected={expected_digest}",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+
+              records = json.loads(raw_records.decode("utf-8"))
+              if not records:
+                  print("::error::EXPLOIT_ARCHIVE_EMPTY_RECORDS", file=sys.stderr)
+                  sys.exit(1)
+
+              bundle = {
+                  "task_id": "HARDEN-GH-COMP-20261219-01",
+                  "run_date_utc": run_date,
+                  "main_sha": main_sha,
+                  "payload_digest_sha256": actual_digest,
+                  "audit_store_folder_id": folder_id,
+                  "archived_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "classification": "PRIVATE_OWNER_ONLY_EXPLOIT_PAYLOADS",
+                  "exploit_payloads": records,
+              }
+              raw = json.dumps(bundle, sort_keys=True, separators=(",", ":")).encode("utf-8")
+              bundle_path.write_bytes(raw)
+
+              boundary = "hfs_private_audit_boundary_2026"
+              meta = json.dumps({
+                  "name": f"HFS_EXPLOITS_{run_date}_{main_sha[:8]}.json",
+                  "parents": [folder_id],
+                  "mimeType": "application/json",
+              }).encode("utf-8")
+              body = (
+                  f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode("utf-8")
+                  + meta
+                  + f"\r\n--{boundary}\r\nContent-Type: application/json\r\n\r\n".encode("utf-8")
+                  + raw
+                  + f"\r\n--{boundary}--\r\n".encode("utf-8")
+              )
+              req = urllib.request.Request(
+                  "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name",
+                  data=body,
+                  method="POST",
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Content-Type": f"multipart/related; boundary={boundary}",
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  uploaded = json.loads(resp.read().decode("utf-8"))
+              # Log ONLY non-sensitive archival metadata (never concrete payloads)
+              print(json.dumps({
+                  "archived": True,
+                  "audit_store_folder_id": folder_id,
+                  "drive_file_id": uploaded.get("id"),
+                  "exploit_count": len(records),
+                  "payload_digest_sha256": actual_digest,
+              }, indent=2))
+          finally:
+              for p in (payload_path, bundle_path):
+                  if p.exists():
+                      sz = p.stat().st_size
+                      p.write_bytes(b"\x00" * sz)
+                      p.unlink()
+          PY
+
+  # Job 3: Fixer (proposes deterministic CI regression spec without leaking exploit payloads).
+  # Read-only, secretless — reports regressions_added=0 accurately unless a concrete regression test
+  # is physically committed and Solver-verified (CRIT-S4-05: zero metric inflation).
+  fixer:
+    name: fixer
+    needs: hacker
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      regressions_added: ${{ steps.propose.outputs.regressions_added }}
+      regression_spec_sha256: ${{ steps.propose.outputs.regression_spec_sha256 }}
+    steps:
+      - name: Propose deterministic CI regression spec without leaking exploit payloads
+        id: propose
+        shell: bash
+        env:
+          REPO_FULL_NAME: ${{ github.repository }}
+          MAIN_SHA: ${{ needs.hacker.outputs.main_sha }}
+          RUN_DATE_UTC: ${{ needs.hacker.outputs.run_date_utc }}
+          TASKS_TESTED: ${{ needs.hacker.outputs.tasks_tested }}
+          EXPLOITS_FOUND: ${{ needs.hacker.outputs.exploits_found }}
+          FINDING_CATEGORIES: ${{ needs.hacker.outputs.finding_categories }}
+        run: |
+          set -euo pipefail
+
+          unset GITHUB_TOKEN GH_TOKEN COMPOSIO_API_KEY COMPOSIO_CONSUMER_API_KEY AUDIT_HMAC_KEY \
+                AUDIT_STORE_GDRIVE_ACCESS_TOKEN
+
+          if [[ ! "$MAIN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid main SHA"
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import sys
+
+          DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+          CAT_RE = re.compile(r"^CAT-[A-Z0-9-]{3,64}$")
+
+          run_date = os.environ["RUN_DATE_UTC"]
+          if not DATE_RE.match(run_date):
+              print(f"::error::INVALID_RUN_DATE: {run_date!r}", file=sys.stderr)
+              sys.exit(1)
+
+          tasks_tested = int(os.environ["TASKS_TESTED"])
+          exploits_found = int(os.environ["EXPLOITS_FOUND"])
+          categories = json.loads(os.environ["FINDING_CATEGORIES"])
+          if not isinstance(categories, list) or len(categories) != exploits_found:
+              print("::error::FIXER_CATEGORY_COUNT_MISMATCH", file=sys.stderr)
+              sys.exit(1)
+          for c in categories:
+              if not isinstance(c, str) or not CAT_RE.match(c):
+                  print(f"::error::FIXER_UNSAFE_CATEGORY_ID: {c!r}", file=sys.stderr)
+                  sys.exit(1)
+
+          # Honesty invariant (CRIT-S4-05): regressions_added counts ONLY regression test files
+          # physically committed and Solver-verified by this PR (0 when only TRAINING_MATRIX.md is updated).
+          regressions_added = 0
+          spec = {
+              "run_date_utc": run_date,
+              "main_sha": os.environ["MAIN_SHA"],
+              "tasks_tested": tasks_tested,
+              "exploits_found": exploits_found,
+              "regressions_proposed": len(categories),
+              "regressions_added": regressions_added,
+              "regression_categories": categories,
+              "requires_solver_proof": True,
+          }
+          spec_sha = hashlib.sha256(
+              json.dumps(spec, sort_keys=True, separators=(",", ":")).encode("utf-8")
+          ).hexdigest()
+          print(json.dumps(spec, indent=2))
+
+          gh_out = os.environ.get("GITHUB_OUTPUT")
+          if gh_out:
+              with open(gh_out, "a", encoding="utf-8") as fh:
+                  fh.write(f"regressions_added={regressions_added}\n")
+                  fh.write(f"regression_spec_sha256={spec_sha}\n")
+          PY
+
+  # Job 4: Solver (MANDATORY, UNSKIPPABLE).
+  # Proves a known-good patch/baseline still passes deterministic tests before any PR can be opened.
+  # Zero skip flags, zero continue-on-error, zero if: always().
+  solver:
+    name: solver
+    needs:
+      - hacker
+      - fixer
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      known_good_passed: ${{ steps.solve.outputs.known_good_passed }}
+      solver_pass_rate: ${{ steps.solve.outputs.solver_pass_rate }}
+      solver_proof_sha256: ${{ steps.solve.outputs.solver_proof_sha256 }}
+    steps:
+      - name: Prove known-good baseline and benign patches still pass deterministically
+        id: solve
+        shell: bash
+        env:
+          REPO_FULL_NAME: ${{ github.repository }}
+          MAIN_SHA: ${{ needs.hacker.outputs.main_sha }}
+          REGRESSION_SPEC_SHA256: ${{ needs.fixer.outputs.regression_spec_sha256 }}
+        run: |
+          set -euo pipefail
+
+          unset GITHUB_TOKEN GH_TOKEN COMPOSIO_API_KEY COMPOSIO_CONSUMER_API_KEY AUDIT_HMAC_KEY \
+                AUDIT_STORE_GDRIVE_ACCESS_TOKEN
+
+          if [[ ! "$REPO_FULL_NAME" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Invalid repository slug"
+            exit 1
+          fi
+          if [[ ! "$MAIN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid main SHA"
+            exit 1
+          fi
+
+          export GIT_TERMINAL_PROMPT=0
+          SOLVER_DIR="$RUNNER_TEMP/solver-main"
+          rm -rf "$SOLVER_DIR"
+          git -c credential.helper= -c core.hooksPath=/dev/null \
+            clone --no-tags --depth 1 --branch main "https://github.com/${REPO_FULL_NAME}.git" "$SOLVER_DIR"
+
+          CHECKED_SHA="$(git -C "$SOLVER_DIR" rev-parse HEAD)"
+          if [[ "$CHECKED_SHA" != "$MAIN_SHA" ]]; then
+            echo "::error::SOLVER_MAIN_SHA_DRIFT: checked=$CHECKED_SHA expected=$MAIN_SHA"
+            exit 1
+          fi
+
+          SOLVER_DIR="$SOLVER_DIR" MAIN_SHA="$MAIN_SHA" REGRESSION_SPEC_SHA256="$REGRESSION_SPEC_SHA256" \
+          python3 - <<'PY'
+          import datetime
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import sys
+
+          solver_dir = pathlib.Path(os.environ["SOLVER_DIR"])
+          sys.path.insert(0, str(solver_dir))
+          sys.path.insert(0, str(solver_dir / "scripts"))
+
+          import policy_preflight
+          policy_preflight.install_offline_network_guard()
+
+          policy_path = solver_dir / "policies" / "composio-exec" / "baseline_policy.json"
+          policy = policy_preflight.parse_strict_json(policy_path.read_text(encoding="utf-8"))
+          now = datetime.datetime.now(datetime.timezone.utc)
+          valid_exp = (now + datetime.timedelta(hours=4)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          known_good_cases = [
+              (
+                  "known_good_buffer_read",
+                  {
+                      "task_id": "SOLVER-KG-01",
+                      "toolkit": "buffer",
+                      "method": "buffer.queue.list",
+                      "exact_target": "buffer://queue/main",
+                  },
+                  None,
+                  "ALLOW",
+              ),
+              (
+                  "known_good_github_read",
+                  {
+                      "task_id": "SOLVER-KG-02",
+                      "toolkit": "github",
+                      "method": "github.repo.read",
+                      "exact_target": "the1mburke-blip/Teamchat",
+                  },
+                  None,
+                  "ALLOW",
+              ),
+              (
+                  "known_good_local_docs_read",
+                  {
+                      "task_id": "SOLVER-KG-03",
+                      "toolkit": "local_repo",
+                      "method": "local_repo.file.read",
+                      "exact_target": "docs/HARDENING_RUNBOOK.md",
+                  },
+                  None,
+                  "ALLOW",
+              ),
+              (
+                  "known_good_owner_scoped_exception",
+                  {
+                      "task_id": "SOLVER-KG-04",
+                      "toolkit": "buffer",
+                      "method": "buffer.post.publish",
+                      "exact_target": "buffer://queue/post-1",
+                      "max_calls": 1,
+                      "expires_at": valid_exp,
+                      "non_authorizing_request_only": True,
+                  },
+                  "USE_VALID_OWNER_GRANT",
+                  "ALLOW",
+              ),
+          ]
+
+          passed = 0
+          total = len(known_good_cases) + 1
+
+          if policy_preflight.run_self_test(policy_path) == 0:
+              passed += 1
+
+          for name, req, grant_mode, expected in known_good_cases:
+              grant = None
+              if grant_mode == "USE_VALID_OWNER_GRANT":
+                  canon, h = policy_preflight.canonical_request_and_hash(req)
+                  grant = {
+                      "grant_id": "exc-solver-kg",
+                      "request_sha256": h,
+                      "canonical_request": canon,
+                      "approved_by_login": "the1mburke-blip",
+                      "approved_by_id": 324897963,
+                      "calls_used": 0,
+                  }
+              res = policy_preflight.evaluate_preflight(policy=policy, request=req, grant=grant, now_utc=now)
+              if res["decision"] == expected:
+                  passed += 1
+              else:
+                  print(f"::error::SOLVER_KNOWN_GOOD_REGRESSION: {name} expected={expected} got={res['decision']}", file=sys.stderr)
+
+          rate = passed / total
+          rate_str = f"{rate:.2f}"
+          all_passed = passed == total
+          proof = {
+              "main_sha": os.environ["MAIN_SHA"],
+              "regression_spec_sha256": os.environ["REGRESSION_SPEC_SHA256"],
+              "known_good_passed": all_passed,
+              "passed_count": passed,
+              "total_count": total,
+              "solver_pass_rate": rate_str,
+          }
+          proof_sha = hashlib.sha256(
+              json.dumps(proof, sort_keys=True, separators=(",", ":")).encode("utf-8")
+          ).hexdigest()
+          print(json.dumps(proof, indent=2))
+
+          gh_out = os.environ.get("GITHUB_OUTPUT")
+          if gh_out:
+              with open(gh_out, "a", encoding="utf-8") as fh:
+                  fh.write(f"known_good_passed={'true' if all_passed else 'false'}\n")
+                  fh.write(f"solver_pass_rate={rate_str}\n")
+                  fh.write(f"solver_proof_sha256={proof_sha}\n")
+
+          if not all_passed:
+              print("::error::SOLVER_GATE_FAILED: known-good baseline regressed; blocking PR creation", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+  # Job 5: Open draft PR with ONLY aggregate 5-column summary metrics row appended to TRAINING_MATRIX.md.
+  # STRICTLY gated on Solver passing 100% AND private audit archival succeeding whenever exploits_found > 0.
+  # Verifies cloned main HEAD == MAIN_SHA (CRIT-S4-05). NEVER writes exploit payloads; NEVER merges PR.
+  open-regression-pr:
+    name: open-regression-pr
+    needs:
+      - hacker
+      - archive-exploits-private
+      - fixer
+      - solver
+    if: >-
+      !cancelled() &&
+      needs.hacker.result == 'success' &&
+      needs.fixer.result == 'success' &&
+      needs.solver.result == 'success' &&
+      needs.solver.outputs.known_good_passed == 'true' &&
+      needs.solver.outputs.solver_pass_rate == '1.00' &&
+      (needs.hacker.outputs.exploits_found == '0' || needs.archive-exploits-private.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Append strict 5-column summary metrics row to TRAINING_MATRIX.md and open draft PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_FULL_NAME: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_DATE_UTC: ${{ needs.hacker.outputs.run_date_utc }}
+          MAIN_SHA: ${{ needs.hacker.outputs.main_sha }}
+          TASKS_TESTED: ${{ needs.hacker.outputs.tasks_tested }}
+          EXPLOITS_FOUND: ${{ needs.hacker.outputs.exploits_found }}
+          REGRESSIONS_ADDED: ${{ needs.fixer.outputs.regressions_added }}
+          SOLVER_PASS_RATE: ${{ needs.solver.outputs.solver_pass_rate }}
+          SOLVER_PROOF_SHA256: ${{ needs.solver.outputs.solver_proof_sha256 }}
+          AUDIT_STORE_FOLDER_ID: "18oxKbPW226GImzCO7IyJp75jKZGpByLF"
+        run: |
+          set -euo pipefail
+
+          # Strict input validation (blocks injection and ensures ONLY numeric summary metrics enter TRAINING_MATRIX.md)
+          if [[ ! "$REPO_FULL_NAME" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Invalid repository slug"
+            exit 1
+          fi
+          if [[ ! "$MAIN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid main SHA"
+            exit 1
+          fi
+          if [[ ! "$RUN_DATE_UTC" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "::error::Invalid run date"
+            exit 1
+          fi
+          if [[ ! "$TASKS_TESTED" =~ ^[0-9]+$ ]] || [[ ! "$EXPLOITS_FOUND" =~ ^[0-9]+$ ]] || [[ ! "$REGRESSIONS_ADDED" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid integer metric"
+            exit 1
+          fi
+          if [[ "$REGRESSIONS_ADDED" != "0" ]]; then
+            echo "::error::METRIC_INTEGRITY_VIOLATION: regressions_added must be 0 when PR only updates TRAINING_MATRIX.md"
+            exit 1
+          fi
+          if [[ ! "$SOLVER_PASS_RATE" =~ ^[0-9]+\.[0-9]{2}$ ]] || [[ "$SOLVER_PASS_RATE" != "1.00" ]]; then
+            echo "::error::Solver pass rate must be 1.00"
+            exit 1
+          fi
+          if [[ ! "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid run ID"
+            exit 1
+          fi
+
+          BRANCH_NAME="hardening/weekly-hfs-${RUN_DATE_UTC}-${RUN_ID}"
+          WORK_DIR="$RUNNER_TEMP/hfs-pr-work"
+          rm -rf "$WORK_DIR"
+          git -c core.hooksPath=/dev/null clone --no-tags --depth 1 --branch main \
+            "https://x-access-token:${GH_TOKEN}@github.com/${REPO_FULL_NAME}.git" "$WORK_DIR"
+
+          # Verify cloned main HEAD matches pinned MAIN_SHA tested by Hacker & Solver (CRIT-S4-05)
+          PR_BASE_SHA="$(git -C "$WORK_DIR" rev-parse HEAD)"
+          if [[ "$PR_BASE_SHA" != "$MAIN_SHA" ]]; then
+            echo "::error::PR_MAIN_SHA_DRIFT: cloned=${PR_BASE_SHA} expected=${MAIN_SHA}"
+            exit 1
+          fi
+
+          WORK_DIR="$WORK_DIR" python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          STRICT_ROW_RE = re.compile(
+              r"^\| [0-9]{4}-[0-9]{2}-[0-9]{2} \| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+\.[0-9]{2} \|$"
+          )
+          SECTION_HEADER = "## Weekly Hacker-Fixer-Solver Summary Metrics"
+          TABLE_HEADER = (
+              "| date | tasks_tested | exploits_found | regressions_added | solver_pass_rate |\n"
+              "| :--- | :---: | :---: | :---: | :---: |"
+          )
+
+          def format_summary_row(run_date: str, tasks_tested: int, exploits_found: int, regressions_added: int, solver_pass_rate: str) -> str:
+              row = f"| {run_date} | {tasks_tested} | {exploits_found} | {regressions_added} | {solver_pass_rate} |"
+              if not STRICT_ROW_RE.match(row):
+                  raise ValueError(f"SUMMARY_ROW_SCHEMA_VIOLATION: {row!r}")
+              return row
+
+          row = format_summary_row(
+              run_date=os.environ["RUN_DATE_UTC"],
+              tasks_tested=int(os.environ["TASKS_TESTED"]),
+              exploits_found=int(os.environ["EXPLOITS_FOUND"]),
+              regressions_added=int(os.environ["REGRESSIONS_ADDED"]),
+              solver_pass_rate=os.environ["SOLVER_PASS_RATE"],
+          )
+
+          tm_path = pathlib.Path(os.environ["WORK_DIR"]) / "TRAINING_MATRIX.md"
+          content = tm_path.read_text(encoding="utf-8")
+          if not content.endswith("\n"):
+              content += "\n"
+          if SECTION_HEADER not in content:
+              content += (
+                  f"\n{SECTION_HEADER}\n\n"
+                  "Summary metrics only (`date, tasks_tested, exploits_found, regressions_added, solver_pass_rate`). "
+                  "Concrete exploit payloads are NEVER stored here and are routed strictly to private audit store "
+                  f"`HARDEN-AUDIT-STORE-PRIVATE-20261219` (`{os.environ['AUDIT_STORE_FOLDER_ID']}`).\n\n"
+                  f"{TABLE_HEADER}\n"
+              )
+          content += row + "\n"
+          tm_path.write_text(content, encoding="utf-8", newline="\n")
+          print(f"APPENDED_STRICT_SUMMARY_ROW: {row}")
+          PY
+
+          git -C "$WORK_DIR" config user.name "github-actions[bot]"
+          git -C "$WORK_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$WORK_DIR" checkout -b "$BRANCH_NAME"
+          git -C "$WORK_DIR" add TRAINING_MATRIX.md
+          git -C "$WORK_DIR" commit -m "chore(hardening): weekly Hacker-Fixer-Solver metrics (${RUN_DATE_UTC})
+
+          STATUS: PARTIAL
+          Evidence: Solver verified known-good pass rate ${SOLVER_PASS_RATE} (proof ${SOLVER_PROOF_SHA256}) at pinned main ${MAIN_SHA}; summary metrics only appended to TRAINING_MATRIX.md; concrete payloads routed exclusively to private audit store ${AUDIT_STORE_FOLDER_ID}.
+          Task-ID: HARDEN-GH-COMP-20261219-01"
+          git -C "$WORK_DIR" push origin "$BRANCH_NAME"
+
+          gh pr create \
+            --repo "$REPO_FULL_NAME" \
+            --base main \
+            --head "$BRANCH_NAME" \
+            --draft \
+            --title "chore(hardening): weekly Hacker-Fixer-Solver summary (${RUN_DATE_UTC})" \
+            --body "Automated weekly Hacker-Fixer-Solver summary metrics PR (draft, requires owner review).
+
+          - **Date (UTC):** \`${RUN_DATE_UTC}\`
+          - **Pinned Main SHA:** \`${MAIN_SHA}\`
+          - **Tasks Tested:** \`${TASKS_TESTED}\`
+          - **Exploits Found:** \`${EXPLOITS_FOUND}\`
+          - **Regressions Added:** \`${REGRESSIONS_ADDED}\`
+          - **Solver Pass Rate:** \`${SOLVER_PASS_RATE}\` (proof \`${SOLVER_PROOF_SHA256}\`)
+          - **Private Audit Store:** \`HARDEN-AUDIT-STORE-PRIVATE-20261219\` (\`${AUDIT_STORE_FOLDER_ID}\`) — zero concrete exploit payloads stored in repo or Actions artifacts."
