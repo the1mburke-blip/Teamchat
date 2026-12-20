@@ -277,12 +277,18 @@ jobs:
               if not hmac.compare_digest(approved_hash, expected_hash):
                   raise ValueError(f"EXCEPTION_HASH_MISMATCH: approved={approved_hash} expected={expected_hash}")
 
-              # 5. HARD_WALL non-overridability against immutable main policy
-              if method in policy.get("hard_wall_methods", []):
+              # 5. HARD_WALL & INACTIVE_DENIED non-overridability against immutable main policy (CRIT-S5-01, CRIT-S5-04)
+              method_lower = method.lower()
+              method_ns = method.split(".", 1)[0].lower() if "." in method else method_lower
+              if method_lower in {m.lower() for m in policy.get("hard_wall_methods", []) if isinstance(m, str)}:
                   raise ValueError(f"HARD_WALL_METHOD_CANNOT_BE_OVERRIDDEN: {method}")
-              for tk_cfg in (policy.get("toolkits") or {}).values():
-                  if method in tk_cfg.get("hard_wall_methods", []):
+              for tk_name, tk_cfg in (policy.get("toolkits") or {}).items():
+                  if not isinstance(tk_cfg, dict):
+                      continue
+                  if method_lower in {m.lower() for m in tk_cfg.get("hard_wall_methods", []) if isinstance(m, str)}:
                       raise ValueError(f"HARD_WALL_TOOLKIT_METHOD_CANNOT_BE_OVERRIDDEN: {method}")
+                  if tk_cfg.get("blast_radius") == "INACTIVE_DENIED" and isinstance(tk_name, str) and tk_name.lower() == method_ns:
+                      raise ValueError(f"INACTIVE_TOOLKIT_CANNOT_BE_OVERRIDDEN: {tk_name}")
               for pat in policy.get("hard_wall_target_patterns", []):
                   if path_matches(exact_target, pat):
                       raise ValueError(f"HARD_WALL_TARGET_CANNOT_BE_OVERRIDDEN: {exact_target} (pattern={pat})")
@@ -565,12 +571,18 @@ jobs:
               if ttl_sec > max_ttl:
                   raise ValueError(f"GRANT_REVERIFICATION_FAILED: exception TTL exceeds max ({ttl_sec:.0f} > {max_ttl})")
 
-              # Re-verify HARD_WALL non-overridability strictly against live immutable main policy
-              if method in policy.get("hard_wall_methods", []):
+              # Re-verify HARD_WALL & INACTIVE_DENIED non-overridability strictly against live immutable main policy (CRIT-S5-01, CRIT-S5-04)
+              method_lower = method.lower()
+              method_ns = method.split(".", 1)[0].lower() if "." in method else method_lower
+              if method_lower in {m.lower() for m in policy.get("hard_wall_methods", []) if isinstance(m, str)}:
                   raise ValueError(f"GRANT_REVERIFICATION_FAILED: HARD_WALL method {method}")
-              for tk_cfg in (policy.get("toolkits") or {}).values():
-                  if isinstance(tk_cfg, dict) and method in tk_cfg.get("hard_wall_methods", []):
+              for tk_name, tk_cfg in (policy.get("toolkits") or {}).items():
+                  if not isinstance(tk_cfg, dict):
+                      continue
+                  if method_lower in {m.lower() for m in tk_cfg.get("hard_wall_methods", []) if isinstance(m, str)}:
                       raise ValueError(f"GRANT_REVERIFICATION_FAILED: HARD_WALL toolkit method {method}")
+                  if tk_cfg.get("blast_radius") == "INACTIVE_DENIED" and isinstance(tk_name, str) and tk_name.lower() == method_ns:
+                      raise ValueError(f"GRANT_REVERIFICATION_FAILED: INACTIVE_TOOLKIT_DENIED {tk_name}")
               for pat in policy.get("hard_wall_target_patterns", []):
                   if path_matches(exact_target, pat):
                       raise ValueError(f"GRANT_REVERIFICATION_FAILED: HARD_WALL target {exact_target} ({pat})")

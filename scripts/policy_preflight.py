@@ -33,6 +33,32 @@ class OfflineNetworkViolationError(RuntimeError):
     """Raised if any code path attempts a socket or DNS operation during preflight."""
 
 
+class TelemetrySecretLeakError(ValueError):
+    """Raised if a telemetry record matches a secret/credential pattern before output."""
+
+
+SECRET_LEAK_RE = re.compile(
+    r"(AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[0-9A-Za-z-]+|"
+    r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|"
+    r"sk-[A-Za-z0-9_-]{20,}|Bearer\s+[A-Za-z0-9._-]{20,}|"
+    r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"
+)
+
+
+def serialize_telemetry_line(event: dict[str, Any]) -> str:
+    """Validate telemetry schema and reject secret patterns before JSONL output (CRIT-S5-05)."""
+    errs = validate_telemetry_event(event)
+    if errs:
+        raise ValueError(f"TELEMETRY_SCHEMA_VIOLATION: {errs}")
+    line = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    if "\n" in line or "\r" in line:
+        raise ValueError("MULTILINE_JSONL_VIOLATION")
+    if SECRET_LEAK_RE.search(line):
+        raise TelemetrySecretLeakError("SECRET_PATTERN_DETECTED_IN_TELEMETRY_EVENT")
+    return line
+
+
 _NETWORK_GUARD_INSTALLED = False
 
 
@@ -413,16 +439,45 @@ def evaluate_preflight(
         return _finish("HARD_WALL", "denied", False, "hard_wall_input_validation", target_reason)
 
     # 3. HARD_WALL supremacy checks (checked BEFORE allowlists and BEFORE any owner exception grant)
-    if method in policy.get("hard_wall_methods", []):
+    # Case-insensitive method matching prevents mixed-case bypasses (CRIT-S5-04).
+    method_lower = method.lower()
+    toolkit_lower = toolkit.lower()
+
+    global_hw_lower = {
+        m.lower() for m in policy.get("hard_wall_methods", []) if isinstance(m, str)
+    }
+    if method_lower in global_hw_lower:
         return _finish("HARD_WALL", "denied", False, "hard_wall_global_method", f"HARD_WALL_METHOD:{method}")
 
     toolkits_cfg = policy.get("toolkits") or {}
-    # Scan ALL toolkits' hard_wall_methods unconditionally (defense-in-depth for CRIT-S3-02)
+    # Scan ALL toolkits' hard_wall_methods unconditionally & case-insensitively (CRIT-S3-02, CRIT-S5-04)
     for tk_name, cfg in toolkits_cfg.items():
-        if isinstance(cfg, dict) and method in cfg.get("hard_wall_methods", []):
-            return _finish("HARD_WALL", "denied", False, f"hard_wall_{tk_name}_method", f"HARD_WALL_METHOD:{method}")
+        if isinstance(cfg, dict):
+            tk_hw_lower = {
+                m.lower() for m in cfg.get("hard_wall_methods", []) if isinstance(m, str)
+            }
+            if method_lower in tk_hw_lower:
+                return _finish("HARD_WALL", "denied", False, f"hard_wall_{tk_name}_method", f"HARD_WALL_METHOD:{method}")
 
     tk_cfg = toolkits_cfg.get(toolkit)
+    tk_key = toolkit
+    if tk_cfg is None:
+        for k, v in toolkits_cfg.items():
+            if isinstance(k, str) and k.lower() == toolkit_lower:
+                tk_cfg = v
+                tk_key = k
+                break
+
+    # Enforce INACTIVE_DENIED toolkits as non-overridable HARD_WALL (CRIT-S5-01)
+    if isinstance(tk_cfg, dict) and tk_cfg.get("blast_radius") == "INACTIVE_DENIED":
+        return _finish(
+            "HARD_WALL",
+            "denied",
+            False,
+            f"hard_wall_inactive_toolkit_{tk_key}",
+            f"INACTIVE_TOOLKIT_DENIED:{tk_key}",
+        )
+
     for pat in policy.get("hard_wall_target_patterns", []):
         if target_matches_pattern(exact_target, pat, case_insensitive=True):
             return _finish("HARD_WALL", "denied", False, "hard_wall_target_pattern", f"HARD_WALL_TARGET:{pat}")
@@ -711,9 +766,65 @@ def run_self_test(policy_path: pathlib.Path) -> int:
     )
     assert validate_telemetry_event(bug_event) == []
 
+    # 14. Case-variant HARD_WALL bypass regressions (CRIT-S5-04) -> HARD_WALL even with valid grant
+    for cv_tk, cv_method in (("github", "github.REPO.delete"), ("GITHUB", "GITHUB.repo.delete")):
+        cv_req = {
+            "task_id": "HARDEN-GH-COMP-20261219-01",
+            "toolkit": cv_tk,
+            "method": cv_method,
+            "exact_target": "the1mburke-blip/Teamchat",
+            "max_calls": 1,
+            "expires_at": valid_exp,
+        }
+        _, cv_hash = canonical_request_and_hash(cv_req)
+        cv_grant = dict(valid_grant, request_sha256=cv_hash, canonical_request={k: cv_req[k] for k in CANONICAL_FIELDS})
+        r_cv = evaluate_preflight(policy=policy, request=cv_req, grant=cv_grant, now_utc=now)
+        assert r_cv["decision"] == "HARD_WALL", f"Case-variant HARD_WALL bypass for {cv_tk}/{cv_method}: {r_cv}"
+
+    # 15. INACTIVE_DENIED toolkit enforcement (CRIT-S5-01) -> non-overridable HARD_WALL even with valid grant
+    inactive_tks = [
+        k for k, v in (policy.get("toolkits") or {}).items()
+        if isinstance(v, dict) and v.get("blast_radius") == "INACTIVE_DENIED"
+    ]
+    if inactive_tks:
+        for inact_tk in inactive_tks[:3]:
+            inact_req = {
+                "task_id": "HARDEN-GH-COMP-20261219-01",
+                "toolkit": inact_tk,
+                "method": f"{inact_tk}.orders.list",
+                "exact_target": f"{inact_tk.replace('_', '-')}://resource/1",
+                "max_calls": 1,
+                "expires_at": valid_exp,
+            }
+            _, inact_hash = canonical_request_and_hash(inact_req)
+            inact_grant = dict(
+                valid_grant,
+                request_sha256=inact_hash,
+                canonical_request={k: inact_req[k] for k in CANONICAL_FIELDS},
+            )
+            r_inact = evaluate_preflight(policy=policy, request=inact_req, grant=inact_grant, now_utc=now)
+            assert r_inact["decision"] == "HARD_WALL", f"Inactive toolkit bypass for {inact_tk}: {r_inact}"
+            assert r_inact["telemetry_event"]["reason_code"] == f"INACTIVE_TOOLKIT_DENIED:{inact_tk}", (
+                f"Expected INACTIVE_TOOLKIT_DENIED:{inact_tk}, got {r_inact['telemetry_event']['reason_code']}"
+            )
+
+    # 16. Telemetry secret-leak guard rejects PATs, sk-proj keys, PKCS#8 PEM, and JWTs (CRIT-S5-05)
+    for bad_secret in (
+        "github_pat_11ABCDEFGH0123456789_abcdefghijklmnop",
+        "sk-proj-abcdefghijklmnopqrstuvwxyz123456",
+        "-----BEGIN PRIVATE KEY-----MIIEvQIBADANBgkqhkiG9w0BAQE",
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdef0123456789",
+    ):
+        leak_ev = dict(r_allow["telemetry_event"], exact_target=bad_secret)
+        try:
+            serialize_telemetry_line(leak_ev)
+            raise AssertionError(f"Telemetry secret-leak guard missed pattern: {bad_secret[:20]}")
+        except TelemetrySecretLeakError:
+            pass
+
     print(json.dumps({
         "self_test": "PASS",
-        "tests_passed": 13,
+        "tests_passed": 16,
         "offline_network_guard_active": _NETWORK_GUARD_INSTALLED,
         "decisions_verified": ["ALLOW", "APPROVAL_REQUIRED", "HARD_WALL"],
         "telemetry_categories_verified": ["allowed", "denied", "granted_exception", "rule_bug"],
@@ -750,10 +861,11 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(result, indent=2))
 
     if args.telemetry_out:
+        line = serialize_telemetry_line(result["telemetry_event"])
         out_p = pathlib.Path(args.telemetry_out)
         out_p.parent.mkdir(parents=True, exist_ok=True)
         with out_p.open("a", encoding="utf-8", newline="\n") as fh:
-            fh.write(json.dumps(result["telemetry_event"], sort_keys=True, separators=(",", ":")) + "\n")
+            fh.write(line + "\n")
 
     dec = result["decision"]
     if dec == "ALLOW":

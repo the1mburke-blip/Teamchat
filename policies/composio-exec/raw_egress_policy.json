@@ -1,0 +1,126 @@
+{
+  "schema_version": "1.0.0",
+  "task_id": "HARDEN-GH-COMP-20261219-01",
+  "source_audit": "stage-00/PHASE0_AUDIT.md Section 6.3",
+  "never_store_secret_values": true,
+  "third_party_denylist_policy": {
+    "rule": "HARD_WALL: NEVER build proxy, tunnel, spoofing, or browser workarounds for third-party denylists outside our stack.",
+    "examples_out_of_scope": [
+      "aistudio.google.com"
+    ],
+    "approved_routing": "Use sanctioned official APIs, local desktop sessions controlled by the owner, or approved Workspace plugins."
+  },
+  "github_repo_secrets_names_only": [
+    "GEMINI_API_KEY",
+    "NOTION_API_KEY",
+    "OPENROUTER_API_KEY",
+    "PRIME_SNAPSHOT_EDIT_URL",
+    "SLACK_BOT_TOKEN",
+    "SLACK_WEBHOOK_URL"
+  ],
+  "github_environment_secrets_names_only": {
+    "gemini-sandbox": [
+      "GEMINI_CLI_KEY",
+      "NOTION_KEY",
+      "SLACK"
+    ],
+    "exception-approval": [],
+    "private-audit-store": [
+      "AUDIT_STORE_GDRIVE_ACCESS_TOKEN"
+    ]
+  },
+  "planned_hardening_repo_secrets_names_only": [
+    "AUDIT_HMAC_KEY"
+  ],
+  "unset_inventoried_secrets_names_only": [
+    "SIDECAR_VERIFIER_TOKEN"
+  ],
+  "local_env_key_names_only": [
+    "COMPOSIO_CONSUMER_API_KEY"
+  ],
+  "code_level_http_egress_paths": [
+    {
+      "id": "EGRESS-01",
+      "source_file": "dsh/provider.py",
+      "secret_env_names": [
+        "OPENROUTER_API_KEY",
+        "DEEPSEEK_API_KEY"
+      ],
+      "allowed_hosts": [
+        "openrouter.ai",
+        "api.deepseek.com"
+      ],
+      "preflight_required": true,
+      "blocked_in_verify_tests": true
+    },
+    {
+      "id": "EGRESS-02",
+      "source_file": "factory/client.py",
+      "secret_env_names": [
+        "GEMINI_API_KEY"
+      ],
+      "allowed_hosts": [
+        "generativelanguage.googleapis.com"
+      ],
+      "preflight_required": true,
+      "blocked_in_verify_tests": true
+    },
+    {
+      "id": "EGRESS-03",
+      "source_file": "triage_agent/slack_agent.py",
+      "secret_env_names": [
+        "SLACK_BOT_TOKEN",
+        "SLACK_WEBHOOK_URL"
+      ],
+      "allowed_hosts": [
+        "slack.com",
+        "hooks.slack.com"
+      ],
+      "preflight_required": true,
+      "blocked_in_verify_tests": true
+    },
+    {
+      "id": "EGRESS-04",
+      "source_file": "scripts/prime_snapshot_sync.py",
+      "secret_env_names": [
+        "PRIME_SNAPSHOT_EDIT_URL",
+        "PRIME_SNAPSHOT_FORM_URL"
+      ],
+      "allowed_hosts": [
+        "docs.google.com"
+      ],
+      "preflight_required": true,
+      "blocked_in_verify_tests": true
+    },
+    {
+      "id": "EGRESS-05",
+      "source_file": "scripts/update_buffer_queue.py",
+      "secret_env_names": [
+        "BUFFER_API_KEY"
+      ],
+      "allowed_hosts": [
+        "api.bufferapp.com"
+      ],
+      "preflight_required": true,
+      "blocked_in_verify_tests": true
+    },
+    {
+      "id": "EGRESS-06",
+      "source_file": "local_desktop_gh_cli_and_workspace_plugins",
+      "secret_env_names": [
+        "GH_KEYRING_OAUTH_TOKEN_HW01",
+        "ANTIGRAVITY_GOOGLE_WORKSPACE_OAUTH"
+      ],
+      "allowed_hosts": [
+        "api.github.com",
+        "github.com",
+        "www.googleapis.com",
+        "docs.googleapis.com",
+        "gmail.googleapis.com",
+        "sheets.googleapis.com"
+      ],
+      "hard_wall_finding": "HW-01",
+      "remediation": "Separate personal @the1mburke-blip OAuth token from agent execution; use dedicated non-admin GitHub App/bot accounts."
+    }
+  ]
+}
