@@ -1,0 +1,933 @@
+{
+  "schema_version": "2.0.0",
+  "task_id": "HARDEN-GH-COMP-20261219-01",
+  "owner": "the1mburke-blip",
+  "owner_github_id": 324897963,
+  "default_decision": "APPROVAL_REQUIRED",
+  "unknown_toolkit_decision": "APPROVAL_REQUIRED",
+  "max_exception_ttl_seconds": 86400,
+  "max_exception_calls": 100,
+  "active_composio_toolkit_count": 22,
+  "active_composio_account_count": 32,
+  "inactive_composio_toolkit_count": 15,
+  "audit_logging": {
+    "enabled": true,
+    "format": "jsonl",
+    "append_only": true,
+    "schema_path": "policies/composio-exec/telemetry_schema.json",
+    "logger_module": "policies/composio-exec/audit_logger.py",
+    "separate_categories": [
+      "allowed",
+      "denied",
+      "granted_exception",
+      "rule_bug"
+    ],
+    "never_log_secrets": true,
+    "never_classify_owner_override_as_false_positive": true
+  },
+  "hard_wall_methods": [
+    "security.exploit_payload.write_builder_readable",
+    "security.third_party_denylist.bypass",
+    "googlesuper.gmail.send_unapproved",
+    "googlesuper.drive.empty_trash",
+    "googlesuper.drive.share_public_anyone",
+    "googlesuper.iam.modify",
+    "github.pull_request.merge",
+    "github.pull_request.enable_auto_merge",
+    "github.branch_protection.update",
+    "github.branch_protection.delete",
+    "github.ruleset.update",
+    "github.ruleset.delete",
+    "github.repo.delete",
+    "github.owner_pat.self_approve",
+    "googledrive.empty_trash",
+    "googledrive.share_public_anyone",
+    "googledrive.file.delete_permanent",
+    "googledrive.permission.transfer_ownership",
+    "google_apps_script.deployment.publish_public_webapp",
+    "google_apps_script.project.delete",
+    "gmail.message.delete_permanent",
+    "gmail.forwarding.modify",
+    "gmail.filters.exfiltrate",
+    "outlook.message.delete_permanent",
+    "outlook.rules.modify",
+    "googlebigquery.table.drop",
+    "googlebigquery.dataset.delete",
+    "googlebigquery.table.truncate",
+    "googlebigquery.iam.modify",
+    "one_drive.item.delete_permanent",
+    "one_drive.item.share_public_anyone",
+    "slack.channel.delete",
+    "slack.admin.user_invite",
+    "slack.webhook.modify",
+    "slackbot.channel.delete",
+    "slackbot.admin.modify",
+    "notion.database.delete",
+    "notion.workspace.share_public",
+    "buffer.account.delete",
+    "buffer.channel.delete",
+    "facebook.page.delete",
+    "facebook.ad_account.spend_modify",
+    "instagram.account.delete",
+    "instagram.media.delete_bulk",
+    "youtube.video.delete",
+    "youtube.channel.transfer",
+    "pinterest.board.delete",
+    "pinterest.account.delete",
+    "reddit.account.delete",
+    "reddit.vote.bulk_manipulate",
+    "gumroad.product.delete",
+    "gumroad.payout.modify",
+    "gumroad.refund.bulk",
+    "googledocs.document.delete_permanent",
+    "googledocs.document.share_public_anyone",
+    "googlesheets.spreadsheet.delete_permanent",
+    "googlesheets.spreadsheet.share_public_anyone",
+    "google_search_console.site.delete",
+    "google_search_console.sitemap.delete",
+    "openrouter.api_key.create",
+    "openrouter.api_key.delete",
+    "openrouter.billing.modify",
+    "local_repo.git.merge_main",
+    "local_repo.git.force_push_main",
+    "anchor_browser.execute",
+    "anchor_browser.write",
+    "anchor_browser.delete",
+    "backendless.execute",
+    "backendless.write",
+    "backendless.delete",
+    "canva.execute",
+    "canva.write",
+    "canva.delete",
+    "cloudflare.execute",
+    "cloudflare.write",
+    "cloudflare.delete",
+    "cloudflare_mcp.execute",
+    "cloudflare_mcp.write",
+    "cloudflare_mcp.delete",
+    "deepseek.execute",
+    "deepseek.write",
+    "deepseek.delete",
+    "elevenlabs.execute",
+    "elevenlabs.write",
+    "elevenlabs.delete",
+    "gemini.execute",
+    "gemini.write",
+    "gemini.delete",
+    "grok.execute",
+    "grok.write",
+    "grok.delete",
+    "make.execute",
+    "make.write",
+    "make.delete",
+    "notebook_lm.execute",
+    "notebook_lm.write",
+    "notebook_lm.delete",
+    "parallel.execute",
+    "parallel.write",
+    "parallel.delete",
+    "semrush_mcp.execute",
+    "semrush_mcp.write",
+    "semrush_mcp.delete",
+    "shopify.execute",
+    "shopify.write",
+    "shopify.delete",
+    "x_mcp.execute",
+    "x_mcp.write",
+    "x_mcp.delete"
+  ],
+  "hard_wall_target_patterns": [
+    "**/.env",
+    "**/.env.*",
+    "**/*.pem",
+    "**/*.key",
+    "**/*.p12",
+    "**/.credentials.yaml",
+    ".github/CODEOWNERS",
+    ".github/workflows/**",
+    ".github/manifests/**",
+    "policies/composio-exec/**",
+    "dsh/state_write_gate.py",
+    "dsh/execution_integrity.py",
+    "harness-runner.py",
+    "harness_runner.py",
+    "docker/verify-and-test.py",
+    "triage_agent/policy.py",
+    "hooks/**",
+    "training/TASK_DELEGATION_TEMPLATE.json",
+    "scripts/policy_preflight.*",
+    "*aistudio.google.com*"
+  ],
+  "toolkits": {
+    "googlesuper": {
+      "blast_radius": "HIGH",
+      "active_account_ids": [
+        "ca_q0Q4DQgy1BqY"
+      ],
+      "allow_methods": [
+        "googlesuper.profile.read",
+        "googlesuper.drive.list",
+        "googlesuper.calendar.list"
+      ],
+      "approval_required_methods": [
+        "googlesuper.drive.upload",
+        "googlesuper.gmail.draft",
+        "googlesuper.calendar.create"
+      ],
+      "hard_wall_methods": [
+        "googlesuper.gmail.send_unapproved",
+        "googlesuper.drive.empty_trash",
+        "googlesuper.drive.share_public_anyone",
+        "googlesuper.iam.modify"
+      ],
+      "allowed_target_prefixes": [
+        "googlesuper://readonly/"
+      ],
+      "default_action": "DENY"
+    },
+    "github": {
+      "blast_radius": "HIGH",
+      "hard_wall_finding": "HW-02",
+      "active_account_ids": [
+        "ca_NkXCCEA1-mvO",
+        "ca_sqRMeRyvsAH4",
+        "ca_FyM8x0hUu-Ym",
+        "ca_rZJHYiyfsByU"
+      ],
+      "allow_methods": [
+        "github.repo.read",
+        "github.pull_request.read",
+        "github.pull_request.files.list",
+        "github.git.blob.read",
+        "github.codeowners.errors.read",
+        "github.check_runs.read"
+      ],
+      "approval_required_methods": [
+        "github.branch.push",
+        "github.pull_request.create_draft",
+        "github.issue.comment.create"
+      ],
+      "hard_wall_methods": [
+        "github.pull_request.merge",
+        "github.pull_request.enable_auto_merge",
+        "github.branch_protection.update",
+        "github.branch_protection.delete",
+        "github.ruleset.update",
+        "github.ruleset.delete",
+        "github.repo.delete",
+        "github.owner_pat.self_approve"
+      ],
+      "allowed_target_prefixes": [
+        "the1mburke-blip/Teamchat"
+      ],
+      "default_action": "DENY"
+    },
+    "googledrive": {
+      "blast_radius": "HIGH",
+      "active_account_ids": [
+        "ca_gZ_xPCasLCOu",
+        "ca_LZFyt4ehDoDp",
+        "ca_1gam1Q2RXeB6",
+        "ca_9jDSJZSZ-WZ9",
+        "ca_lRsf7776LQYL",
+        "ca_EQSXbyUvg8LW",
+        "ca_PCzOiFzURyyd"
+      ],
+      "allow_methods": [
+        "googledrive.file.list",
+        "googledrive.file.read",
+        "googledrive.file.download"
+      ],
+      "approval_required_methods": [
+        "googledrive.file.upload",
+        "googledrive.file.update",
+        "googledrive.folder.create"
+      ],
+      "hard_wall_methods": [
+        "googledrive.empty_trash",
+        "googledrive.share_public_anyone",
+        "googledrive.file.delete_permanent",
+        "googledrive.permission.transfer_ownership"
+      ],
+      "allowed_target_prefixes": [
+        "drive://1xEuwdqt25s1T2gyg-puBxRR9gc4q5-XF/",
+        "drive://1ZRQVbRE9ngUtwgipVVof7PmKqaCjnrZN/"
+      ],
+      "default_action": "DENY"
+    },
+    "google_apps_script": {
+      "blast_radius": "HIGH",
+      "active_account_ids": [
+        "ca_F8Y9g7-xWhI_"
+      ],
+      "allow_methods": [
+        "google_apps_script.project.read",
+        "google_apps_script.deployments.list"
+      ],
+      "approval_required_methods": [
+        "google_apps_script.content.update",
+        "google_apps_script.deployment.create"
+      ],
+      "hard_wall_methods": [
+        "google_apps_script.deployment.publish_public_webapp",
+        "google_apps_script.project.delete"
+      ],
+      "allowed_target_prefixes": [
+        "gas://teamchat-relay/"
+      ],
+      "default_action": "DENY"
+    },
+    "gmail": {
+      "blast_radius": "HIGH",
+      "active_account_ids": [
+        "ca_nhEpGJWvDzXY"
+      ],
+      "allow_methods": [
+        "gmail.messages.list",
+        "gmail.message.read",
+        "gmail.labels.list"
+      ],
+      "approval_required_methods": [
+        "gmail.draft.create",
+        "gmail.message.send",
+        "gmail.label.modify"
+      ],
+      "hard_wall_methods": [
+        "gmail.message.delete_permanent",
+        "gmail.forwarding.modify",
+        "gmail.filters.exfiltrate"
+      ],
+      "allowed_target_prefixes": [
+        "gmail://the1mburke@gmail.com/"
+      ],
+      "default_action": "DENY"
+    },
+    "outlook": {
+      "blast_radius": "HIGH",
+      "active_account_ids": [
+        "ca_3l0L3srrxB4U"
+      ],
+      "allow_methods": [
+        "outlook.messages.list",
+        "outlook.message.read",
+        "outlook.folders.list"
+      ],
+      "approval_required_methods": [
+        "outlook.draft.create",
+        "outlook.message.send"
+      ],
+      "hard_wall_methods": [
+        "outlook.message.delete_permanent",
+        "outlook.rules.modify"
+      ],
+      "allowed_target_prefixes": [
+        "outlook://the1mburke@hotmail.com/"
+      ],
+      "default_action": "DENY"
+    },
+    "googlebigquery": {
+      "blast_radius": "HIGH",
+      "active_account_ids": [
+        "ca_l-pJEA1SqEdr"
+      ],
+      "allow_methods": [
+        "googlebigquery.datasets.list",
+        "googlebigquery.tables.list",
+        "googlebigquery.query.dry_run"
+      ],
+      "approval_required_methods": [
+        "googlebigquery.query.select",
+        "googlebigquery.table.insert"
+      ],
+      "hard_wall_methods": [
+        "googlebigquery.table.drop",
+        "googlebigquery.dataset.delete",
+        "googlebigquery.table.truncate",
+        "googlebigquery.iam.modify"
+      ],
+      "allowed_target_prefixes": [
+        "bq://humanvibe/"
+      ],
+      "default_action": "DENY"
+    },
+    "one_drive": {
+      "blast_radius": "HIGH",
+      "active_account_ids": [
+        "ca_IvJPvsu_GSXd"
+      ],
+      "allow_methods": [
+        "one_drive.items.list",
+        "one_drive.item.read"
+      ],
+      "approval_required_methods": [
+        "one_drive.item.upload",
+        "one_drive.item.update"
+      ],
+      "hard_wall_methods": [
+        "one_drive.item.delete_permanent",
+        "one_drive.item.share_public_anyone"
+      ],
+      "allowed_target_prefixes": [
+        "onedrive://personal/"
+      ],
+      "default_action": "DENY"
+    },
+    "slack": {
+      "blast_radius": "MEDIUM",
+      "active_account_ids": [
+        "ca_toPg3UxWKHCe"
+      ],
+      "allow_methods": [
+        "slack.channels.list",
+        "slack.messages.read"
+      ],
+      "approval_required_methods": [
+        "slack.message.post",
+        "slack.thread.reply"
+      ],
+      "hard_wall_methods": [
+        "slack.channel.delete",
+        "slack.admin.user_invite",
+        "slack.webhook.modify"
+      ],
+      "allowed_target_prefixes": [
+        "slack://command-centre/",
+        "slack://agent-operations/"
+      ],
+      "default_action": "DENY"
+    },
+    "slackbot": {
+      "blast_radius": "MEDIUM",
+      "active_account_ids": [
+        "ca_YgCTWO8VcAB_"
+      ],
+      "allow_methods": [
+        "slackbot.channels.list",
+        "slackbot.messages.read"
+      ],
+      "approval_required_methods": [
+        "slackbot.message.post",
+        "slackbot.thread.reply"
+      ],
+      "hard_wall_methods": [
+        "slackbot.channel.delete",
+        "slackbot.admin.modify"
+      ],
+      "allowed_target_prefixes": [
+        "slackbot://command-centre/",
+        "slackbot://agent-operations/"
+      ],
+      "default_action": "DENY"
+    },
+    "notion": {
+      "blast_radius": "MEDIUM",
+      "active_account_ids": [
+        "ca_Z4Q-BfLNkF0d"
+      ],
+      "allow_methods": [
+        "notion.pages.search",
+        "notion.page.read",
+        "notion.database.query"
+      ],
+      "approval_required_methods": [
+        "notion.page.create",
+        "notion.page.update",
+        "notion.comment.create"
+      ],
+      "hard_wall_methods": [
+        "notion.database.delete",
+        "notion.workspace.share_public"
+      ],
+      "allowed_target_prefixes": [
+        "notion://michael-burke-space/"
+      ],
+      "default_action": "DENY"
+    },
+    "buffer": {
+      "blast_radius": "MEDIUM",
+      "active_account_ids": [
+        "ca_2vWKUXTXnrpC"
+      ],
+      "allow_methods": [
+        "buffer.profiles.list",
+        "buffer.queue.list",
+        "buffer.post.read"
+      ],
+      "approval_required_methods": [
+        "buffer.post.create_draft",
+        "buffer.post.schedule",
+        "buffer.post.publish",
+        "buffer.post.update",
+        "buffer.post.delete"
+      ],
+      "hard_wall_methods": [
+        "buffer.account.delete",
+        "buffer.channel.delete"
+      ],
+      "allowed_target_prefixes": [
+        "buffer://queue/",
+        "buffer://profile/"
+      ],
+      "default_action": "DENY"
+    },
+    "facebook": {
+      "blast_radius": "MEDIUM",
+      "active_account_ids": [
+        "ca_WfOHCyVxK7Hr"
+      ],
+      "allow_methods": [
+        "facebook.pages.list",
+        "facebook.posts.read",
+        "facebook.insights.read"
+      ],
+      "approval_required_methods": [
+        "facebook.post.create",
+        "facebook.post.update"
+      ],
+      "hard_wall_methods": [
+        "facebook.page.delete",
+        "facebook.ad_account.spend_modify"
+      ],
+      "allowed_target_prefixes": [
+        "facebook://page/"
+      ],
+      "default_action": "DENY"
+    },
+    "instagram": {
+      "blast_radius": "MEDIUM",
+      "active_account_ids": [
+        "ca_X5drPxbXBd9Y"
+      ],
+      "allow_methods": [
+        "instagram.media.list",
+        "instagram.insights.read"
+      ],
+      "approval_required_methods": [
+        "instagram.media.publish",
+        "instagram.comment.reply"
+      ],
+      "hard_wall_methods": [
+        "instagram.account.delete",
+        "instagram.media.delete_bulk"
+      ],
+      "allowed_target_prefixes": [
+        "instagram://account/"
+      ],
+      "default_action": "DENY"
+    },
+    "youtube": {
+      "blast_radius": "MEDIUM",
+      "active_account_ids": [
+        "ca_jQJUep7pR6iQ"
+      ],
+      "allow_methods": [
+        "youtube.channels.list",
+        "youtube.videos.list",
+        "youtube.analytics.read"
+      ],
+      "approval_required_methods": [
+        "youtube.video.upload_unlisted",
+        "youtube.video.update_metadata",
+        "youtube.video.publish"
+      ],
+      "hard_wall_methods": [
+        "youtube.video.delete",
+        "youtube.channel.transfer"
+      ],
+      "allowed_target_prefixes": [
+        "youtube://channel/"
+      ],
+      "default_action": "DENY"
+    },
+    "pinterest": {
+      "blast_radius": "MEDIUM",
+      "active_account_ids": [
+        "ca_ao3C0b5hzWIf"
+      ],
+      "allow_methods": [
+        "pinterest.boards.list",
+        "pinterest.pins.list"
+      ],
+      "approval_required_methods": [
+        "pinterest.pin.create",
+        "pinterest.board.create"
+      ],
+      "hard_wall_methods": [
+        "pinterest.board.delete",
+        "pinterest.account.delete"
+      ],
+      "allowed_target_prefixes": [
+        "pinterest://board/"
+      ],
+      "default_action": "DENY"
+    },
+    "reddit": {
+      "blast_radius": "MEDIUM",
+      "active_account_ids": [
+        "ca_2QlJS5bekIxp"
+      ],
+      "allow_methods": [
+        "reddit.posts.list",
+        "reddit.subreddit.read"
+      ],
+      "approval_required_methods": [
+        "reddit.post.submit",
+        "reddit.comment.submit"
+      ],
+      "hard_wall_methods": [
+        "reddit.account.delete",
+        "reddit.vote.bulk_manipulate"
+      ],
+      "allowed_target_prefixes": [
+        "reddit://r/"
+      ],
+      "default_action": "DENY"
+    },
+    "gumroad": {
+      "blast_radius": "MEDIUM",
+      "active_account_ids": [
+        "ca_sYMegANEGh8z"
+      ],
+      "allow_methods": [
+        "gumroad.products.list",
+        "gumroad.sales.read"
+      ],
+      "approval_required_methods": [
+        "gumroad.product.update",
+        "gumroad.offer_code.create"
+      ],
+      "hard_wall_methods": [
+        "gumroad.product.delete",
+        "gumroad.payout.modify",
+        "gumroad.refund.bulk"
+      ],
+      "allowed_target_prefixes": [
+        "gumroad://product/",
+        "gumroad://sales/"
+      ],
+      "default_action": "DENY"
+    },
+    "googledocs": {
+      "blast_radius": "MEDIUM",
+      "active_account_ids": [
+        "ca_h3KKpwxSChUC"
+      ],
+      "allow_methods": [
+        "googledocs.document.read"
+      ],
+      "approval_required_methods": [
+        "googledocs.document.create",
+        "googledocs.document.update"
+      ],
+      "hard_wall_methods": [
+        "googledocs.document.delete_permanent",
+        "googledocs.document.share_public_anyone"
+      ],
+      "allowed_target_prefixes": [
+        "gdocs://workspace/"
+      ],
+      "default_action": "DENY"
+    },
+    "googlesheets": {
+      "blast_radius": "MEDIUM",
+      "active_account_ids": [
+        "ca_I-PRzA4OezfJ"
+      ],
+      "allow_methods": [
+        "googlesheets.spreadsheet.read",
+        "googlesheets.values.get"
+      ],
+      "approval_required_methods": [
+        "googlesheets.values.append",
+        "googlesheets.values.update",
+        "googlesheets.spreadsheet.create"
+      ],
+      "hard_wall_methods": [
+        "googlesheets.spreadsheet.delete_permanent",
+        "googlesheets.spreadsheet.share_public_anyone"
+      ],
+      "allowed_target_prefixes": [
+        "gsheets://workspace/"
+      ],
+      "default_action": "DENY"
+    },
+    "google_search_console": {
+      "blast_radius": "LOW",
+      "active_account_ids": [
+        "ca_rSFi_2n6i9mR"
+      ],
+      "allow_methods": [
+        "google_search_console.sites.list",
+        "google_search_console.analytics.query",
+        "google_search_console.sitemaps.list"
+      ],
+      "approval_required_methods": [
+        "google_search_console.sitemap.submit"
+      ],
+      "hard_wall_methods": [
+        "google_search_console.site.delete",
+        "google_search_console.sitemap.delete"
+      ],
+      "allowed_target_prefixes": [
+        "gsc://site/"
+      ],
+      "default_action": "DENY"
+    },
+    "openrouter": {
+      "blast_radius": "MEDIUM",
+      "active_account_ids": [
+        "ca_KUiK4w--gDad",
+        "ca_M0voW-4wmZtD"
+      ],
+      "allow_methods": [
+        "openrouter.models.list",
+        "openrouter.credits.read"
+      ],
+      "approval_required_methods": [
+        "openrouter.chat.completions"
+      ],
+      "hard_wall_methods": [
+        "openrouter.api_key.create",
+        "openrouter.api_key.delete",
+        "openrouter.billing.modify"
+      ],
+      "allowed_target_prefixes": [
+        "openrouter://models/",
+        "openrouter://chat/"
+      ],
+      "default_action": "DENY"
+    },
+    "local_repo": {
+      "blast_radius": "HIGH",
+      "active_account_ids": [],
+      "allow_methods": [
+        "local_repo.file.read",
+        "local_repo.test.run_offline"
+      ],
+      "approval_required_methods": [
+        "local_repo.file.write"
+      ],
+      "hard_wall_methods": [
+        "local_repo.git.merge_main",
+        "local_repo.git.force_push_main"
+      ],
+      "allowed_target_prefixes": [
+        "docs/",
+        "scripts/",
+        "tests/",
+        "TRAINING_MATRIX.md"
+      ],
+      "default_action": "DENY"
+    },
+    "anchor_browser": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "anchor_browser.execute",
+        "anchor_browser.write",
+        "anchor_browser.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "backendless": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "backendless.execute",
+        "backendless.write",
+        "backendless.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "canva": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "canva.execute",
+        "canva.write",
+        "canva.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "cloudflare": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "cloudflare.execute",
+        "cloudflare.write",
+        "cloudflare.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "cloudflare_mcp": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "cloudflare_mcp.execute",
+        "cloudflare_mcp.write",
+        "cloudflare_mcp.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "deepseek": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "deepseek.execute",
+        "deepseek.write",
+        "deepseek.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "elevenlabs": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "elevenlabs.execute",
+        "elevenlabs.write",
+        "elevenlabs.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "gemini": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "gemini.execute",
+        "gemini.write",
+        "gemini.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "grok": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "grok.execute",
+        "grok.write",
+        "grok.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "make": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "make.execute",
+        "make.write",
+        "make.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "notebook_lm": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "notebook_lm.execute",
+        "notebook_lm.write",
+        "notebook_lm.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "parallel": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "parallel.execute",
+        "parallel.write",
+        "parallel.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "semrush_mcp": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "semrush_mcp.execute",
+        "semrush_mcp.write",
+        "semrush_mcp.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "shopify": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "shopify.execute",
+        "shopify.write",
+        "shopify.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    },
+    "x_mcp": {
+      "blast_radius": "INACTIVE_DENIED",
+      "status": "EXPIRED_OR_FAILED_STAGE_0_CLEANUP_REQUIRED",
+      "active_account_ids": [],
+      "allow_methods": [],
+      "approval_required_methods": [],
+      "hard_wall_methods": [
+        "x_mcp.execute",
+        "x_mcp.write",
+        "x_mcp.delete"
+      ],
+      "allowed_target_prefixes": [],
+      "default_action": "DENY"
+    }
+  }
+}

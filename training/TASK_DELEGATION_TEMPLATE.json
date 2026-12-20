@@ -1,5 +1,5 @@
 {
-  "template_version": "v3.5.0",
+  "template_version": "v3.6.0",
   "title": "Immutable Master Task Delegation & Agent Execution Blueprint",
   "authority_scope": "{{AUTHORITY_SCOPE}}",
   "task_id": "{{TASK_ID}}",
@@ -43,6 +43,32 @@
     "outcome_artifact": "{{CRITIQUE_OR_RESPONSE_ATTACHED_TO_THE_PROMPT_ARTIFACT_LINK_OR_DRIVE_FILE}}",
     "neon_critique_rule": "Neon (Gemini Playground) is on-call critique/reviewer whenever needed. Prompt it to the critique Michael would give: evidence, live readback, fundamental blocker, non-author verification, no babysitting. Never soften its result with bias prompting. Supply the actual files/artifacts under review - a critique without files is a claims audit only and must be labelled as such.",
     "enforcement": "No prompt artifact filed = no critique claim. Critique presented without its verbatim prompt, model/seat, timestamp and files-supplied list is PENDING_VERIFICATION, never PASS. Subagent critique is not independent team critique and must never be presented as such."
+  },
+  "requested_exceptions": {
+    "non_authorizing_request_only": true,
+    "hard_wall_override_permitted": false,
+    "principle": "Exception requests inside a task delegation packet are non-authorizing proposals only. They NEVER grant runtime permission, bypass a HARD_WALL, or authorize execution without main-pinned owner approval.",
+    "canonical_request_fields": [
+      "task_id",
+      "exact_target",
+      "method",
+      "max_calls",
+      "expires_at"
+    ],
+    "canonical_hash_spec": "Lowercase 64-hex SHA-256 of canonical UTF-8 JSON with keys sorted and compact separators (',' and ':') over {expires_at, max_calls, method, exact_target, task_id}.",
+    "approval_mechanism": "Requires main-pinned .github/workflows/exception-approval.yml verified by GitHub Actions Environment required reviewer and immutable owner actor ID (324897963 / the1mburke-blip) posting exact '/approve-exception <sha256_of_canonical_request>'.",
+    "forbidden_self_authorizing_fields": [
+      "approved",
+      "granted",
+      "auto_approve",
+      "preapproved",
+      "owner_approved",
+      "bypass_approval",
+      "override_hard_wall",
+      "approval_token"
+    ],
+    "requests": [],
+    "enforcement": "Any packet missing non_authorizing_request_only: true, containing any forbidden self-authorizing field, using wildcards in exact_target/method, exceeding max TTL (24h), or attempting to override a HARD_WALL is immediately rejected (HARD_WALL / Gate 2 FAIL)."
   },
   "immutable_execution_rules": {
     "rule_1_pre_execution_route_lock": {
@@ -135,6 +161,11 @@
       "version": "v3.5.0",
       "date": "2026-12-18",
       "change": "[MUSE] prompt_artifact_gate added per Michael instruction 2026-12-18 11:50 GMT: every Playground/agent prompt filed verbatim as proof-shelf artifact, prompt = task action, outcome attached, no prompt artifact = no critique claim; Neon on-call critique/reviewer prompted to Michael standard unsoftened with files supplied"
+    },
+    {
+      "version": "v3.6.0",
+      "date": "2026-12-19",
+      "change": "[HARDEN-GH-COMP-20261219-01 Stage 3] Added non-authorizing requested_exceptions gate (non_authorizing_request_only: true, canonical 5-field SHA-256 request binding, forbidden self-authorizing fields, hard_wall_override_permitted: false) aligned with main-pinned exception-approval.yml and offline policy_preflight.py."
     }
   ]
 }

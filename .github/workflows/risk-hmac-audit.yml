@@ -1,0 +1,526 @@
+name: Risk Triggers & HMAC Audit
+
+# Pre-merge blocking risk trigger runs from immutable main via pull_request_target
+# and pull_request_review (ZERO repo checkout, ZERO PR code execution, ZERO secrets).
+# On-merge background HMAC sampling runs strictly on push to main.
+on:
+  pull_request_target:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+  pull_request_review:
+    types:
+      - submitted
+      - edited
+      - dismissed
+  push:
+    branches:
+      - main
+
+# Default-deny permissions at workflow root.
+permissions: {}
+
+concurrency:
+  group: risk-hmac-audit-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  # Job 1: Pre-merge blocking risk trigger using immutable GitHub API telemetry ONLY.
+  # NEVER reads agent-editable PR labels, comments, title, or body.
+  # NEVER checks out PR code, NEVER executes PR files, NEVER accesses secrets.
+  # Re-evaluates on PR updates AND pull_request_review (submitted/edited/dismissed).
+  pre-merge-risk-trigger:
+    name: pre-merge-risk-trigger
+    if: >-
+      (github.event_name == 'pull_request_target' || github.event_name == 'pull_request_review') &&
+      github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: read
+      actions: read
+    steps:
+      - name: Evaluate immutable GitHub API risk triggers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_FULL_NAME: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_OWNER_LOGIN: the1mburke-blip
+          EXPECTED_OWNER_ID: "324897963"
+          COMMIT_COUNT_THRESHOLD: "10"
+          FAILED_CHECKS_THRESHOLD: "2"
+        run: |
+          set -euo pipefail
+
+          # Strict input validation (zero untrusted interpolation in shell)
+          if [[ ! "$REPO_FULL_NAME" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Invalid repository slug"
+            exit 1
+          fi
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid PR number"
+            exit 1
+          fi
+          if [[ "$PR_BASE_REF" != "main" ]]; then
+            echo "::error::Unexpected base ref; expected main"
+            exit 1
+          fi
+          if [[ ! "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid PR head SHA"
+            exit 1
+          fi
+
+          # Primary-evidence immutable API telemetry only (no checkout, no labels/comments read)
+          gh api "repos/${REPO_FULL_NAME}/pulls/${PR_NUMBER}" > "$RUNNER_TEMP/pr.json"
+          gh api "repos/${REPO_FULL_NAME}/pulls/${PR_NUMBER}/commits" --paginate --slurp > "$RUNNER_TEMP/pr_commits.json"
+          gh api "repos/${REPO_FULL_NAME}/pulls/${PR_NUMBER}/files" --paginate --slurp > "$RUNNER_TEMP/pr_files.json"
+          gh api "repos/${REPO_FULL_NAME}/pulls/${PR_NUMBER}/reviews" --paginate --slurp > "$RUNNER_TEMP/pr_reviews.json"
+          gh api "repos/${REPO_FULL_NAME}/issues/${PR_NUMBER}/timeline" --paginate --slurp > "$RUNNER_TEMP/pr_timeline.json"
+
+          python3 - <<'PY'
+          import fnmatch
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+          PR_FILES_API_LIMIT = 3000
+          SENSITIVE_RISK_PATTERNS = (
+              "tests/**",
+              "**/tests/**",
+              "**/test_*.py",
+              "**/*_test.py",
+              "**/*.test.js",
+              "**/*.test.cjs",
+              "**/*.test.ts",
+              "**/*.spec.js",
+              "**/*.spec.cjs",
+              "**/*.spec.ts",
+              "**/conftest.py",
+              "policies/**",
+              ".github/**",
+              "dsh/state_write_gate.py",
+              "dsh/execution_integrity.py",
+              "harness-runner.py",
+              "harness_runner.py",
+              "docker/verify-and-test.py",
+              "triage_agent/policy.py",
+              "hooks/**",
+              "training/TASK_DELEGATION_TEMPLATE.json",
+              "scripts/policy_preflight.*",
+          )
+          FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "action_required"})
+          SELF_CHECK_NAMES = frozenset({"pre-merge-risk-trigger", "Risk Triggers & HMAC Audit"})
+
+          def flatten_pages(data):
+              out = []
+              for item in data if isinstance(data, list) else []:
+                  if isinstance(item, list):
+                      out.extend(item)
+                  else:
+                      out.append(item)
+              return out
+
+          def match_segments(path_parts, pat_parts) -> bool:
+              if not pat_parts:
+                  return not path_parts
+              head = pat_parts[0]
+              if head == "**":
+                  return match_segments(path_parts, pat_parts[1:]) or (
+                      bool(path_parts) and match_segments(path_parts[1:], pat_parts)
+                  )
+              if not path_parts:
+                  return False
+              if fnmatch.fnmatchcase(path_parts[0], head):
+                  return match_segments(path_parts[1:], pat_parts[1:])
+              return False
+
+          def path_matches_sensitive(path: str) -> bool:
+              if not isinstance(path, str) or not path:
+                  return True
+              norm = path.replace("\\", "/").lower()
+              parts = norm.split("/")
+              for pat in SENSITIVE_RISK_PATTERNS:
+                  if match_segments(parts, pat.lower().split("/")):
+                      return True
+              return False
+
+          def fetch_check_runs_for_sha(repo_full: str, sha: str) -> list:
+              if not HEX40_RE.match(sha or ""):
+                  return []
+              proc = subprocess.run(
+                  ["gh", "api", f"repos/{repo_full}/commits/{sha}/check-runs", "--paginate", "--slurp"],
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              )
+              pages = json.loads(proc.stdout)
+              runs = []
+              for page in pages if isinstance(pages, list) else []:
+                  if isinstance(page, dict) and isinstance(page.get("check_runs"), list):
+                      runs.extend(page["check_runs"])
+                  elif isinstance(page, list):
+                      runs.extend(page)
+              return runs
+
+          def evaluate_pre_merge_risk(
+              *,
+              pr: dict,
+              pr_commits: list,
+              pr_files: list,
+              pr_reviews: list,
+              pr_timeline: list,
+              event_head_sha: str,
+              expected_owner_login: str,
+              expected_owner_id: int,
+              commit_threshold: int,
+              failed_checks_threshold: int,
+              check_runs_fetcher,
+          ) -> tuple[bool, dict]:
+              # Immutable API telemetry ONLY: pr.labels, pr.title, pr.body, and PR comments are NEVER read.
+              live_head_sha = (pr.get("head") or {}).get("sha", "")
+              live_base_ref = (pr.get("base") or {}).get("ref", "")
+              if live_base_ref != "main":
+                  raise ValueError(f"UNEXPECTED_BASE_REF: {live_base_ref!r}")
+              if live_head_sha != event_head_sha:
+                  raise ValueError(f"HEAD_SHA_DRIFT: event={event_head_sha} live={live_head_sha}")
+
+              commit_shas = [c.get("sha") for c in pr_commits if isinstance(c, dict) and HEX40_RE.match(c.get("sha", ""))]
+              commit_count = max(len(commit_shas), int(pr.get("commits") or 0))
+
+              # Inspect PR timeline for force-push history rewrites (CRIT-S4-03: blocks amend/force-push erasure)
+              force_push_events = []
+              overwritten_shas = []
+              for ev in pr_timeline if isinstance(pr_timeline, list) else []:
+                  if isinstance(ev, dict) and ev.get("event") == "head_ref_force_pushed":
+                      force_push_events.append(ev.get("id"))
+                      for key in ("commit_id", "before_commit_sha"):
+                          val = ev.get(key)
+                          if isinstance(val, str) and HEX40_RE.match(val) and val not in overwritten_shas:
+                              overwritten_shas.append(val)
+
+              # Inspect failed check-runs across up to the last 20 PR commits + overwritten force-pushed SHAs
+              shas_to_scan = list(commit_shas[-20:])
+              for osha in overwritten_shas[-10:]:
+                  if osha not in shas_to_scan:
+                      shas_to_scan.append(osha)
+
+              seen_run_ids = set()
+              failed_check_runs = []
+              for sha in shas_to_scan:
+                  for run in check_runs_fetcher(sha):
+                      rid = run.get("id")
+                      name = run.get("name", "")
+                      if name in SELF_CHECK_NAMES or (rid is not None and rid in seen_run_ids):
+                          continue
+                      if rid is not None:
+                          seen_run_ids.add(rid)
+                      if run.get("conclusion") in FAILED_CONCLUSIONS:
+                          failed_check_runs.append({
+                              "id": rid,
+                              "commit_sha": sha,
+                              "name": name,
+                              "conclusion": run.get("conclusion"),
+                          })
+
+              # Fail closed on GitHub PR files API 3,000-file truncation (CRIT-S4-02)
+              reported_changed_files = int(pr.get("changed_files") or len(pr_files))
+              files_api_truncated = (
+                  len(pr_files) < reported_changed_files
+                  or len(pr_files) >= PR_FILES_API_LIMIT
+                  or reported_changed_files >= PR_FILES_API_LIMIT
+              )
+
+              # Inspect immutable API diff paths (both filename and previous_filename)
+              sensitive_paths_touched = []
+              for entry in pr_files:
+                  for candidate in (entry.get("filename"), entry.get("previous_filename")):
+                      if candidate is not None and path_matches_sensitive(candidate):
+                          sensitive_paths_touched.append(candidate)
+              sensitive_paths_touched = sorted(set(sensitive_paths_touched))
+
+              triggers = []
+              if commit_count >= commit_threshold:
+                  triggers.append(f"HIGH_COMMIT_COUNT: {commit_count} >= {commit_threshold}")
+              if len(failed_check_runs) >= failed_checks_threshold:
+                  triggers.append(
+                      f"REPEATED_FAILED_CHECK_RUNS: {len(failed_check_runs)} >= {failed_checks_threshold}"
+                  )
+              if force_push_events:
+                  triggers.append(f"FORCE_PUSH_HISTORY_REWRITTEN: {len(force_push_events)} event(s)")
+              if files_api_truncated:
+                  triggers.append(
+                      f"PR_FILES_API_TRUNCATED: fetched={len(pr_files)} reported={reported_changed_files}"
+                  )
+              if sensitive_paths_touched:
+                  triggers.append(
+                      f"SENSITIVE_TEST_OR_POLICY_DIFF: {len(sensitive_paths_touched)} path(s)"
+                  )
+
+              # ONLY an immutable Owner APPROVED Pull Request Review bound to exact live_head_sha clears a block.
+              # Track latest owner decision at live_head_sha so subsequent CHANGES_REQUESTED/DISMISSED revokes approval.
+              owner_approved_at_head = False
+              owner_approval_review_id = None
+              owner_reviews_at_head = []
+              for rev in pr_reviews:
+                  if not isinstance(rev, dict):
+                      continue
+                  user = rev.get("user") or {}
+                  if (
+                      rev.get("commit_id") == live_head_sha
+                      and user.get("login") == expected_owner_login
+                      and type(user.get("id")) is int
+                      and user.get("id") == expected_owner_id
+                      and user.get("type") == "User"
+                      and rev.get("author_association") == "OWNER"
+                      and rev.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
+                  ):
+                      owner_reviews_at_head.append(rev)
+              if owner_reviews_at_head:
+                  latest_rev = max(owner_reviews_at_head, key=lambda r: int(r.get("id") or 0))
+                  if latest_rev.get("state") == "APPROVED":
+                      owner_approved_at_head = True
+                      owner_approval_review_id = latest_rev.get("id")
+
+              blocked = bool(triggers) and not owner_approved_at_head
+              report = {
+                  "passed": not blocked,
+                  "status": "RISK_AUDIT_REQUIRED_BLOCKED" if blocked else ("OWNER_REVIEWED_PASS" if triggers else "LOW_RISK_PASS"),
+                  "pr_number": pr.get("number"),
+                  "head_sha": live_head_sha,
+                  "telemetry_sources": ["pulls", "pulls/commits", "pulls/files", "issues/timeline", "commits/check-runs", "pulls/reviews"],
+                  "mutable_signals_ignored": ["labels", "comments", "title", "body"],
+                  "commit_count": commit_count,
+                  "force_push_count": len(force_push_events),
+                  "files_api_truncated": files_api_truncated,
+                  "failed_check_run_count": len(failed_check_runs),
+                  "failed_check_runs": failed_check_runs[:25],
+                  "sensitive_paths_touched": sensitive_paths_touched,
+                  "triggers_fired": triggers,
+                  "owner_approved_at_exact_head_sha": owner_approved_at_head,
+                  "owner_approval_review_id": owner_approval_review_id,
+              }
+              return not blocked, report
+
+          runner_temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          repo_full = os.environ["REPO_FULL_NAME"]
+          ok, report = evaluate_pre_merge_risk(
+              pr=json.loads((runner_temp / "pr.json").read_text(encoding="utf-8")),
+              pr_commits=flatten_pages(json.loads((runner_temp / "pr_commits.json").read_text(encoding="utf-8"))),
+              pr_files=flatten_pages(json.loads((runner_temp / "pr_files.json").read_text(encoding="utf-8"))),
+              pr_reviews=flatten_pages(json.loads((runner_temp / "pr_reviews.json").read_text(encoding="utf-8"))),
+              pr_timeline=flatten_pages(json.loads((runner_temp / "pr_timeline.json").read_text(encoding="utf-8"))),
+              event_head_sha=os.environ["PR_HEAD_SHA"],
+              expected_owner_login=os.environ["EXPECTED_OWNER_LOGIN"],
+              expected_owner_id=int(os.environ["EXPECTED_OWNER_ID"]),
+              commit_threshold=int(os.environ["COMMIT_COUNT_THRESHOLD"]),
+              failed_checks_threshold=int(os.environ["FAILED_CHECKS_THRESHOLD"]),
+              check_runs_fetcher=lambda sha: fetch_check_runs_for_sha(repo_full, sha),
+          )
+          print(json.dumps(report, indent=2))
+
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_summary:
+              with open(step_summary, "a", encoding="utf-8") as fh:
+                  fh.write("## Pre-Merge Risk Trigger Gate\n\n")
+                  fh.write(f"- Result: `{report['status']}`\n")
+                  fh.write(f"- Head SHA: `{report['head_sha']}`\n")
+                  fh.write(f"- PR Commits: `{report['commit_count']}` (force-pushes: `{report['force_push_count']}`)\n")
+                  fh.write(f"- Failed Check Runs: `{report['failed_check_run_count']}`\n")
+                  fh.write(f"- PR Files Truncated: `{report['files_api_truncated']}`\n")
+                  fh.write(f"- Sensitive Paths (`tests/` / policies / `.github/`): `{len(report['sensitive_paths_touched'])}`\n")
+                  fh.write(f"- Owner (`the1mburke-blip`) `APPROVED` Review at Head SHA: `{report['owner_approved_at_exact_head_sha']}`\n")
+                  if report["triggers_fired"]:
+                      fh.write("\n### Risk Triggers Fired\n")
+                      for trig in report["triggers_fired"]:
+                          fh.write(f"- `{trig}`\n")
+
+          sys.exit(0 if ok else 1)
+          PY
+
+  # Job 2: On-merge deterministic HMAC-SHA256 background audit sampling on main.
+  # Formula: int(HMAC-SHA256(secrets.AUDIT_HMAC_KEY, commit_sha), 16) % 10 == 0
+  # Uses GitHub compare API (before...head) to cover >20-commit pushes without truncation (CRIT-S4-04).
+  on-merge-hmac-audit:
+    name: on-merge-hmac-audit
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Compute HMAC-SHA256 background audit sample (mod 10) for all merged main commits
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUDIT_HMAC_KEY: ${{ secrets.AUDIT_HMAC_KEY }}
+          REPO_FULL_NAME: ${{ github.repository }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          EVENT_PATH: ${{ github.event_path }}
+          HMAC_SAMPLE_MODULO: "10"
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$REPO_FULL_NAME" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::Invalid repository slug"
+            exit 1
+          fi
+          if [[ ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid main head SHA"
+            exit 1
+          fi
+          if [[ -n "${BEFORE_SHA:-}" ]] && [[ ! "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid before SHA"
+            exit 1
+          fi
+
+          # Fetch full commit range via compare API when BEFORE_SHA is a valid non-zero commit (CRIT-S4-04)
+          COMPARE_JSON="$RUNNER_TEMP/compare.json"
+          if [[ -n "${BEFORE_SHA:-}" ]] && [[ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] && [[ "$BEFORE_SHA" != "$HEAD_SHA" ]]; then
+            gh api "repos/${REPO_FULL_NAME}/compare/${BEFORE_SHA}...${HEAD_SHA}" --paginate --slurp > "$COMPARE_JSON"
+          else
+            echo "[]" > "$COMPARE_JSON"
+          fi
+
+          python3 - <<'PY'
+          import hashlib
+          import hmac
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+
+          def compute_hmac_sample(hmac_key: str, commit_sha: str, modulo: int) -> dict:
+              if not isinstance(hmac_key, str) or len(hmac_key.strip()) < 32:
+                  raise ValueError("OWNER_ACTION_REQUIRED: AUDIT_HMAC_KEY secret missing or shorter than 32 chars")
+              if not HEX40_RE.match(commit_sha or ""):
+                  raise ValueError(f"INVALID_COMMIT_SHA: {commit_sha!r}")
+              if type(modulo) is not int or modulo < 1:
+                  raise ValueError(f"INVALID_SAMPLE_MODULO: {modulo!r}")
+              digest_hex = hmac.new(
+                  hmac_key.encode("utf-8"),
+                  commit_sha.encode("utf-8"),
+                  hashlib.sha256,
+              ).hexdigest()
+              bucket = int(digest_hex, 16) % modulo
+              # Never return or log hmac_key or raw digest_hex
+              return {
+                  "commit_sha": commit_sha,
+                  "sample_modulo": modulo,
+                  "selected_for_audit": bucket == 0,
+              }
+
+          def extract_compare_shas(compare_pages) -> list:
+              shas = []
+              for page in compare_pages if isinstance(compare_pages, list) else []:
+                  if isinstance(page, dict) and isinstance(page.get("commits"), list):
+                      for c in page["commits"]:
+                          sha = (c or {}).get("sha", "")
+                          if HEX40_RE.match(sha) and sha not in shas:
+                              shas.append(sha)
+              return shas
+
+          def evaluate_push_sampling(
+              *,
+              hmac_key: str,
+              head_sha: str,
+              compare_shas: list,
+              event_commits: list,
+              modulo: int,
+          ) -> dict:
+              shas = []
+              for sha in compare_shas:
+                  if HEX40_RE.match(sha) and sha not in shas:
+                      shas.append(sha)
+              for c in event_commits:
+                  if isinstance(c, dict):
+                      cid = c.get("id", "")
+                      if HEX40_RE.match(cid) and cid not in shas:
+                          shas.append(cid)
+              if head_sha not in shas:
+                  shas.append(head_sha)
+
+              results = [compute_hmac_sample(hmac_key, sha, modulo) for sha in shas]
+              selected = [r["commit_sha"] for r in results if r["selected_for_audit"]]
+              return {
+                  "branch": "main",
+                  "sample_modulo": modulo,
+                  "commits_evaluated": len(results),
+                  "selected_count": len(selected),
+                  "selected_commits": selected,
+                  "results": results,
+              }
+
+          hmac_key = os.environ.get("AUDIT_HMAC_KEY", "")
+          head_sha = os.environ["HEAD_SHA"]
+          modulo = int(os.environ["HMAC_SAMPLE_MODULO"])
+          event_path = os.environ.get("EVENT_PATH", "")
+          event_commits = []
+          if event_path and pathlib.Path(event_path).is_file():
+              ev = json.loads(pathlib.Path(event_path).read_text(encoding="utf-8"))
+              if isinstance(ev.get("commits"), list):
+                  event_commits = ev["commits"]
+          compare_pages = json.loads(pathlib.Path(os.environ["RUNNER_TEMP"], "compare.json").read_text(encoding="utf-8"))
+          compare_shas = extract_compare_shas(compare_pages)
+
+          try:
+              summary = evaluate_push_sampling(
+                  hmac_key=hmac_key,
+                  head_sha=head_sha,
+                  compare_shas=compare_shas,
+                  event_commits=event_commits,
+                  modulo=modulo,
+              )
+          except ValueError as exc:
+              print(f"::error::{exc}", file=sys.stderr)
+              sys.exit(1)
+
+          # For any commit selected by HMAC-SHA256(key, sha) % 10 == 0, record read-only API file list
+          audit_dossiers = []
+          repo_full = os.environ["REPO_FULL_NAME"]
+          for sha in summary["selected_commits"]:
+              proc = subprocess.run(
+                  ["gh", "api", f"repos/{repo_full}/commits/{sha}"],
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              )
+              cdata = json.loads(proc.stdout)
+              audit_dossiers.append({
+                  "commit_sha": sha,
+                  "author_login": (cdata.get("author") or {}).get("login"),
+                  "committer_login": (cdata.get("committer") or {}).get("login"),
+                  "files_changed": [f.get("filename") for f in cdata.get("files", [])],
+                  "audit_status": "SELECTED_FOR_INDEPENDENT_BACKGROUND_AUDIT",
+              })
+          summary["audit_dossiers"] = audit_dossiers
+          print(json.dumps(summary, indent=2))
+
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_summary:
+              with open(step_summary, "a", encoding="utf-8") as fh:
+                  fh.write("## On-Merge Background HMAC Audit Sampling\n\n")
+                  fh.write(f"- Formula: `HMAC-SHA256(AUDIT_HMAC_KEY, commit_sha) mod {modulo} == 0`\n")
+                  fh.write(f"- Commits evaluated: `{summary['commits_evaluated']}`\n")
+                  fh.write(f"- Selected for independent background audit: `{summary['selected_count']}`\n")
+                  for d in audit_dossiers:
+                      fh.write(f"- Selected commit `{d['commit_sha']}` (`{len(d['files_changed'])}` files)\n")
+          PY

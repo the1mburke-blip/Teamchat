@@ -1,0 +1,307 @@
+{
+  "schema_version": "1.0.0",
+  "task_id": "HARDEN-GH-COMP-20261219-01",
+  "source_audit": "stage-00/PHASE0_AUDIT.md",
+  "active_toolkit_count": 22,
+  "active_account_count": 32,
+  "inactive_toolkit_count": 15,
+  "active_connectors": [
+    {
+      "toolkit": "googlesuper",
+      "blast_radius": "HIGH",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_q0Q4DQgy1BqY"
+      ],
+      "allow_methods_count": 3,
+      "approval_required_methods_count": 3,
+      "hard_wall_methods_count": 4,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "github",
+      "blast_radius": "HIGH",
+      "active_account_count": 4,
+      "active_account_ids": [
+        "ca_NkXCCEA1-mvO",
+        "ca_sqRMeRyvsAH4",
+        "ca_FyM8x0hUu-Ym",
+        "ca_rZJHYiyfsByU"
+      ],
+      "allow_methods_count": 6,
+      "approval_required_methods_count": 3,
+      "hard_wall_methods_count": 8,
+      "hard_wall_finding": "HW-02"
+    },
+    {
+      "toolkit": "googledrive",
+      "blast_radius": "HIGH",
+      "active_account_count": 7,
+      "active_account_ids": [
+        "ca_gZ_xPCasLCOu",
+        "ca_LZFyt4ehDoDp",
+        "ca_1gam1Q2RXeB6",
+        "ca_9jDSJZSZ-WZ9",
+        "ca_lRsf7776LQYL",
+        "ca_EQSXbyUvg8LW",
+        "ca_PCzOiFzURyyd"
+      ],
+      "allow_methods_count": 3,
+      "approval_required_methods_count": 3,
+      "hard_wall_methods_count": 4,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "google_apps_script",
+      "blast_radius": "HIGH",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_F8Y9g7-xWhI_"
+      ],
+      "allow_methods_count": 2,
+      "approval_required_methods_count": 2,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "gmail",
+      "blast_radius": "HIGH",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_nhEpGJWvDzXY"
+      ],
+      "allow_methods_count": 3,
+      "approval_required_methods_count": 3,
+      "hard_wall_methods_count": 3,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "outlook",
+      "blast_radius": "HIGH",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_3l0L3srrxB4U"
+      ],
+      "allow_methods_count": 3,
+      "approval_required_methods_count": 2,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "googlebigquery",
+      "blast_radius": "HIGH",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_l-pJEA1SqEdr"
+      ],
+      "allow_methods_count": 3,
+      "approval_required_methods_count": 2,
+      "hard_wall_methods_count": 4,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "one_drive",
+      "blast_radius": "HIGH",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_IvJPvsu_GSXd"
+      ],
+      "allow_methods_count": 2,
+      "approval_required_methods_count": 2,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "slack",
+      "blast_radius": "MEDIUM",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_toPg3UxWKHCe"
+      ],
+      "allow_methods_count": 2,
+      "approval_required_methods_count": 2,
+      "hard_wall_methods_count": 3,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "slackbot",
+      "blast_radius": "MEDIUM",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_YgCTWO8VcAB_"
+      ],
+      "allow_methods_count": 2,
+      "approval_required_methods_count": 2,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "notion",
+      "blast_radius": "MEDIUM",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_Z4Q-BfLNkF0d"
+      ],
+      "allow_methods_count": 3,
+      "approval_required_methods_count": 3,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "buffer",
+      "blast_radius": "MEDIUM",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_2vWKUXTXnrpC"
+      ],
+      "allow_methods_count": 3,
+      "approval_required_methods_count": 5,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "facebook",
+      "blast_radius": "MEDIUM",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_WfOHCyVxK7Hr"
+      ],
+      "allow_methods_count": 3,
+      "approval_required_methods_count": 2,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "instagram",
+      "blast_radius": "MEDIUM",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_X5drPxbXBd9Y"
+      ],
+      "allow_methods_count": 2,
+      "approval_required_methods_count": 2,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "youtube",
+      "blast_radius": "MEDIUM",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_jQJUep7pR6iQ"
+      ],
+      "allow_methods_count": 3,
+      "approval_required_methods_count": 3,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "pinterest",
+      "blast_radius": "MEDIUM",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_ao3C0b5hzWIf"
+      ],
+      "allow_methods_count": 2,
+      "approval_required_methods_count": 2,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "reddit",
+      "blast_radius": "MEDIUM",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_2QlJS5bekIxp"
+      ],
+      "allow_methods_count": 2,
+      "approval_required_methods_count": 2,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "gumroad",
+      "blast_radius": "MEDIUM",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_sYMegANEGh8z"
+      ],
+      "allow_methods_count": 2,
+      "approval_required_methods_count": 2,
+      "hard_wall_methods_count": 3,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "googledocs",
+      "blast_radius": "MEDIUM",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_h3KKpwxSChUC"
+      ],
+      "allow_methods_count": 1,
+      "approval_required_methods_count": 2,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "googlesheets",
+      "blast_radius": "MEDIUM",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_I-PRzA4OezfJ"
+      ],
+      "allow_methods_count": 2,
+      "approval_required_methods_count": 3,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "google_search_console",
+      "blast_radius": "LOW",
+      "active_account_count": 1,
+      "active_account_ids": [
+        "ca_rSFi_2n6i9mR"
+      ],
+      "allow_methods_count": 3,
+      "approval_required_methods_count": 1,
+      "hard_wall_methods_count": 2,
+      "hard_wall_finding": null
+    },
+    {
+      "toolkit": "openrouter",
+      "blast_radius": "MEDIUM",
+      "active_account_count": 2,
+      "active_account_ids": [
+        "ca_KUiK4w--gDad",
+        "ca_M0voW-4wmZtD"
+      ],
+      "allow_methods_count": 2,
+      "approval_required_methods_count": 1,
+      "hard_wall_methods_count": 3,
+      "hard_wall_finding": null
+    }
+  ],
+  "inactive_expired_connectors": [
+    "anchor_browser",
+    "backendless",
+    "canva",
+    "cloudflare",
+    "cloudflare_mcp",
+    "deepseek",
+    "elevenlabs",
+    "gemini",
+    "grok",
+    "make",
+    "notebook_lm",
+    "parallel",
+    "semrush_mcp",
+    "shopify",
+    "x_mcp"
+  ],
+  "consolidation_actions_required": [
+    "HW-02: Disconnect/rotate 4 personal @the1mburke-blip Composio github accounts (ca_NkXCCEA1-mvO, ca_sqRMeRyvsAH4, ca_FyM8x0hUu-Ym, ca_rZJHYiyfsByU) and bind dedicated non-admin GitHub App / bot credentials.",
+    "Consolidate 7 active googledrive connections to a single least-privilege scoped account.",
+    "Enable Composio enhancedControlsEnabled=true and populate allowEntries matching policies/composio-exec/baseline_policy.json.",
+    "Delete/revoke all 15 inactive expired Composio toolkits."
+  ]
+}
