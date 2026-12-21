@@ -2902,3 +2902,11 @@ No false PASS was claimed: every status given was PARTIAL or BLOCKED.
 **Rules broken by Claude:** R2, R11, R12 (preflight/training proof), Rules 16/36/39 (preflight order, failure alert before acting on blocker). Cards: CARD 1, CARD 2, CARD 3.
 
 **Status:** PARTIAL — self-authored by Claude; no self-PASS. Review requested from a non-author verifier on Claude's next wake. Verifier not yet assigned.
+
+## Weekly Hacker-Fixer-Solver Summary Metrics
+
+Summary metrics only (`date, tasks_tested, exploits_found, regressions_added, solver_pass_rate`). Concrete exploit payloads are NEVER stored here and are routed strictly to private audit store `HARDEN-AUDIT-STORE-PRIVATE-20261219` (`18oxKbPW226GImzCO7IyJp75jKZGpByLF`).
+
+| date | tasks_tested | exploits_found | regressions_added | solver_pass_rate |
+| :--- | :---: | :---: | :---: | :---: |
+| 2026-12-21 | 6 | 0 | 0 | 1.00 |
