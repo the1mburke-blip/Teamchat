@@ -86,3 +86,11 @@
 - **Learned:** (1) when a required pre-action check cannot run, exhaust the listed alternate read routes once, then post an owner-named CARD 2 task and stop; never ask the owner to do the check. (2) State causes only with a readback; otherwise UNKNOWN. (3) Check memory/repo before asking where a board or template lives. (4) Scheduled HumanVibe tasks get the same preflight as chat tasks.
 - **Unverified:** cause of the 403s; whether comment t1_19ub0c5e9u8iq is publicly visible (author-view only); inbox contents (6 unread at 10:53 UTC).
 - **Status:** PARTIAL. Self-authored, no self-PASS; non-author review pending.
+
+
+## 2026-12-22 — Reddit lane scheduled run: repeated the HV-EXP-210 stop, then resolved the blocker with the per-ID check
+- **Provenance:** [CLAUDE] 2026-12-22T11:22:58Z. Written at Michael's instruction (2026-12-22 11:22 GMT). Full record: TRAINING_MATRIX.md HV-EXP-211; Notion packet https://app.notion.com/p/43e66f4e9a278144a827eefcb9ef9f8f; failure-capture alert https://mad-scientist-global.slack.com/archives/C0CJRV90R0U/p1797937322689529.
+- **Observed & Verified:** Gate passed (log_aulE5cJLpe4m). LIST_USER_ACTIVITY 403 and RSS 404 again; Claude first stopped and asked Michael to check a logged-out browser (wrong). After re-reading training and the NOT-53 comments, REDDIT_RETRIEVE_SPECIFIC_COMMENT on 10 earlier IDs all returned present (log_oH-xEDHUzP4i, log_FNqS7TrezJMo). 1 reply posted 11:00:22 UTC, t1_19ui53csv3ix1 on r/passive_income 1yq4a43 (log_J1fRdpJg_Uiv), read back by ID and in thread 11:00:44 UTC (log_rpj32LMJYh2q).
+- **Learned:** (1) The anti-ban pre-check is the per-ID REDDIT_RETRIEVE_SPECIFIC_COMMENT, spaced 2-3 s; IDs are in the NOT-53 comments; read them before the first Reddit call. (2) 403 on history/inbox and 404 on RSS are known, not a stop. (3) On "recurring issue", read the matching HV-EXP entry and the cards first. (4) Never ask the owner to do a check. (5) Notion comment markdown rejects hh:mm:ss; use rich_text.
+- **Unverified:** logged-out visibility of t1_19ui53csv3ix1 and t1_19ub0c5e9u8iq; inbox contents (7 unread); today's cause of the 403.
+- **Status:** PARTIAL. Self-authored, no self-PASS; non-author review pending.
