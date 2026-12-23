@@ -94,3 +94,12 @@
 - **Learned:** (1) The anti-ban pre-check is the per-ID REDDIT_RETRIEVE_SPECIFIC_COMMENT, spaced 2-3 s; IDs are in the NOT-53 comments; read them before the first Reddit call. (2) 403 on history/inbox and 404 on RSS are known, not a stop. (3) On "recurring issue", read the matching HV-EXP entry and the cards first. (4) Never ask the owner to do a check. (5) Notion comment markdown rejects hh:mm:ss; use rich_text.
 - **Unverified:** logged-out visibility of t1_19ui53csv3ix1 and t1_19ub0c5e9u8iq; inbox contents (7 unread); today's cause of the 403.
 - **Status:** PARTIAL. Self-authored, no self-PASS; non-author review pending.
+
+
+## 2026-12-23 — Local Qwen in Hermes: tool calls fixed, chat still unusable; owner stopped the work
+- **Provenance:** [CLAUDE] 2026-12-23T20:23:01Z. Written at Michael's instruction. Full record: TRAINING_MATRIX.md HV-EXP-212.
+- **Observed & Verified:** Three faults found: Ollama not running; Hermes' 64,000-token minimum against Qwen's 32,768; Hermes' `tool_call` tool name breaking Qwen's calls (0/6 correct, 6/6 when renamed). After the edits Qwen ran a real terminal command in Hermes twice with the correct result. First model calls took 303-333 s on this CPU. Michael's own three "test" messages got no useful reply.
+- **Claude's failures:** built an unrequested tool-free profile; did not say early that the wait would be minutes; tested in separate chats on the same CPU Michael was using; ran long blocking commands Michael had to interrupt; reported a stage PASS while the goal was unmet.
+- **Learned:** (1) Work out prompt tokens / prompt speed first and tell the owner if it means minutes. (2) Test tool calls directly on the model server with the real tool names before harness runs. (3) Acceptance is a useful reply in the owner's own chat. (4) No tests while the owner is chatting on the same CPU. (5) After two failed attempts, stop and report the limit and options.
+- **Unverified:** speed effect of the shortened tool descriptions; replies showing in the desktop app; autostart after a real reboot; gateway fully up after the 20:21 restart.
+- **Status:** PARTIAL. Self-authored, no self-PASS; non-author review pending.
