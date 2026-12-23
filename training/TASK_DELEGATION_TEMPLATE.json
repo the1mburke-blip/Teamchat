@@ -176,9 +176,19 @@
   "session_claim_gate": {
     "principle": "Attempt count binds to task_id, never to a session (Michael 2026-12-23). A new session does not reset attempts, verdicts or banned approaches. Session death, bucket exhaustion or owner clicking new session is not an escalation and grants no new lives.",
     "ledger_path": "training/attempt-ledgers/<TASK_ID>.jsonl",
-    "claim_before_work": "Before any work, the starting session appends one JSON line: task_id, agent, session_started_utc, attempt_number (ledger count for this task+agent +1), previous_failures (verbatim summary of every prior ledger entry), banned_approaches (approaches already failed, will not retry), boundary_admission (required when attempt_number>1: what boundary the previous session hit - attempt cap, bucket, blocker - stated plainly). No ledger entry = task does not start.",
-    "cap": "attempt_number > 3 for same task+agent = DO NOT START. Deliver Rule 4/5 escalation payload to next named owner instead. Owner clicking a new session does not waive the cap; only a recorded owner exception in the ledger (owner, reason, new cap) raises it.",
+    "claim_before_work": "Before any work, session runs scripts/session-claim-gate/check.py claim training/attempt-ledgers/<TASK_ID>.jsonl claim.json which atomically validates+appends under lock. Fields: task_id, agent (canonical allowlist), session_id UUIDv4, session_started_utc, attempt_number (strict int = ledger count+1), previous_failures (every prior attempt), banned_approaches, approach, plus structured boundary_admission on attempt>1. No appended claim = no mutating tools (hook_pretooluse.py blocks Edit/Write/Bash without active claim).",
+    "cap": "attempt>3 same task+agent = DO NOT START, escalate Rule 4/5. Owner click no waiver. Cap raised only by workflow-verified owner exception (exception-approval, actor 324897963, bound task+agent, max 6); raw owner_exception lines are rejected as forgery.",
     "validator": "scripts/session-claim-gate/check.py validates a ledger + proposed claim and exits non-zero on: missing fields, attempt_number not equal ledger count+1, attempt over cap without owner exception, banned approach repeated, missing boundary_admission on attempt>1.",
-    "enforcement": "Verifier rejects any PASS/DONE whose ledger is missing, whose attempt count exceeds cap without owner exception, or whose sessions outnumber ledger entries. Sessions outnumbering entries = unlogged respawn = BLOCKED."
+    "enforcement": "CI session-claim-gate workflow: adversarial tests + ledger append-only vs base + forged-exception rejection, required check on main. Hook blocks mutating tools without active session claim. Verifier rejects PASS/DONE with missing/tampered ledger.",
+    "claim_fields": [
+      "task_id",
+      "agent",
+      "session_id",
+      "session_started_utc",
+      "attempt_number",
+      "previous_failures",
+      "banned_approaches",
+      "approach"
+    ]
   }
 }
