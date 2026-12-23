@@ -94,3 +94,10 @@
 - **Learned:** (1) The anti-ban pre-check is the per-ID REDDIT_RETRIEVE_SPECIFIC_COMMENT, spaced 2-3 s; IDs are in the NOT-53 comments; read them before the first Reddit call. (2) 403 on history/inbox and 404 on RSS are known, not a stop. (3) On "recurring issue", read the matching HV-EXP entry and the cards first. (4) Never ask the owner to do a check. (5) Notion comment markdown rejects hh:mm:ss; use rich_text.
 - **Unverified:** logged-out visibility of t1_19ui53csv3ix1 and t1_19ub0c5e9u8iq; inbox contents (7 unread); today's cause of the 403.
 - **Status:** PARTIAL. Self-authored, no self-PASS; non-author review pending.
+
+## 2026-12-23 — Triage silent in Slack: rejected bot token behind green runs
+- **Provenance:** [CLAUDE] 2026-12-23T12:20:00Z. Written at Michael's instruction. Full record: TRAINING_MATRIX.md HV-EXP-219.
+- **Observed & Verified:** slack job logged `account_inactive` then `invalid_auth` and exited 0. After the owner replaced repository secret `SLACK_BOT_TOKEN`, Triage replied live (ping ts 1798027711.252029, reply ts 1798027943.455279, run 51328464055).
+- **Learned:** (1) Bot silent: read the slack job log first; green is not working. (2) After a Slack app removal or reinstall, re-copy the Bot User OAuth Token into the GitHub secret. (3) PASS needs the bot's own threaded reply.
+- **Unverified:** `SLACK_WEBHOOK_URL` notifications; content of the backlog replies.
+- **Status:** fix confirmed by live reply and owner; non-author review pending.

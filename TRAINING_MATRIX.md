@@ -2943,3 +2943,33 @@ No false PASS claimed: every status was PARTIAL or BLOCKED.
 **Do not retry:** stopping on the first 403/404 for history, inbox or RSS; asking the owner to run the check; a parallel burst of per-ID reads (429 on 15 Dec); Notion markdown comments containing hh:mm:ss.
 
 **Status:** PARTIAL — self-authored by Claude; no self-PASS. Non-author verifier proposed (Gemini seat, Michael to confirm), not yet assigned.
+
+## HV-EXP-219 — FIX: Teamchat Triage silent in Slack while its runs showed green (bot token rejected) (2026-12-23)
+
+[CLAUDE] 2026-12-23T12:20:00Z — logged by Claude at Michael's instruction ("Task success. Triage is back on slack. Write this to training and learned as the fix for future agents to use").
+
+**Symptom:** pings to @Teamchat Triage got no reply (last bot reply 15 Dec 19:13 UTC). Every Triage run finished `success`.
+
+**Cause:** the slack job's `SLACK_BOT_TOKEN` was rejected. Job logs: `account_inactive` from 17 Dec 12:46 UTC (Slack recorded the app's removal at 09:24; Michael attributes the cause to the Slack plan cap), then `invalid_auth` from 22 Dec 22:28 UTC, after the app was re-added. Re-adding the app did not restore the saved token. `slack_agent.py` swallowed the error, printed `pings seen: 0` and exited 0.
+
+**Diagnosis order (use this):**
+1. Open the slack job log of the latest `triage.yml` run. A green run proves nothing; look for `auth.test error`, `invalid_auth`, `account_inactive` and `pings seen: 0`.
+2. If present, the fix is the token, not the code, channel membership or schedule.
+
+**Fix:**
+1. Owner copies the Bot User OAuth Token (`xoxb-`) from the Teamchat Triage app: https://api.slack.com/apps/A0CR86UG6LV/oauth (reinstall first if Slack asks).
+2. Owner updates **Repository** secret `SLACK_BOT_TOKEN` (GitHub > Settings > Secrets and variables > Actions). Not the `SLACK` environment secret under `gemini-sandbox`. Never paste the token in chat.
+3. Post a new ping mentioning the bot, asking something checkable.
+4. PASS = a threaded reply from bot user U0CRFC5QQQ1 whose content matches the run log. A sent ping or a green run is not proof.
+
+**Verification (2026-12-23):** ping 12:08:31 UTC (ts 1798027711.252029); run 51328464055 started 12:08:33, route and slack jobs `success`; bot reply 12:12:23 (ts 1798027943.455279): 90 open handoffs, latest run started 2026-12-23T12:08:33Z. Owner confirmed success.
+
+**Expect:** the first good run answers the whole backlog at once (62 pings seen; earlier unanswered ones got replies 12:11-12:13 UTC). Those replies are model-written and their content was not checked.
+
+**Not covered:** `SLACK_WEBHOOK_URL` (handoff/claim notifications) is untested. The fail-loud guard in PR #548 is not merged, so a rejected token would still show green. PR #548 checks are red: branch not registered for `verify-tests`; 11 stale Triage unit tests that also fail on main.
+
+**Process misses (Claude):** preflight skill loaded but the attestation was not issued before the earlier commit, PR, PR comment and Slack ping (Rule 39); no Failure Capture alert was posted before changing approach (rule of 2026-12-15); asked "if the secret isn't in the list" when the run log already proved it was.
+
+**Do not retry:** re-adding the Slack app as a fix on its own; treating a green run as a working bot.
+
+**Status:** fix confirmed by live reply and owner; log is self-authored, non-author review pending. Spend EUR 0; allowance use not measured.
