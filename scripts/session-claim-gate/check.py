@@ -45,6 +45,7 @@ def validate(ledger_path, claim, live=False, init_task=False):
             except Exception: errs.append(f"ledger line {i} malformed JSON"); continue
             if not isinstance(e,dict): errs.append(f"ledger line {i} not an object"); continue
             entries.append(e)
+    if any(e.get("task_id")!=tid for e in entries): errs.append("foreign task_id entry in ledger")
     mine=[e for e in entries if e.get("task_id")==tid and e.get("agent")==agent and e.get("type")!="owner_exception"]
     expected=len(mine)+1
     if not exists and not (claim.get("attempt_number")==1 and init_task):
@@ -89,8 +90,8 @@ def validate(ledger_path, claim, live=False, init_task=False):
             if mine and b.get("prior_session_id")!=mine[-1].get("session_id"): errs.append("prior_session_id must equal last entry session_id")
             if not isinstance(b.get("evidence_ref"),str) or not b["evidence_ref"].strip(): errs.append("evidence_ref required")
             if not isinstance(b.get("plain_statement"),str) or len(b["plain_statement"].strip())<20: errs.append("plain_statement >=20 chars required")
-    banned={norm(x) for e in mine for x in (e.get("banned_approaches") or []) if isinstance(x,str)}
-    banned|={norm(e.get("approach","")) for e in mine}
+    banned={norm(x) for e in entries if e.get("task_id")==tid for x in (e.get("banned_approaches") or []) if isinstance(x,str)}
+    banned|={norm(e.get("approach","")) for e in entries if e.get("task_id")==tid}
     if isinstance(claim.get("approach"),str) and norm(claim["approach"]) in banned:
         errs.append("approach repeats a prior/banned approach")
     return errs
@@ -103,11 +104,11 @@ def main(argv):
     except Exception as e: print(f"BLOCKED\n- claim unreadable: {e}"); return 1
     if mode=="claim":
         os.makedirs(os.path.dirname(ledger) or ".",exist_ok=True)
-        with open(ledger,"a+") as fh:
-            fcntl.flock(fh,fcntl.LOCK_EX)
-            errs=validate(ledger,claim,live=True,init_task=init)
-            if errs:
-                print("BLOCKED"); [print("-",e) for e in errs]; return 1
+        lock=open(ledger+".lock","w"); fcntl.flock(lock,fcntl.LOCK_EX)
+        errs=validate(ledger,claim,live=True,init_task=init)
+        if errs:
+            print("BLOCKED"); [print("-",e) for e in errs]; return 1
+        with open(ledger,"a") as fh:
             fh.write(json.dumps(claim,sort_keys=True)+"\n"); fh.flush(); os.fsync(fh.fileno())
         print(f"PASS claim appended attempt {claim['attempt_number']} {claim['task_id']}/{claim['agent']}"); return 0
     errs=validate(ledger,claim,live=False,init_task=init)

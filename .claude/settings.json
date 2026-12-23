@@ -1,0 +1,2 @@
+{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"python3 scripts/session-claim-gate/hook_sessionstart.py"}]}],
+"PreToolUse":[{"hooks":[{"type":"command","command":"python3 scripts/session-claim-gate/hook_pretooluse.py"}]}]}}
