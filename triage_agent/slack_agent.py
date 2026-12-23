@@ -14,7 +14,7 @@ Run every 5 minutes by the slack job in .github/workflows/triage.yml. One run:
 
 Out of scope for v1: starting runs, claiming, pings inside threads, any write
 to GitHub. SLACK_BOT_TOKEN is read from the environment and never printed;
-without it the run exits 0 and does nothing.
+without it the run exits 0 and does nothing. A token Slack rejects fails the run.
 """
 from __future__ import annotations
 
@@ -44,6 +44,9 @@ STATE_ORDER = (
     ("AGENT_REPORTED_BLOCKED", "Blocked"),
     ("AGENT_REPORTED_PASS_PENDING_VERIFICATION", "PASS reported, awaiting verification"),
 )
+# Slack error codes that mean the saved token itself is unusable. Retrying or
+# trying other channels cannot help; the SLACK_BOT_TOKEN secret must be replaced.
+DEAD_TOKEN_ERRORS = ("invalid_auth", "account_inactive", "token_revoked", "token_expired", "not_authed")
 HELP = "I answer: `triage: status`, `triage: claims`, `triage: last run`, or a question about the queue. I only read GitHub; I do not start runs or claim tasks."
 
 Api = Callable[..., dict[str, Any]]
@@ -398,6 +401,16 @@ def main() -> int:
         return 2
     dry = os.environ.get("TRIAGE_DRY_RUN", "").strip().lower() in {"1", "true", "yes", "on"} or "--dry-run" in sys.argv
     api = slack_api(token)
+    try:
+        api("auth.test", {})
+    except RuntimeError as exc:
+        code = str(exc).rsplit(": ", 1)[-1]
+        if code in DEAD_TOKEN_ERRORS:
+            # Exit non-zero: 17-23 Dec 2026 this passed green while no ping was answered.
+            print(f"::error title=Slack rejected SLACK_BOT_TOKEN::{code}. No ping can be answered. Copy the "
+                  "Bot User OAuth Token from the Teamchat Triage Slack app into the SLACK_BOT_TOKEN repository secret.")
+            return 1
+        print(f"auth.test failed ({exc}); continuing", file=sys.stderr)
     channels = []
     try:
         cursor = None

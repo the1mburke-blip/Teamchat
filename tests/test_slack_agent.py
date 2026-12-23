@@ -1,5 +1,8 @@
+import contextlib
+import io
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 
 from triage_agent import slack_agent
 
@@ -124,6 +127,35 @@ class AnswerTests(unittest.TestCase):
         finally:
             if old is not None:
                 os.environ["SLACK_BOT_TOKEN"] = old
+
+    def _main_with(self, auth_error):
+        calls = []
+
+        def api(method, params=None, post=False):
+            calls.append(method)
+            if method == "auth.test" and auth_error:
+                raise RuntimeError(auth_error)
+            if method == "conversations.list":
+                return {"ok": True, "channels": []}
+            return FakeSlack([])(method, params, post)
+
+        env = {"SLACK_BOT_TOKEN": "test", "GITHUB_REPOSITORY": "o/r", "TRIAGE_DRY_RUN": "1"}
+        with mock.patch.dict("os.environ", env), \
+                mock.patch.object(slack_agent, "slack_api", lambda token: api), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            return slack_agent.main(), calls, out.getvalue()
+
+    def test_rejected_token_fails_the_run(self):
+        for code in slack_agent.DEAD_TOKEN_ERRORS:
+            with self.subTest(code):
+                rc, calls, out = self._main_with(f"Slack auth.test error: {code}")
+                self.assertEqual(rc, 1)
+                self.assertEqual(calls, ["auth.test"])
+                self.assertIn(f"::{code}.", out)
+
+    def test_working_token_and_transient_error_do_not_fail_the_run(self):
+        self.assertEqual(self._main_with(None)[0], 0)
+        self.assertEqual(self._main_with("Slack auth.test failed: URLError")[0], 0)
 
 
 if __name__ == "__main__":
