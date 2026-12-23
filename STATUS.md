@@ -167,3 +167,4 @@ Teamchat is an experimental multi-agent system built on GitHub Actions. It uses 
 - **2026-12-20 12:46 UTC** (): [HARDEN-GH-COMP-20261219-01] Stage 1: CODEOWNERS hard-wall & unforgeable diff-scope gate (#547)
 - **2026-12-22 11:23 UTC** (): docs(training): HV-EXP-211 Reddit lane run 2026-12-22 blocker resolved via per-ID check (PARTIAL, self-authored)
 - **2026-12-23 20:05 UTC** (): [MUSE] R1 lint test: measure artifact first commit (#550)
+- **2026-12-23 20:26 UTC** (): docs(training): HV-EXP-212 local Qwen in Hermes 2026-12-23, goal not achieved (#551)
