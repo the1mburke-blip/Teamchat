@@ -1,5 +1,5 @@
 {
-  "template_version": "v3.6.0",
+  "template_version": "v3.7.0",
   "title": "Immutable Master Task Delegation & Agent Execution Blueprint",
   "authority_scope": "{{AUTHORITY_SCOPE}}",
   "task_id": "{{TASK_ID}}",
@@ -34,7 +34,7 @@
     "reproduction": "{{SECOND_AGENT_OR_READBACK_RE_DERIVES_HEADLINE_RESULT_FROM_ARTIFACTS_ALONE_MATCH_OR_MISMATCH_STATED}}",
     "grade": "{{IMPACT_IF_TRUE_MONEY_TIME_RISK_ONE_LINE_UNGRADED_WORK_DOES_NOT_REACH_MICHAEL}}",
     "forum": "Post to #command-centre/#agent-operations only after critique+reproduction; tag owner; noise stays in task thread.",
-    "cost_discipline": "Critique+reproduction on Gemini seats (agy/dsh, Pro quota) or Muse readback — never Grok pool, never Claude paid bucket for routine grading. Small tasks: Muse readback only. Money/publish/merge tasks: full gate.",
+    "cost_discipline": "Critique+reproduction on Gemini seats (agy/dsh, Pro quota) or Muse readback \u2014 never Grok pool, never Claude paid bucket for routine grading. Small tasks: Muse readback only. Money/publish/merge tasks: full gate.",
     "enforcement": "Missing critique/reproduction/grade = PENDING_VERIFICATION, never PASS/DONE. Michael sees survivors only."
   },
   "prompt_artifact_gate": {
@@ -166,6 +166,29 @@
       "version": "v3.6.0",
       "date": "2026-12-19",
       "change": "[HARDEN-GH-COMP-20261219-01 Stage 3] Added non-authorizing requested_exceptions gate (non_authorizing_request_only: true, canonical 5-field SHA-256 request binding, forbidden self-authorizing fields, hard_wall_override_permitted: false) aligned with main-pinned exception-approval.yml and offline policy_preflight.py."
+    },
+    {
+      "version": "v3.7.0",
+      "date": "2026-12-23",
+      "change": "[MUSE] session_claim_gate added per Michael 2026-12-23 19:37 GMT: attempt ledger keyed to task_id, claim-before-work, cap binds across sessions, new session grants no new lives, boundary admission required, validator scripts/session-claim-gate/check.py. Trigger: Claude 8 sessions on Qwen/Hermes problem, each respawn resetting Rule 4 attempt count without admitting boundary."
     }
-  ]
+  ],
+  "session_claim_gate": {
+    "principle": "Attempt count binds to task_id, never to a session (Michael 2026-12-23). A new session does not reset attempts, verdicts or banned approaches. Session death, bucket exhaustion or owner clicking new session is not an escalation and grants no new lives.",
+    "ledger_path": "training/attempt-ledgers/<TASK_ID>.jsonl",
+    "claim_before_work": "Before any work, session runs scripts/session-claim-gate/check.py claim training/attempt-ledgers/<TASK_ID>.jsonl claim.json which atomically validates+appends under lock. Fields: task_id, agent (canonical allowlist), session_id UUIDv4, session_started_utc, attempt_number (strict int = ledger count+1), previous_failures (every prior attempt), banned_approaches, approach, plus structured boundary_admission on attempt>1. No appended claim = no mutating tools (hook_pretooluse.py blocks Edit/Write/Bash without active claim).",
+    "cap": "attempt>3 same task+agent = DO NOT START, escalate Rule 4/5. Owner click no waiver. Cap raised only by workflow-verified owner exception (exception-approval, actor 324897963, bound task+agent, max 6); raw owner_exception lines are rejected as forgery.",
+    "validator": "scripts/session-claim-gate/check.py validates a ledger + proposed claim and exits non-zero on: missing fields, attempt_number not equal ledger count+1, attempt over cap without owner exception, banned approach repeated, missing boundary_admission on attempt>1.",
+    "enforcement": "CI session-claim-gate workflow: adversarial tests + ledger append-only vs base + forged-exception rejection, required check on main. Hook blocks mutating tools without active session claim. Verifier rejects PASS/DONE with missing/tampered ledger.",
+    "claim_fields": [
+      "task_id",
+      "agent",
+      "session_id",
+      "session_started_utc",
+      "attempt_number",
+      "previous_failures",
+      "banned_approaches",
+      "approach"
+    ]
+  }
 }
