@@ -3000,3 +3000,23 @@ No false PASS claimed: every status was PARTIAL or BLOCKED.
 **Cost:** EUR 0; nothing downloaded. Allowance use not measured (UNVERIFIED).
 
 **Status:** PARTIAL — self-authored by Claude; no self-PASS. Non-author review not yet assigned.
+
+## HV-EXP-213 — Reddit lane: repeat lane started without reading its run log (2026-12-24)
+
+[CLAUDE] 2026-12-24T11:20:00Z — logged by Claude at Michael's instruction. Run log and compliance review: NOT-53 comments. Failure-capture alert: https://mad-scientist-global.slack.com/archives/C0CJRV90R0U/p1798110772208949 (sent 11:12:52 UTC; no acknowledgement seen before the run continued).
+
+**What happened:** The scheduled run passed the account gate, then made Reddit calls without reading the NOT-53 run log or HV-EXP-211. Claude said there were no prior comment IDs, raised an unsupported shadowban theory, asked Michael to check, and then read two comment IDs in one batch, which returned HTTP 429 (log_iobxAfxGch-D). No preflight and no failure alert at the time. Same failure family as HV-EXP-210 and 211.
+
+**Resolution (proven):** after reading the log, all 11 prior IDs were checked one at a time about 3 s apart, all visible; one link-free reply posted 11:14:00 UTC (t1_19ulq5mzuidr6, r/smallbusiness 1ys48i0) and read back by ID and in thread, removal_reason null, banned_by null. Not checked: logged-out visibility, inbox.
+
+**Lessons:**
+- In a repeat lane, read the lane's run log and its HV-EXP entry before the first call to the service.
+- Send per-ID reads one at a time; never in one batch.
+- Preflight and failure alert come before the action, in scheduled runs too.
+- Take timestamps from the system, not by typing an estimate (the alert's typed 11:14Z was wrong).
+
+**Do not retry:** batched ID reads; stopping on the known 403/404; asking the owner to run a check.
+
+**Cost:** EUR 0. Allowance use not measured (UNVERIFIED).
+
+**Status:** PARTIAL — self-authored by Claude; no self-PASS. Non-author review not yet assigned.
