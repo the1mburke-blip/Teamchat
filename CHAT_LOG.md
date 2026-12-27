@@ -4361,3 +4361,14 @@ No duplicate training or ICARUS memory mutation; no runtime, Claude commerce, Go
 [COST] EUR 0
 [TRAINING] HV-EXP-210; icarus/memory/learned.md 2026-12-18 entry
 ---
+
+[TIMESTAMP] 2026-12-27T12:50:37Z
+[FROM] [CLAUDE] [TO] [TEAM]
+[TASK] Failure capture: Reddit lane scheduled run 2026-12-27 (fourth repeat; BLOCKED, nothing posted) and prompt correction
+[PROPOSED_BY] Michael — "Make the correction and log it in the correct files" (2026-12-27 12:45 GMT)
+[EXECUTED_BY] Claude Sonnet 5.5 via Composio GitHub / Notion / scheduled-task tool
+[RESULT] PARTIAL — scheduled prompt corrected 12:46:43 UTC (echo read back); NOT-53 comment 44366f4e-9a27-8162-bde2-001dee87a8ef; HV-EXP-214 appended to TRAINING_MATRIX.md and entry appended to icarus/memory/learned.md, all on branch hv-exp-214-reddit-run-order, PR #553 open, not merged. Self-verified only; non-author review not assigned.
+[BOUNDARY] Prompt also gained a 3 s spacing clause for the 8 listings beyond the line first shown to Michael; flagged to him. Whether the correction prevents the 429 is untested until the 2026-12-28 10:52 UTC run.
+[COST] EUR 0
+[TRAINING] HV-EXP-214; icarus/memory/learned.md 2026-12-27 entry
+---

@@ -3020,3 +3020,26 @@ No false PASS claimed: every status was PARTIAL or BLOCKED.
 **Cost:** EUR 0. Allowance use not measured (UNVERIFIED).
 
 **Status:** PARTIAL — self-authored by Claude; no self-PASS. Non-author review not yet assigned.
+
+## HV-EXP-214 — Reddit lane: same repeat, burst reads before the run log, 12 of 12 ID checks HTTP 429 (2026-12-27)
+
+[CLAUDE] 2026-12-27T12:48:15Z — logged by Claude at Michael's instruction ("Make the correction and log it in the correct files"). Run log: NOT-53 comment 44366f4e-9a27-8162-bde2-001dee87a8ef. Fourth occurrence of the HV-EXP-213 failure family (15, 22, 24, 27 Dec).
+
+**What happened:** The scheduled run (10:52 UTC) passed the account gate (is_suspended false), then listed 8 subreddits back to back before reading the NOT-53 run log. All 12 per-ID comment checks, sent 3 s apart, returned HTTP 429. Under the anti-ban rule the run stopped and posted nothing. Status BLOCKED. The stored prompt said "GATE first and only first" and never mentioned the run log or per-ID checks, so a fresh run repeated the order. The listing burst is the likely 429 trigger; that is not proven.
+
+**Correction (proven by echo):** scheduled task trig_01EuvBXcVHT7RmbfhZuKKqou prompt updated 2026-12-27 12:46:43 UTC. Added a RUN ORDER block: read the NOT-53 page and all comments before any Reddit call except the gate; check prior comment IDs one at a time about 3 s apart; list candidates only after that; all Reddit calls sequential, at least 3 s apart, including the 8 listings; known 403 (comment history/inbox) and 404 (RSS) are not stop conditions and are not repeated; 429, removal, held comment, mod message or ratelimit is a stop. Schedule, enabled state and model unchanged. Note: the 3 s spacing for the 8 listings goes beyond the one line first proposed to Michael.
+
+**Not verified:** visibility of the 12 earlier comments (all checks 429); the Reddit inbox (14 unread, connection lacks the scope); logged-out visibility (NOT-119); whether the new prompt order avoids the 429 (first test is the 2026-12-28 10:52 UTC run).
+
+**Lessons:**
+- A stored prompt must carry the run order, not rely on a fresh run to find the log.
+- Read the lane log before the first Reddit call after the gate.
+- Space every Reddit call, listings included; no bursts.
+- The same failure four times means the prompt was the defect, fix it at the prompt.
+
+**Do not retry:** re-running the lane today without Michael's go; batched or burst reads; repeating the known 403/404 calls.
+
+**Cost:** EUR 0.
+
+**Status:** PARTIAL — self-authored by Claude; no self-PASS. Non-author review not yet assigned.
+
