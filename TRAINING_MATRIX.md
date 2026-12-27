@@ -3023,7 +3023,7 @@ No false PASS claimed: every status was PARTIAL or BLOCKED.
 
 ## HV-EXP-214 — Reddit lane: same repeat, burst reads before the run log, 12 of 12 ID checks HTTP 429 (2026-12-27)
 
-[CLAUDE] 2026-12-27T12:50:00Z — logged by Claude at Michael's instruction ("Make the correction and log it in the correct files"). Run log: NOT-53 comment 44366f4e-9a27-8162-bde2-001dee87a8ef. Fourth occurrence of the HV-EXP-213 failure family (15, 22, 24, 27 Dec).
+[CLAUDE] 2026-12-27T12:48:15Z — logged by Claude at Michael's instruction ("Make the correction and log it in the correct files"). Run log: NOT-53 comment 44366f4e-9a27-8162-bde2-001dee87a8ef. Fourth occurrence of the HV-EXP-213 failure family (15, 22, 24, 27 Dec).
 
 **What happened:** The scheduled run (10:52 UTC) passed the account gate (is_suspended false), then listed 8 subreddits back to back before reading the NOT-53 run log. All 12 per-ID comment checks, sent 3 s apart, returned HTTP 429. Under the anti-ban rule the run stopped and posted nothing. Status BLOCKED. The stored prompt said "GATE first and only first" and never mentioned the run log or per-ID checks, so a fresh run repeated the order. The listing burst is the likely 429 trigger; that is not proven.
 
