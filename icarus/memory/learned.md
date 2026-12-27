@@ -103,3 +103,11 @@
 - **Learned:** (1) Work out prompt tokens / prompt speed first and tell the owner if it means minutes. (2) Test tool calls directly on the model server with the real tool names before harness runs. (3) Acceptance is a useful reply in the owner's own chat. (4) No tests while the owner is chatting on the same CPU. (5) After two failed attempts, stop and report the limit and options.
 - **Unverified:** speed effect of the shortened tool descriptions; replies showing in the desktop app; autostart after a real reboot; gateway fully up after the 20:21 restart.
 - **Status:** PARTIAL. Self-authored, no self-PASS; non-author review pending.
+
+## 2026-12-27 — Reddit lane scheduled run: fourth repeat, burst reads before the run log, 12 of 12 ID checks HTTP 429; prompt corrected
+- **Provenance:** [CLAUDE] 2026-12-27T12:50:37Z. Written at Michael's instruction (2026-12-27 12:45 GMT). Full record: TRAINING_MATRIX.md HV-EXP-214 (PR #553); run log: Notion NOT-53 comment 44366f4e-9a27-8162-bde2-001dee87a8ef.
+- **Observed & Verified:** Gate passed (is_suspended false). 8 subreddit listings were sent back to back before the NOT-53 log was read; all 12 per-ID REDDIT_RETRIEVE_SPECIFIC_COMMENT checks (3 s apart) then returned HTTP 429. Run stopped under the anti-ban rule, nothing posted (BLOCKED). The stored prompt said "GATE first and only first" and never mentioned the log or per-ID checks. Scheduled task trig_01EuvBXcVHT7RmbfhZuKKqou prompt updated 2026-12-27 12:46:43 UTC (RUN ORDER block), verified by echo.
+- **Learned:** (1) Same failure four times (15, 22, 24, 27 Dec) means the stored prompt was the defect; fix it at the prompt. (2) Read the lane log before the first Reddit call after the gate. (3) Every Reddit call sequential, at least 3 s apart, listings included. (4) Do not add limits to a scheduled task beyond what Michael approved: the listing-spacing wording was added beyond the line he was shown; flag first, wait for yes.
+- **Unverified:** visibility of the 12 earlier comments (all 429); inbox (14 unread); logged-out visibility; whether the new order avoids the 429 (first test 2026-12-28 10:52 UTC run).
+- **Status:** PARTIAL. Self-authored, no self-PASS; non-author review pending.
+
