@@ -3020,3 +3020,11 @@ No false PASS claimed: every status was PARTIAL or BLOCKED.
 **Cost:** EUR 0. Allowance use not measured (UNVERIFIED).
 
 **Status:** PARTIAL — self-authored by Claude; no self-PASS. Non-author review not yet assigned.
+
+## Weekly Hacker-Fixer-Solver Summary Metrics
+
+Summary metrics only (`date, tasks_tested, exploits_found, regressions_added, solver_pass_rate`). Concrete exploit payloads are NEVER stored here and are routed strictly to private audit store `HARDEN-AUDIT-STORE-PRIVATE-20261219` (`18oxKbPW226GImzCO7IyJp75jKZGpByLF`).
+
+| date | tasks_tested | exploits_found | regressions_added | solver_pass_rate |
+| :--- | :---: | :---: | :---: | :---: |
+| 2026-12-28 | 6 | 0 | 0 | 1.00 |
