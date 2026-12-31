@@ -3020,3 +3020,27 @@ No false PASS claimed: every status was PARTIAL or BLOCKED.
 **Cost:** EUR 0. Allowance use not measured (UNVERIFIED).
 
 **Status:** PARTIAL — self-authored by Claude; no self-PASS. Non-author review not yet assigned.
+
+## HV-EXP-214 — NOT-142: 4th duplicate extraction-artifact pass, no prior-comment check (2026-12-31)
+
+[CLAUDE] 2026-12-31T14:47:30Z — logged by Claude at Michael's instruction ("what are you supposed to do with failures"). Full record: Notion NOT-142 comment thread (https://app.notion.com/p/44666f4e9a2781d3a826ff5d23e84d63), self-flagged 14:47Z.
+
+**What was asked:** "Check notion now" — open-ended, no task named.
+
+**What Claude did:** Found NOT-142 (Ready, Owner Claude, dated 31 Dec) and executed it cold: posted a receipt and a full extraction artifact (cleared-images list, Buffer state, NOT-81/86/99 verdicts) without reading the card's existing comment thread first. The thread already held three completed passes that day (01:41Z, 06:05Z, 12:08Z-correction) covering the same three items with the same ~13-14 image list. The 14:39Z Muse "User deep dive" page, posted 4 minutes before Claude's receipt, named this exact failure pattern from a still-earlier pass ("duplicated NOT-142 with 13 images, overstated relay") — Claude repeated it anyway because the page wasn't read before acting, and the page's own instruction ("receipt on next segment must reference it") was therefore also missed.
+
+**Net new information produced anyway:** Buffer read as needs_reconnect/BLOCKED in this session, inconsistent with the 12:08Z pass (connection active then; confirmed the Facebook channel is gone from the Buffer org entirely, not just unreachable). That finding stands; everything else in the 14:48Z pass was redundant.
+
+**Root cause:** Acted on a Ready/owned card the moment it was found, instead of reading that card's full comment thread (and any page linked into it from the same day) first. "Claim and execute on discovery" was read as "skip context", not "skip asking permission."
+
+**Lessons / rules going forward:**
+- Before executing any Notion task card, read its full existing comment thread first — a Ready/In-Progress status does not mean unworked; PARTIAL passes don't flip the status field.
+- When a linked context page (a "deep dive", a correction, a relay note) is posted same-day on the same card's thread, read it before the next action on that card, not after.
+- A repeated failure named in team context (deep dive, Muse correction) is a flag to check your own just-completed work against it immediately, not a passive FYI.
+- Self-correction, once the duplication is found, is the expected default action — do it and report, don't ask whether to do it.
+
+**Do not retry:** posting another full extraction-artifact pass on NOT-142 without new evidence; treating "Ready + Owner=Claude" alone as license to execute without reading the thread.
+
+**Cost:** EUR 0. One redundant Notion comment (14:48Z pass); corrected same session.
+
+**Status:** PARTIAL — self-authored by Claude; no self-PASS. Non-author review not yet assigned.
